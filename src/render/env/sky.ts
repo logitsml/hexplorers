@@ -383,10 +383,13 @@ export class IslandSky extends THREE.Mesh {
 
           // Base shading + silver lining; deepen thick thunderhead bellies in storms.
           const cloudColor = skyAmbient.mul(mix(float(1.0), float(0.62), this.storm)).add(sunColor.mul(directLit)).toVar();
-          cloudColor.addAssign(sunColor.mul(phase).mul(thinRim).mul(0.42));
+          cloudColor.addAssign(sunColor.mul(phase).mul(thinRim).mul(0.32));
           // Twilight underlighting catches golden-rose on cloud bottoms while tops stay deep violet-blue.
-          cloudColor.addAssign(vec3(0.55, 0.18, 0.12).mul(twilightWarm).mul(powder).mul(dirY.mul(3.5).clamp(0.0, 1.0).oneMinus().mul(0.55).add(0.35)).mul(this.overcast.mul(0.65).oneMinus()).mul(0.35));
+          cloudColor.addAssign(vec3(0.55, 0.18, 0.12).mul(twilightWarm).mul(powder).mul(dirY.mul(3.5).clamp(0.0, 1.0).oneMinus().mul(0.55).add(0.35)).mul(this.overcast.mul(0.65).oneMinus()).mul(0.32));
           cloudColor.mulAssign(dayFactor.max(0.04));
+          // Soft highlight compression keeps silver-lined cloud rims luminous without hard RGB clipping.
+          const cloudPeak = max(cloudColor.r, max(cloudColor.g, cloudColor.b));
+          cloudColor.assign(cloudColor.div(cloudPeak.mul(0.28).add(1.0)));
 
           // Brooding storm underbelly on thick clouds.
           const stormBelly = mix(vec3(0.055, 0.068, 0.095), vec3(0.008, 0.012, 0.022), nightFactor);

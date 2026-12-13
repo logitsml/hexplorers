@@ -126,7 +126,9 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
     // (The terrain's shader squares its vertex colours: the standing water's colour comes as they are.)
     const pond = still.xyz.mul(still.xyz);
     const slick = vec3(0.006, 0.005, 0.004);
-    const col = mix(mix(mix(water, pond, calm), vec3(0.86, 0.9, 0.9), foam), slick, oil);
+    // Physically plausible aerated foam albedo modulated by froth lace so sunlit falls keep crisp detail instead of blowing out white.
+    const foamShade = vec3(0.62, 0.68, 0.72).mul(mix(float(0.76), float(1.0), froth));
+    const col = mix(mix(mix(water, pond, calm), foamShade, foam), slick, oil);
     return vec4(col, 1);
   })();
   // Rough water scatters the light (no mirror glints off a cascade); where the ripples have faded
@@ -146,12 +148,12 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
     // The standing water's light scattered back out of it (as the terrain's shader has it).
     // (Flowing or still, the water gives back some daylight in its own colour, as the lake's does.)
     const scatter = mix(water, still.xyz.mul(still.xyz), calm).mul(effects.sunTint).mul(0.3).mul(foam.oneMinus());
-    // White water lights itself a little, so a fall in the cliff's shade still reads white.
-    const white = vec3(0.16, 0.17, 0.17).mul(foam).mul(effects.sunTint.mul(0.8).add(0.06));
+    // White water lights itself softly, so a fall in the cliff's shade still reads pale without clipping in full sun.
+    const white = vec3(0.075, 0.085, 0.09).mul(foam).mul(effects.sunTint.mul(0.65).add(0.05));
     // Sun glitter sparkles dancing along the ripples and calm stretches, plus shallow bank caustics.
     const rNormal = normalize(vec3(ripple.sub(0.5).mul(0.22), 1, warp.mul(0.18)));
     const refl = reflect(view.negate(), rNormal);
-    const riverGlint = pow(max(dot(refl, effects.sunDir), 0), 140).mul(1.35).mul(effects.sunTint).mul(foam.oneMinus()).mul(oil.oneMinus());
+    const riverGlint = pow(max(dot(refl, effects.sunDir), 0), 140).mul(0.65).mul(effects.sunTint).mul(foam.oneMinus()).mul(oil.oneMinus());
     const bankCaustic = sin(along.mul(22)).mul(sin(w.y.mul(44).add(time.mul(1.6)))).mul(0.5).add(0.5).pow(3).mul(smoothstep(0.48, 0.92, w.w)).mul(calm.oneMinus()).mul(oil.oneMinus()).mul(foam.oneMinus()).mul(effects.sunTint).mul(0.18);
     // Oil's thin-film sheen: bands of colour that shift with the view and the swirls.
     const grazing = pow(float(1).sub(facing), 2);

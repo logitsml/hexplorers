@@ -840,6 +840,12 @@ export class Stage {
         const vig = clamp(pow(smoothstep(0.92, 0.3, d), 0.8), 0, 1);
         const cornerFloor = mix(float(0.77), float(0.87), smoothstep(0.25, 0.85, pUV.y));
         c.assign(c.mul(mix(cornerFloor, 1.0, vig)));
+        // Hue-preserving C1 highlight shoulder above 1.15 linear: midtones and shadows stay
+        // untouched while sunlit water, foam, sand and clouds roll off cleanly instead of clipping.
+        const peak = max(c.r, max(c.g, c.b));
+        const over = max(peak.sub(1.15), 0);
+        const rolled = min(peak, float(1.15)).add(over.div(over.mul(0.42).add(1)));
+        c.assign(c.mul(rolled.div(peak.max(1e-4))));
         return vec4(c, 1);
       })();
       return renderOutput(graded, this.renderer.toneMapping, this.renderer.outputColorSpace);

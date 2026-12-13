@@ -131,14 +131,14 @@ function tokenParts(): TokenParts {
   // and how strongly it glows.
   const cell = attribute<'vec2'>('aCell', 'vec2');
   const highlight = attribute<'float'>('aGlow', 'float');
-  const faceMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const faceMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.84, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   // (The canvas is flipped: its first row is the texture's top.)
   const tex = texture(atlas, vec2(uv().x.add(cell.x).div(COLS), uv().y.add(float(ROWS - 1).sub(cell.y)).div(ROWS)));
   faceMaterial.colorNode = Fn(() => vec4(tex.rgb, 1))();
   faceMaterial.emissiveNode = Fn(() => {
     const pulse = sin(time.mul(6)).mul(0.3).add(0.7);
     // (With "Bright pieces" the discs light themselves as the pieces do, so a number reads at night.)
-    return vec3(1.0, 0.75, 0.3).mul(highlight.mul(pulse).mul(0.55)).add(tex.rgb.mul(float(0.04))).add(brightLift(tex.rgb));
+    return vec3(1.0, 0.75, 0.3).mul(highlight.mul(pulse).mul(0.5)).add(tex.rgb.mul(float(0.02))).add(brightLift(tex.rgb));
   })();
   const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#d8b77a', roughness: 0.5, metalness: 0 });
   const rim = new THREE.Color('#d8b77a');

@@ -49,11 +49,11 @@ interface Key {
 // Keyframes around the day (azimuth in degrees, clockwise from north).
 const KEYS: Key[] = [
   { t: 0.0, elev: 4, az: 80, sun: '#ffb07a', sunI: 2.0, hemiSky: '#b4b2d6', hemiGround: '#5b4a3a', hemiI: 0.4, fog: '#e3c9b8', exposure: 1.12, env: 0.28, turbidity: 6, rayleigh: 2.2, night: 0.15, wb: [1.05, 1.0, 0.96], shadow: ['#6f78b8', 0.1], light: ['#ffc9a0', 0.08], sat: 1.04 },
-  { t: 0.12, elev: 24, az: 120, sun: '#ffe2bd', sunI: 3.6, hemiSky: '#aac6ee', hemiGround: '#6f6a45', hemiI: 0.52, fog: '#c7dbe6', exposure: 1.03, env: 0.32, turbidity: 3.2, rayleigh: 1.4, night: 0, wb: [1.03, 1.0, 0.97], shadow: ['#6b8cc4', 0.08], light: ['#ffe6c8', 0.05], sat: 1.08 },
-  { t: 0.25, elev: 52, az: 200, sun: '#fff6ea', sunI: 4.2, hemiSky: '#a8c4ea', hemiGround: '#6f6a45', hemiI: 0.45, fog: '#bcd6e6', exposure: 1.0, env: 0.34, turbidity: 2.6, rayleigh: 1.2, night: 0, wb: [1.02, 1.0, 0.97], shadow: ['#6e88aa', 0.06], light: ['#fff4e0', 0.03], sat: 1.08 },
-  { t: 0.36, elev: 36, az: 268, sun: '#fff1de', sunI: 4.2, hemiSky: '#a9c5ec', hemiGround: '#6f6a45', hemiI: 0.52, fog: '#bfd5e2', exposure: 1.08, env: 0.32, turbidity: 3.2, rayleigh: 1.35, night: 0, wb: [1.03, 1.0, 0.965], shadow: ['#6d8cc2', 0.07], light: ['#ffeed6', 0.04], sat: 1.08 },
-  { t: 0.45, elev: 13, az: 292, sun: '#ffcf96', sunI: 3.9, hemiSky: '#a9bcd6', hemiGround: '#766a45', hemiI: 0.5, fog: '#e8cdb0', exposure: 1.28, env: 0.3, turbidity: 4.8, rayleigh: 2.0, night: 0.05, wb: [1.06, 1.0, 0.93], shadow: ['#576697', 0.12], light: ['#ffcf96', 0.1], sat: 1.12 },
-  { t: 0.52, elev: 3, az: 300, sun: '#ff9a5c', sunI: 2.1, hemiSky: '#a99ac6', hemiGround: '#4a3a30', hemiI: 0.34, fog: '#8a6a62', exposure: 1.28, env: 0.24, turbidity: 8, rayleigh: 3.0, night: 0.45, wb: [1.07, 0.99, 0.94], shadow: ['#594a82', 0.14], light: ['#ffa070', 0.1], sat: 1.08 },
+  { t: 0.12, elev: 24, az: 120, sun: '#ffe2bd', sunI: 3.35, hemiSky: '#aac6ee', hemiGround: '#6f6a45', hemiI: 0.52, fog: '#c7dbe6', exposure: 1.0, env: 0.32, turbidity: 3.2, rayleigh: 1.4, night: 0, wb: [1.03, 1.0, 0.97], shadow: ['#6b8cc4', 0.08], light: ['#ffe6c8', 0.05], sat: 1.08 },
+  { t: 0.25, elev: 52, az: 200, sun: '#fff6ea', sunI: 3.75, hemiSky: '#a8c4ea', hemiGround: '#6f6a45', hemiI: 0.45, fog: '#bcd6e6', exposure: 0.96, env: 0.34, turbidity: 2.6, rayleigh: 1.2, night: 0, wb: [1.02, 1.0, 0.97], shadow: ['#6e88aa', 0.06], light: ['#fff4e0', 0.03], sat: 1.08 },
+  { t: 0.36, elev: 36, az: 268, sun: '#fff1de', sunI: 3.75, hemiSky: '#a9c5ec', hemiGround: '#6f6a45', hemiI: 0.52, fog: '#bfd5e2', exposure: 1.02, env: 0.32, turbidity: 3.2, rayleigh: 1.35, night: 0, wb: [1.03, 1.0, 0.965], shadow: ['#6d8cc2', 0.07], light: ['#ffeed6', 0.04], sat: 1.08 },
+  { t: 0.45, elev: 13, az: 292, sun: '#ffcf96', sunI: 3.35, hemiSky: '#a9bcd6', hemiGround: '#766a45', hemiI: 0.5, fog: '#e8cdb0', exposure: 1.15, env: 0.3, turbidity: 4.8, rayleigh: 2.0, night: 0.05, wb: [1.06, 1.0, 0.93], shadow: ['#576697', 0.12], light: ['#ffcf96', 0.08], sat: 1.12 },
+  { t: 0.52, elev: 3, az: 300, sun: '#ff9a5c', sunI: 2.0, hemiSky: '#a99ac6', hemiGround: '#4a3a30', hemiI: 0.34, fog: '#8a6a62', exposure: 1.18, env: 0.24, turbidity: 8, rayleigh: 3.0, night: 0.45, wb: [1.07, 0.99, 0.94], shadow: ['#594a82', 0.14], light: ['#ffa070', 0.08], sat: 1.08 },
   // Civil twilight (blue hour): rose-violet horizon and cobalt fill before deep moonlight settles in.
   { t: 0.555, elev: -4, az: 310, sun: '#c098c8', sunI: 1.35, hemiSky: '#6874b4', hemiGround: '#322b38', hemiI: 0.42, fog: '#524664', exposure: 1.24, env: 0.22, turbidity: 4.5, rayleigh: 1.8, night: 0.78, wb: [0.99, 0.98, 1.03], shadow: ['#423c74', 0.15], light: ['#d8a2b4', 0.04], sat: 0.96 },
   { t: 0.6, elev: -12, az: 320, sun: '#9fb3ff', sunI: 1.3, hemiSky: '#5b6a9c', hemiGround: '#2a2833', hemiI: 0.44, fog: '#2a3552', exposure: 1.2, env: 0.2, turbidity: 2, rayleigh: 1, night: 0.95, wb: [0.95, 0.98, 1.05], shadow: ['#2a3558', 0.14], light: ['#ffffff', 0], sat: 0.88 },
@@ -336,9 +336,9 @@ export class TimeOfDay {
     const warmHour = THREE.MathUtils.smoothstep(elev, -4, 18) * (1 - THREE.MathUtils.smoothstep(elev, 14, 34));
     const nVal = this.night.value;
     st.setBloomMood(
-      0.14 + 0.07 * warmHour + 0.08 * nVal,
-      0.28 + 0.16 * warmHour + 0.12 * nVal,
-      1.65 - 0.3 * warmHour - 0.5 * nVal,
+      0.11 + 0.05 * warmHour + 0.08 * nVal,
+      0.26 + 0.14 * warmHour + 0.12 * nVal,
+      2.15 - 0.15 * warmHour - 0.85 * nVal,
       warmHour,
       nVal,
     );

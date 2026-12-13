@@ -427,7 +427,7 @@ export function makeFoundry(): THREE.BufferGeometry {
   // Its throat: a short open drum of brick on top, fire showing inside it.
   k.add(new THREE.CylinderGeometry(0.0118, 0.0128, 0.013, 12, 1, true), compose(FX, TOP + 0.0055, FZ), brickDark);
   k.add(new THREE.TorusGeometry(0.0122, 0.0015, 4, 12).rotateX(Math.PI / 2), compose(FX, TOP + 0.012, FZ), iron);
-  k.lit(() => k.add(new THREE.CircleGeometry(0.0112, 12).rotateX(-Math.PI / 2), compose(FX, TOP + 0.008, FZ), flame), 3);
+  k.lit(() => k.add(new THREE.CircleGeometry(0.0112, 12).rotateX(-Math.PI / 2), compose(FX, TOP + 0.008, FZ), flame), 1.7);
   // Two arched mouths, front (+z) and back (−z), so one glows whichever way it's seen.
   mouth(k, compose(FX, 0, FZ + hw(0.012) - 0.0004), ember, flame, dressed);
   mouth(k, compose(FX, 0, FZ - hw(0.012) + 0.0004, 0, Math.PI, 0), ember, flame, dressed);
@@ -501,7 +501,7 @@ export function makeFoundry(): THREE.BufferGeometry {
     // (And a short runner out of the back mouth, into a pig bed of its own.)
     k.add(new THREE.BoxGeometry(0.0034, 0.0014, 0.02), compose(FX, 0.0062, FZ - hw(0) - 0.012), ember);
     for (let i = 0; i < 2; i++) for (const s of [-1, 1]) k.add(new THREE.BoxGeometry(0.01, 0.0013, 0.0026), compose(FX + s * 0.0075, 0.0061, FZ - hw(0) - 0.01 - i * 0.008), ember.clone().lerp(flame, 0.25));
-  }, 2);
+  }, 1.45);
   k.add(new THREE.BoxGeometry(0.03, 0.006, 0.026), compose(FX, 0.003, FZ - hw(0) - 0.013), shown('#4a3c30'));
 
   // Heaps of ore, limestone and coal, and pigs of iron stacked by the shed door.
@@ -528,7 +528,7 @@ function mouth(k: Kit, at: THREE.Matrix4, ember: THREE.Color, flame: THREE.Color
   k.lit(() => {
     k.add(new THREE.BoxGeometry(0.0105, 0.012, 0.003), m(0, 0.006, 0.0018), ember);
     k.add(new THREE.CylinderGeometry(0.0052, 0.0052, 0.003, 10, 1, false, 0, Math.PI), m(0, 0.012, 0.0018, Math.PI / 2, 0, Math.PI / 2), flame);
-  }, 2.6);
+  }, 1.75);
   k.add(new THREE.TorusGeometry(0.0084, 0.0017, 4, 10, Math.PI), m(0, 0.013, 0.0016), dressed);
   for (const s of [-1, 1]) k.add(new THREE.BoxGeometry(0.0032, 0.013, 0.0032), m(s * 0.0084, 0.0065, 0.0016), dressed);
 }
@@ -863,7 +863,7 @@ export function makeCastle(): THREE.BufferGeometry {
   for (const s of [-1, 1]) k.add(new THREE.BoxGeometry(0.0026, 0.028, 0.0026), sm(s * 0.022, 0.014, 0.028), '#4a3322');
   k.surface(SURFACE.roof, () => k.add(new THREE.BoxGeometry(0.052, 0.003, 0.036), sm(0, 0.033, 0.016, 0.3, 0, 0), shown('#6a5a4a')));
   k.surface(SURFACE.stone, () => k.add(box(0.018, 0.012, 0.013, 0.0015), sm(-0.008, 0.006, 0.009), STONE_DARK));
-  k.lit(() => k.add(new THREE.BoxGeometry(0.012, 0.002, 0.008), sm(-0.008, 0.0125, 0.01), shown('#ff7a26')), 2.4);
+  k.lit(() => k.add(new THREE.BoxGeometry(0.012, 0.002, 0.008), sm(-0.008, 0.0125, 0.01), shown('#ff7a26')), 1.6);
   k.surface(SURFACE.stone, () => k.add(box(0.009, 0.042, 0.009, 0.0012), sm(-0.008, 0.033, 0.004), STONE_DARK));
   k.add(new THREE.BoxGeometry(0.008, 0.005, 0.004), sm(0.01, 0.006, 0.018), '#2e2c2a');
   k.add(new THREE.BoxGeometry(0.004, 0.004, 0.004), sm(0.01, 0.002, 0.018), '#2e2c2a');
