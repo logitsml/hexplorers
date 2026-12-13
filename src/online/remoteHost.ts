@@ -67,10 +67,14 @@ const realClock: HostClock = {
 const ANSWERS = new Set<Action['type']>(['respondTrade', 'counterTrade', 'acceptTrade', 'cancelTrade']);
 
 /** Accepting an answer to your offer that the room says the partner can still pay for (TradeOffer.readiness). */
-function partnerReady(s: GameState, a: Action): boolean {
-  if (a.type !== 'acceptTrade') return false;
-  const r = s.trade?.readiness;
-  return !!r && (a.counter ? r.counters : r.accepted).includes(a.partner);
+function partnerReady(s: GameState, me: PlayerId, a: Action, error: string): boolean {
+  if (a.type !== 'acceptTrade' || s.phase !== 'main' || s.pending.length > 0 || s.currentPlayer !== me) return false;
+  const t = s.trade;
+  if (!t || t.proposer !== me || (a.offer !== undefined && a.offer !== t.id)) return false;
+  const r = t.readiness;
+  if (!r || !(a.counter ? r.counters : r.accepted).includes(a.partner)) return false;
+  const other = s.players[a.partner];
+  return !!other && error === `${other.name} no longer has the requested cards.`;
 }
 
 /** A refusal in words, the server's own reason where it gives one that helps. */
@@ -245,6 +249,7 @@ export class RemoteHost implements GameHost {
     this.clearInflight();
     // (A room that started its count again is followed.)
     this.presentedSeq = Math.min(this.presentedSeq, m.seq);
+    this.seenSeq = Math.min(this.seenSeq, this.presentedSeq);
     this.catchUpTo = -1;
     this.held = [{ msg: { actor: null, action: null, events: [], state: this.newest, seq: m.seq, jump: true }, wait: 0, waited: true }];
   }
@@ -392,7 +397,7 @@ export class RemoteHost implements GameHost {
     // the room can make: everything up to it held, and the room checks the rest. Trading with an
     // answer to your offer turns on the partner's hand, which this view only guesses at: the room's
     // word that they can still pay, the offer's readiness, stands in for it.)
-    if (!res.ok && res.error !== KEYLESS_DRAW && !partnerReady(this.newest, a)) return res;
+    if (!res.ok && res.error !== KEYLESS_DRAW && !partnerReady(this.newest, this.me, a, res.error)) return res;
     const n = ++this.n;
     // `at`: the record the move was decided on (what you were shown), so the room can tell a move
     // made on news since overtaken.

@@ -1,7 +1,7 @@
 // The venture decks and hands: drawing, showing victory ventures, the hand limit, and the cards
 // that go back under their decks.
 
-import type { Ctx } from '../../ctx';
+import { fail, KEYLESS_DRAW, type Ctx } from '../../ctx';
 import type { Rng } from '../../rng';
 import type { GameState, PlayerId, Track } from '../../types';
 import { TRACKS, VENTURE_LIMIT, guildsOf, owe } from './rules';
@@ -37,8 +37,10 @@ export function takeFromHand(s: GameState, player: PlayerId, card: VentureId) {
 export function drawVenture(ctx: Ctx, player: PlayerId, track: Track): VentureId | null {
   const s = ctx.s;
   const g = guildsOf(s);
-  const card = g.decks[track].pop() as VentureId | undefined;
+  const card = g.decks[track].pop();
   if (!card) return null;
+  // A seat's redacted view hides the deck faces; only the server can draw from them.
+  if (card === 'hidden') fail(KEYLESS_DRAW);
   if (VENTURES[card].victory) {
     g.shown[player].push(card);
     ctx.emit({ type: 'guilds/shown', player, card });

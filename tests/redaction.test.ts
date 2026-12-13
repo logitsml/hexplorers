@@ -3,6 +3,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { applyAction, createGame, legalActions, mustApply, redactState, seedFrom, type GameState } from '../src/engine';
+import { KEYLESS_DRAW } from '../src/engine/ctx';
+import { inflateView, wireView } from '../src/engine/wire';
+import { DECISION_KINDS } from '../src/game/decisions';
+import { placements } from '../src/engine/modules/caravans/trains';
 import { actionKey, botDecide, createBotMemory } from '../src/engine/ai';
 import { ALL_HANDS, mixOf, type Expansion } from '../src/engine/presets';
 import { game, giveVenture, main } from './modules/guilds-helpers';
@@ -113,6 +117,196 @@ describe('module decision redaction', () => {
     expect(legalActions(s, 0)).not.toContainEqual({ type: 'guilds/play', card: 'barter' });
     parity(s);
     expect(applyAction(s, 0, { type: 'guilds/play', card: 'barter' }).ok).toBe(false);
+  });
+
+  it('applies every legal answer to every module’s pending decision on the seat’s own redacted view', () => {
+    // Online play (RemoteHost.submit) tries every move on the seat's redacted wire view before
+    // sending it: every legal answer must either apply cleanly or refuse only with KEYLESS_DRAW.
+    const checked = new Set<string>();
+    const verify = (label: string, s: GameState, seat: number, expectedKind?: string) => {
+      if (expectedKind) {
+        expect(s.pending.at(-1)?.kind, label).toBe(expectedKind);
+        checked.add(expectedKind);
+      }
+      const full = legalActions(s, seat);
+      expect(full.length, `${label}: full legal actions`).toBeGreaterThan(0);
+      for (const view of [redactState(s, seat), inflateView(wireView(s, seat), seat)]) {
+        const seen = legalActions(view, seat);
+        expect(seen.map(actionKey).sort(), `${label}: legal parity`).toEqual(full.map(actionKey).sort());
+        for (const a of seen) {
+          const res = applyAction(view, seat, a);
+          expect(res.ok || res.error === KEYLESS_DRAW, `${label} -> ${JSON.stringify(a)}: ${res.ok ? 'ok' : res.error}`).toBe(true);
+        }
+      }
+    };
+
+    // Sea Lanes: sea/blocker & sea/bountyPick
+    {
+      const s = createGame(setups(4), { seed: 7, modules: ['sea'], map: 'archipelago' }).state;
+      toMain(s, 0);
+      const seaHex = s.board.hexes.find((h) => h.terrain === 'sea')!;
+      s.routes[seaHex.edges[0]] = { owner: 1, kind: 'ship', builtTurn: 1 };
+      grant(s, 1, { brick: 1 });
+      s.pending = [{ kind: 'sea/blocker', players: [0], data: { cause: 'seven', robber: true, victims: 'ships' } }];
+      verify('sea/blocker', s, 0, 'sea/blocker');
+      s.pending = [{ kind: 'sea/bountyPick', players: [0], data: { count: 1, reason: 'production' } }];
+      verify('sea/bountyPick', s, 0, 'sea/bountyPick');
+    }
+
+    // Garrisons: garrisons/retreat
+    {
+      const s = game(['guilds', 'garrisons']);
+      main(s, 0);
+      const v0 = s.board.vertices.find((v) => v.hexes.some((h) => s.board.hexes[h].terrain !== 'sea'))!;
+      const e0 = v0.edges[0];
+      const v1 = s.board.edges[e0].a === v0.id ? s.board.edges[e0].b : s.board.edges[e0].a;
+      s.routes[e0] = { owner: 0, kind: 'road', builtTurn: 1 };
+      s.wardens = [{ id: 1, owner: 0, rank: 1, vertex: null, edge: null, mustered: false, musteredTurn: 0 }];
+      s.pending = [{ kind: 'garrisons/retreat', players: [0], data: { kind: 'garrisons/retreat', warden: 1, from: v0.id } }];
+      expect(v1).toBeGreaterThanOrEqual(0);
+      verify('garrisons/retreat', s, 0, 'garrisons/retreat');
+    }
+
+    // Invasion: invasion/retreat, invasion/march, invasion/card
+    {
+      const s = game(['invasion']);
+      main(s, 0);
+      const castle = s.board.hexes.find((h) => h.terrain === 'castle')!;
+      const e0 = castle.edges[0];
+      s.wardens = [{ id: 1, owner: 0, rank: 1, vertex: null, edge: e0, mustered: true, musteredTurn: 0 }];
+      s.pending = [{ kind: 'invasion/march', players: [0], data: { acted: [] } }];
+      verify('invasion/march', s, 0, 'invasion/march');
+      s.wardens = [{ id: 1, owner: 0, rank: 1, vertex: null, edge: null, mustered: true, musteredTurn: 0 }];
+      s.pending = [{ kind: 'invasion/retreat', players: [0], data: { warden: 1, from: e0 } }];
+      verify('invasion/retreat', s, 0, 'invasion/retreat');
+      s.wardens = [];
+      s.pending = [{ kind: 'invasion/card', players: [0], data: { card: 'levy' } }];
+      verify('invasion/card', s, 0, 'invasion/card');
+    }
+
+    // Fleet: fleet/pillage
+    {
+      const s = game(['guilds', 'garrisons', 'fleet']);
+      main(s, 0);
+      const v0 = s.board.vertices.find((v) => v.hexes.some((h) => s.board.hexes[h].terrain !== 'sea'))!.id;
+      s.buildings[v0] = { owner: 0, kind: 'city' };
+      s.pending = [{ kind: 'fleet/pillage', players: [0], data: { cities: [v0] } }];
+      verify('fleet/pillage', s, 0, 'fleet/pillage');
+    }
+
+    // Fisheries: fisheries/swap & fisheries/card with Guilds
+    {
+      const s = game(['guilds', 'fisheries']);
+      main(s, 0);
+      s.ext.fisheries!.tokens[0] = [1, 2, 2, 3, 3, 1, 2];
+      s.pending = [{ kind: 'fisheries/swap', players: [0] }];
+      verify('fisheries/swap', s, 0, 'fisheries/swap');
+      s.pending = [];
+      verify('fisheries/card (with guilds)', s, 0);
+    }
+
+    // Caravans: caravans/bid, caravans/vote, caravans/place
+    {
+      const s = game(['caravans']);
+      main(s, 0);
+      grant(s, 0, { wool: 2, wheat: 2 });
+      const [e0, e1] = placements(s);
+      s.ext.caravans!.auction = { stage: 'bids', queue: [0, 1], bids: [], choices: null };
+      s.pending = [{ kind: 'caravans/bid', players: [0] }];
+      verify('caravans/bid', s, 0, 'caravans/bid');
+      s.ext.caravans!.auction = {
+        stage: 'ballots',
+        queue: [0, 1],
+        bids: [
+          { player: 0, cards: rc({ wool: 1 }), votes: 1, proposal: e0, ballot: null },
+          { player: 1, cards: rc({ wheat: 1 }), votes: 1, proposal: e1, ballot: null },
+        ],
+        choices: null,
+      };
+      s.pending = [{ kind: 'caravans/vote', players: [0] }];
+      verify('caravans/vote', s, 0, 'caravans/vote');
+      s.ext.caravans!.auction = {
+        stage: 'place',
+        queue: [0],
+        bids: [{ player: 0, cards: rc({ wool: 1 }), votes: 1, proposal: e0, ballot: e0 }],
+        choices: [e0, e1],
+      };
+      s.pending = [{ kind: 'caravans/place', players: [0] }];
+      verify('caravans/place', s, 0, 'caravans/place');
+    }
+
+    // Guilds: all 11 pending kinds
+    {
+      const s = game(['guilds', 'garrisons']);
+      main(s, 0);
+      const v0 = s.board.vertices.find((v) => v.hexes.some((h) => s.board.hexes[h].terrain !== 'sea'))!.id;
+      const e0 = s.board.vertices[v0].edges[0];
+      s.buildings[v0] = { owner: 0, kind: 'settlement' };
+      grant(s, 0, { brick: 1, wool: 1, cloth: 1 });
+      grant(s, 1, { brick: 1, cloth: 1 });
+      giveVenture(s, 0, 'trader');
+      giveVenture(s, 0, 'barter');
+      giveVenture(s, 0, 'unrest');
+      giveVenture(s, 0, 'dowry');
+      giveVenture(s, 0, 'spymaster');
+      s.pending = [{ kind: 'guilds/ventureLimit', players: [0], data: { kind: 'guilds/ventureLimit' } }];
+      verify('guilds/ventureLimit', s, 0, 'guilds/ventureLimit');
+
+      s.pending = [{ kind: 'guilds/give', players: [0], data: { kind: 'guilds/give', to: 1, left: 1, only: 'commodities', reason: 'barter' } }];
+      verify('guilds/give', s, 0, 'guilds/give');
+
+      s.pending = [{ kind: 'guilds/discard', players: [0], data: { kind: 'guilds/discard', left: 1 } }];
+      verify('guilds/discard', s, 0, 'guilds/discard');
+
+      s.pending = [{ kind: 'guilds/tribute', players: [0], data: { kind: 'guilds/tribute', target: 1, left: 1, seen: rc({ brick: 1, cloth: 1 }) } }];
+      verify('guilds/tribute', s, 0, 'guilds/tribute');
+
+      giveVenture(s, 1, 'trader');
+      s.pending = [{ kind: 'guilds/spy', players: [0], data: { kind: 'guilds/spy', target: 1, seen: ['trader'] } }];
+      verify('guilds/spy', s, 0, 'guilds/spy');
+
+      s.pending = [{ kind: 'guilds/pick', players: [0], data: { kind: 'guilds/pick' } }];
+      verify('guilds/pick', s, 0, 'guilds/pick');
+
+      s.pending = [{ kind: 'guilds/drawChoice', players: [0], data: { kind: 'guilds/drawChoice' } }];
+      verify('guilds/drawChoice', s, 0, 'guilds/drawChoice');
+
+      s.pending = [{ kind: 'guilds/barter', players: [0], data: { kind: 'guilds/barter', queue: [1] } }];
+      verify('guilds/barter', s, 0, 'guilds/barter');
+
+      s.pending = [{ kind: 'guilds/rebuild', players: [0], data: { kind: 'guilds/rebuild', ship: false } }];
+      verify('guilds/rebuild', s, 0, 'guilds/rebuild');
+
+      s.routes[e0] = { owner: 0, kind: 'road', builtTurn: 1 };
+      const v1 = s.board.edges[e0].a === v0 ? s.board.edges[e0].b : s.board.edges[e0].a;
+      s.wardens = [{ id: 1, owner: 0, rank: 1, vertex: v1, edge: null, mustered: false, musteredTurn: 0 }];
+      s.pending = [{ kind: 'guilds/surrender', players: [0], data: { kind: 'guilds/surrender', thief: 1 } }];
+      verify('guilds/surrender', s, 0, 'guilds/surrender');
+
+      s.wardens = [];
+      s.pending = [{ kind: 'guilds/plant', players: [0], data: { kind: 'guilds/plant', rank: 1, mustered: false, edge: null } }];
+      verify('guilds/plant', s, 0, 'guilds/plant');
+    }
+
+    // Almanac: almanac/quake, almanac/take, almanac/gift, almanac/rob
+    {
+      const s = game(['almanac']);
+      main(s, 0);
+      const e0 = s.board.edges.find((e) => e.land)!.id;
+      s.routes[e0] = { owner: 0, kind: 'road', builtTurn: 1 };
+      grant(s, 0, { brick: 1 });
+      grant(s, 1, { wood: 1 });
+      s.pending = [{ kind: 'almanac/quake', players: [0], data: { happening: 'quake' } }];
+      verify('almanac/quake', s, 0, 'almanac/quake');
+      s.pending = [{ kind: 'almanac/take', players: [0], data: { happening: 'harvest' } }];
+      verify('almanac/take', s, 0, 'almanac/take');
+      s.pending = [{ kind: 'almanac/gift', players: [0], data: { happening: 'helpingHand', recipients: [1] } }];
+      verify('almanac/gift', s, 0, 'almanac/gift');
+      s.pending = [{ kind: 'almanac/rob', players: [0], data: { happening: 'windfall', victims: [1] } }];
+      verify('almanac/rob', s, 0, 'almanac/rob');
+    }
+
+    expect([...checked].sort()).toEqual([...DECISION_KINDS].sort());
   });
 });
 

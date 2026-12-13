@@ -145,7 +145,11 @@ export function handleGuilds(ctx: Ctx, player: PlayerId, a: GuildsAction) {
       const to = d.queue[0];
       if (a.resource !== null) {
         assert(RESOURCES.includes(a.resource) && s.players[player].hand[a.resource] > 0, 'You do not have that.');
-        assert(holdsAny(s, to, COMMODITIES), 'They have no commodity to give.');
+        // In a redacted view, other hands' hidden cards are folded under ore, so `to` shows no
+        // commodities; `d.queue` only records seats that held one when Barter was played, and the
+        // server checks their real hand when the move arrives.
+        const redacted = !s.rngKey && s.rngState === 0;
+        assert(holdsAny(s, to, COMMODITIES) || (redacted && s.players[to].hand.ore > 0), 'They have no commodity to give.');
       }
       d.queue.shift();
       if (d.queue.length === 0) resolved(s);

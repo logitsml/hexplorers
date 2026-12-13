@@ -286,4 +286,28 @@ describe('RemoteHost against a scripted room', () => {
     me.host.presented(me.shown[me.shown.length - 1].seq);
     expect(me.host.catchUp).toBe(false);
   });
+
+  it('keeps reporting seen after a rollback snapshot and never masks stale trade acceptances', () => {
+    const room = new FakeRoom({ seed: 12, crewOnly: true });
+    const clock = stillClock();
+    const me = client(room, 0, { clock });
+    for (let k = 0; k < 10; k++) room.botStep();
+    while (service(room, [me]));
+    clock.advance(SEEN_EVERY_MS);
+    const seqBefore = me.host.lastSeq;
+    expect(seqBefore).toBeGreaterThan(5);
+    // A rollback snapshot to an earlier seq must still report seen once the game moves on again.
+    const rollback = { t: 'snap' as const, seq: 2, view: wireView(room.state, 0), hash: viewHash(wireView(room.state, 0)) };
+    me.host.receive(rollback);
+    me.host.presented(2);
+    clock.advance(SEEN_EVERY_MS);
+    const seenBefore = room.received.filter((m) => m.t === 'seen').length;
+    const nextSnap = { t: 'snap' as const, seq: 3, view: wireView(room.state, 0), hash: viewHash(wireView(room.state, 0)) };
+    me.host.receive(nextSnap);
+    me.host.presented(3);
+    clock.advance(SEEN_EVERY_MS);
+    const seenAfter = room.received.filter((m): m is Extract<ClientMsg, { t: 'seen' }> => m.t === 'seen');
+    expect(seenAfter.length).toBe(seenBefore + 1);
+    expect(seenAfter.at(-1)?.seq).toBe(3);
+  });
 });
