@@ -17,6 +17,7 @@ import { REPAIR_COST, crackedRoads, leftOf, topDecision, type AlmanacDecision as
 import { ReasonButton } from '../Hud';
 import { Morph } from '../Morph';
 import { useCompact } from '../useCompact';
+import { useEscape } from '../hooks';
 import { explain, shortfall, whyNotNow } from '../why';
 import { act, endPick, nameOf, previewSpots, startPick, usePicking, useWatching } from './shared';
 import { suggestion } from '../../game/pacing';
@@ -64,23 +65,15 @@ export function AlmanacChip({ compact = false }: { compact?: boolean }) {
   const bannerUp = useUI((s) => s.banners.length > 0);
   const [open, setOpen] = useState(false);
   const chipRef = useRef<HTMLDivElement>(null);
+  // (Escape closes it and only it: a build being placed behind it stays.)
+  useEscape(compact && open, () => setOpen(false));
   useEffect(() => {
     if (!compact || !open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setOpen(false);
-      }
-    };
     const onDown = (e: PointerEvent) => {
       if (chipRef.current && !chipRef.current.contains(e.target as Node)) setOpen(false);
     };
-    window.addEventListener('keydown', onKey);
     window.addEventListener('pointerdown', onDown);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pointerdown', onDown);
-    };
+    return () => window.removeEventListener('pointerdown', onDown);
   }, [compact, open]);
   const card = st && st.card !== null ? st.card : null;
   const art = st?.happening ? happeningPainting(st.happening) : null;

@@ -197,8 +197,8 @@ export function App() {
           </ErrorBoundary>
         )}
         {ready && screen === 'editor' && (
-          <div style={{ display: 'contents' }} inert={modalOpen}>
-            <ErrorBoundary key="editor" name="editor">
+          <div key="editor" style={{ display: 'contents' }} inert={modalOpen}>
+            <ErrorBoundary name="editor">
               {LoadedEditor ? (
                 <LoadedEditor />
               ) : (
@@ -210,8 +210,8 @@ export function App() {
           </div>
         )}
         {ready && screen === 'harbour' && (
-          <div style={{ display: 'contents' }} inert={modalOpen}>
-            <ErrorBoundary key="harbour" name="harbour">
+          <div key="harbour" style={{ display: 'contents' }} inert={modalOpen}>
+            <ErrorBoundary name="harbour">
               <Suspense fallback={null}>
                 <Harbour />
               </Suspense>

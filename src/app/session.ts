@@ -884,10 +884,13 @@ class Session {
       const world = this.world;
       if (!world || run !== this.qualityRun) return;
       const from = useUI.getState().quality;
-      // A queued change was cancelled back to the active preset before it even began.
+      // A queued change was cancelled back to the active preset before it even began. (The veil
+      // goes too: a change cancelled after it set this preset left it up, and the game held.)
       if (q === from) {
         this.pendingQuality = null;
         this.qualityUndo = null;
+        useUI.getState().set({ qualityProgress: null });
+        world.animator.speed = animatorSpeed();
         return;
       }
       const current = () => run === this.qualityRun;

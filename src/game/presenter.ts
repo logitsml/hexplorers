@@ -128,11 +128,15 @@ export class Presenter {
     else if (this.holds.delete(reason) && this.holds.size === 0) this.nudge();
   }
 
-  /** setTimeout that a quit cancels, and skips firing while play is paused. */
+  /** setTimeout that a quit cancels, and that waits out a pause rather than firing in it. */
   private later(fn: () => void, ms: number) {
     const t = setTimeout(() => {
       this.timers.delete(t);
-      if (!this.disposed && !ui().paused) fn();
+      if (this.disposed) return;
+      // (Held, not dropped: some of these settle what the table shows, as a card that has flown
+      // from a hand taking it off that hand's count.)
+      if (ui().paused) this.later(fn, 250);
+      else fn();
     }, ms);
     this.timers.add(t);
   }

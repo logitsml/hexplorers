@@ -3639,7 +3639,7 @@ body:has(.modal-backdrop) .quality-toast {
   padding-bottom: 0;
   /* (A page taller than a short window, a laptop's 720 px, scrolls in its card rather than
      running off the top and bottom of the screen.) */
-  max-height: calc((100dvh - 24px) / var(--ui-scale, 1));
+  max-height: calc(100dvh - 24px);
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -7246,7 +7246,7 @@ kbd {
 
   .title-card {
     width: 100%;
-    height: calc(100dvh / var(--ui-scale, 1));
+    height: 100dvh;
     /* (The whole screen: a page's own cap, 24px short of it for a laptop's window, left a strip of
        sea over its square top.) */
     max-height: none;
@@ -7363,9 +7363,9 @@ kbd {
 /* The title's pages (the set-up page, the map list) as a card where the menu stands, as on a
      desktop, rather than a sheet over the whole screen: still scrolling inside, Set sail in reach. */
   .title-card {
-    width: min(560px, calc(100vw / var(--ui-scale, 1) - 32px));
+    width: min(560px, calc(100vw - 32px));
     height: auto;
-    max-height: calc((100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / var(--ui-scale, 1));
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     border-radius: var(--radius);
     padding: 20px 22px 0;
   }
