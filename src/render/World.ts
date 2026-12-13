@@ -14,7 +14,7 @@ import type { EventDieResult } from './fx/eventDie';
 import { DIE, Dice3D, type DiceSpot } from './fx/dice3d';
 import { DiceTotal3D } from './fx/diceTotal';
 import { piecesBright } from './board/pieces';
-import { cloudCover, cloudDrift, cloudSunDir, withCloudShadows } from './env/clouds';
+import { cloudCover, cloudDensity, cloudDrift, cloudSunDir, withCloudShadows } from './env/clouds';
 import { WIND, advanceWind, windStrength } from './env/wind';
 import { normalize, positionWorld, cameraPosition } from 'three/tsl';
 import { Seagrass } from './env/seagrass';
@@ -217,9 +217,15 @@ export class World {
       this.sceneTimer = 0.25;
       sfx.setScene({ height: Math.max(0, this.stage.camera.position.y) * lens(), night: this.time.night.value, wind: clamp01(windStrength.value - 0.6), storm: this.weather.storm });
     });
-    // A near bolt rings the sea where it lands and jolts the view.
+    // A near bolt rings the sea, throws up a plume of steam and spray, and jolts the view.
     this.weather.onStrike = (at, near) => {
       this.wildlife?.addRipple(at.x, at.z, 0.6 + 1.4 * near, 2.4);
+      this.wildlife?.addRipple(at.x, at.z, 1.1 + 1.8 * near, 3.2);
+      waterBurst(this.particles.spray, this.particles.mist, {
+        x: at.x, y: SEA_LEVEL + 0.04, z: at.z,
+        count: Math.round(14 + 22 * near), radius: 0.35 + 0.35 * near, ring: true,
+        up: [1.2, 2.6 + 1.4 * near], out: [0.4, 1.2 + 0.6 * near], size: 0.045 + 0.03 * near,
+      });
       if (near > 0.45 && !this.weather.gentle()) this.rig.addShake(0.014 * near);
     };
     this.stage.scene.add(this.weather.group);
@@ -888,12 +894,16 @@ export class World {
     const pd = this.effects.puddles;
     pd.value = THREE.MathUtils.clamp(pd.value + dt * (this.weather.rain.value > 0.2 ? 0.03 * this.weather.rain.value * this.weather.pace : -0.012 * this.weather.dryPace), 0, 1);
     advanceWind(dt, 1 + 0.9 * this.weather.overcast + 0.9 * this.weather.storm);
-    // Cloud shadows drift downwind (the shade samples the cloud field at p + drift, so the
-    // drift runs against the wind); more cloud when the weather closes in.
+    // Cloud shadows drift downwind; density eases under overcast (allowing dappled sunbreaks) and at night (soft lunar shadows).
     cloudDrift.value.x -= dt * 0.34 * windStrength.value * WIND.x;
     cloudDrift.value.y -= dt * 0.34 * windStrength.value * WIND.y;
     cloudCover.value = 0.32 + 0.6 * this.weather.overcast;
+    cloudDensity.value = 0.72 * (1 - 0.34 * this.weather.overcast) * (1 - 0.44 * night);
     cloudSunDir.value.copy(this.stage.sunDir);
+    // Low coastal sea mist rises softly at dawn, dusk, and during/after rain.
+    const sunEl = this.stage.sky.sunPosition.value.y / 400;
+    const twiMist = Math.max(0, 1 - Math.abs(sunEl - 0.05) / 0.25) * 0.22;
+    this.stage.seaMist.value = Math.min(0.45, twiMist + this.weather.rain.value * 0.26 + this.weather.wet.value * 0.1);
     if (this.ocean && this.tiles) {
       // Surf rings the coast only once every tile is up: until then the final coastline would
       // draw a line of foam across open water in front of the tiles still rising.
@@ -939,6 +949,7 @@ export class World {
         for (const m of this.life) m.update(dt, t);
         this.wildlife?.update(dt, t);
         this.fireflies(dt, night);
+        this.rainMist(dt);
       }
       if (this.wildlife) this.wildlife.daylight.value = 1 - night;
       for (const p of this.pools) p.update(dt);
@@ -975,6 +986,33 @@ export class World {
   }
 
   private fireflyTiles: { set: TileSet; list: TileSet['tiles'] } | null = null;
+  private rainMistTimer = 0;
+
+  /** Soft downwind mist puffs skimming mountain slopes and coastlines in heavy rain. */
+  private rainMist(dt: number) {
+    const rain = this.weather.rain.value;
+    if (rain < 0.45 || !this.tiles) return;
+    this.rainMistTimer -= dt;
+    if (this.rainMistTimer > 0) return;
+    this.rainMistTimer = 0.38 / rain;
+    const a = Math.random() * Math.PI * 2;
+    const r = this.islandRadius * (0.35 + Math.random() * 0.72);
+    const x = this.islandCentre.x + Math.cos(a) * r;
+    const z = this.islandCentre.z + Math.sin(a) * r;
+    this.particles.mist.emit({
+      x, y: SEA_LEVEL + 0.12 + Math.random() * 0.55, z,
+      vx: WIND.x * (0.28 + Math.random() * 0.25) * windStrength.value,
+      vy: 0.03 + Math.random() * 0.04,
+      vz: WIND.y * (0.28 + Math.random() * 0.25) * windStrength.value,
+      life: 2.8 + Math.random() * 2.0,
+      size: 0.55 + Math.random() * 0.55,
+      grow: 1.5,
+      color: '#cfd9e2',
+      alpha: 0.14 * rain,
+      fadeIn: 0.35,
+      drag: 0.15,
+    });
+  }
 
   /** Fireflies drift over forests and meadows at night. */
   private fireflies(dt: number, night: number) {

@@ -3,11 +3,13 @@
 // darkens and turns glossy, and if the sun is up as it clears, a rainbow arcs over the sea.
 
 import * as THREE from 'three/webgpu';
-import { windDir, windStrength } from './wind';
-import { Fn, attribute, cameraPosition, float, fract, mix, mod, normalize, positionGeometry, positionWorld, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import type { Node } from 'three/webgpu';
+import { windDir, windStrength, windTravel } from './wind';
+import { Fn, attribute, cameraPosition, dot, float, fract, mix, mod, normalize, positionGeometry, positionWorld, sin, smoothstep, step, time, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import type { Stage } from '../core/stage';
 import { keepNormals } from '../util/mrt';
 import { DETAIL_LAYER, SEA_LEVEL } from '../board/layout';
+import { frameState } from '../util/frame';
 import { Lightning } from './lightning';
 
 /** The haze lit by lightning: a cold blue-white. */
@@ -19,8 +21,14 @@ const OVERCAST_SHADE = (() => {
   const c = new THREE.Color('#8f9aa3');
   return c.multiplyScalar(1 / (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b));
 })();
+/** Cooler slate shadow tint during storms (#617084) at unit luminance. */
+const STORM_SHADE = (() => {
+  const c = new THREE.Color('#617084');
+  return c.multiplyScalar(1 / (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b));
+})();
 
 const DROPS = 2400;
+const ULTRA_DROPS = 3600;
 /** Half the side of the square of rain, centred on where the camera looks. */
 const AREA = 10;
 const TOP = 6;
@@ -98,52 +106,75 @@ export class Weather {
   private rainCentre = uniform(new THREE.Vector2());
   /** 0 by day, 1 at night: darkens rain streaks after sunset so they don't glow pale in the dark. */
   private nightU = uniform(0);
+  /** 0..1 active storm level (stretches streaks and drives gust squall sheets). */
+  private stormU = uniform(0);
+  /** 0..1.2 lightning flash lighting the falling rain curtains. */
+  private flashU = uniform(0);
+  /** Warm sun backlighting on rain during sunshowers / clearing. */
+  private sunBackU = uniform(0);
+  /** Low-sun warmth tint for the rainbow. */
+  private bowSun = uniform(new THREE.Color(1, 1, 1));
   private look = new THREE.Vector3();
   private seaPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -SEA_LEVEL);
   private ray = new THREE.Ray();
 
   constructor(private stage: Stage) {
-    // ---- rain streaks: thin camera-facing quads; position and fall are computed in the shader.
+    // ---- rain streaks: thin camera-facing quads; position, speed, gusts and far Ultra curtains on the GPU.
     const geo = new THREE.PlaneGeometry(0.009, 0.24);
     geo.translate(0, 0.12, 0);
-    const seeds = new Float32Array(DROPS * 3);
-    for (let i = 0; i < DROPS; i++) seeds.set([(Math.random() * 2 - 1) * AREA, Math.random(), (Math.random() * 2 - 1) * AREA], i * 3);
-    geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 3));
+    // 2400 foreground drops inside AREA, plus 1200 wider misty curtain streaks (w = 1) shown on Ultra.
+    const seeds = new Float32Array(ULTRA_DROPS * 4);
+    for (let i = 0; i < ULTRA_DROPS; i++) {
+      const far = i >= DROPS ? 1 : 0;
+      const span = far ? AREA * 2.15 : AREA;
+      seeds.set([(Math.random() * 2 - 1) * span, Math.random(), (Math.random() * 2 - 1) * span, far], i * 4);
+    }
+    geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
     const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
-    const seed = attribute<'vec3'>('aSeed', 'vec3');
+    const seed = attribute<'vec4'>('aSeed', 'vec4');
     const rain = this.rain;
     const around = this.rainCentre;
+    const isFar = step(0.5, seed.w);
+    // Deterministic per-drop speed jitter (0.85..1.35) so rain never falls as a uniform sheet.
+    const dropHash = fract(sin(seed.x.mul(12.9898).add(seed.z.mul(78.233))).mul(43758.5453));
     mat.positionNode = Fn(() => {
-      // Falling at ~7 units/s with a slight wind slant; wrapped through the column.
-      const h = float(TOP - SEA_LEVEL);
-      const y = fract(seed.y.sub(time.mul(1.2))).mul(h).add(SEA_LEVEL);
+      const h = mix(float(TOP - SEA_LEVEL), float(TOP * 1.45 - SEA_LEVEL), isFar);
+      const speed = mix(float(0.85), float(1.35), dropHash).mul(float(1.12).add(this.stormU.mul(0.28)));
+      const y = fract(seed.y.sub(time.mul(speed))).mul(h).add(SEA_LEVEL);
       const fallen = h.sub(y.sub(SEA_LEVEL));
-      // Each drop keeps its place on a grid of squares tiling the world, and the one square in
-      // use is the one round where the camera looks: as the view moves, drops leaving one side
-      // come in at the other, so the rain follows it without a drop jumping in view.
-      const x = mod(seed.x.sub(around.x).add(AREA), AREA * 2).sub(AREA).add(around.x);
-      const z = mod(seed.z.sub(around.y).add(AREA), AREA * 2).sub(AREA).add(around.y);
-      // (Slanting downwind with the scene's one wind, harder as it rises: see wind.ts.)
-      const slant = windDir.mul(windStrength.mul(0.09).add(0.03));
+      const area = mix(float(AREA), float(AREA * 2.15), isFar);
+      const x = mod(seed.x.sub(around.x).add(area), area.mul(2)).sub(area).add(around.x);
+      const z = mod(seed.z.sub(around.y).add(area), area.mul(2)).sub(area).add(around.y);
+      const slant = windDir.mul(windStrength.mul(0.095).add(0.03));
       const centre = vec3(x.add(fallen.mul(slant.x)), y, z.add(fallen.mul(slant.y)));
-      // Cylindrical billboard: the streak stays vertical but turns to face the camera.
       const toCam = normalize(vec2(cameraPosition.x.sub(centre.x), cameraPosition.z.sub(centre.z)));
       const right = vec3(toCam.y.negate(), 0, toCam.x);
-      return centre.add(right.mul(positionGeometry.x)).add(vec3(slant.x.negate(), 1, slant.y.negate()).mul(positionGeometry.y));
+      const widthScale = mix(float(1.0), float(2.5), isFar);
+      const lenScale = mix(float(1.0).add(this.stormU.mul(0.45)), float(1.85), isFar);
+      return centre
+        .add(right.mul(positionGeometry.x.mul(widthScale)))
+        .add(vec3(slant.x.negate(), 1, slant.y.negate()).mul(positionGeometry.y.mul(lenScale)));
     })();
-    mat.colorNode = vec4(mix(vec3(0.82, 0.88, 0.95), vec3(0.32, 0.42, 0.56), this.nightU), 1);
+    mat.colorNode = Fn(() => {
+      const base = mix(vec3(0.82, 0.88, 0.95), vec3(0.32, 0.42, 0.56), this.nightU);
+      const sunlit = mix(base, vec3(1.0, 0.93, 0.78), this.sunBackU.mul(0.55));
+      // Rain sheets ignite silver-blue during lightning flashes.
+      return vec4(sunlit.add(vec3(0.75, 0.84, 1.0).mul(this.flashU).mul(1.6)), 1);
+    })();
     mat.opacityNode = Fn(() => {
       const along = positionGeometry.y.div(0.24);
-      // Streaks right in front of the lens would read as white poles: fade them out up close.
-      const near = smoothstep(0.6, 2.5, positionWorld.sub(cameraPosition).length());
-      return rain.mul(0.55).mul(smoothstep(0, 0.4, along)).mul(smoothstep(1, 0.6, along)).mul(near);
+      const dist = positionWorld.sub(cameraPosition).length();
+      // Foreground streaks fade up close; far misty curtains live beyond the main rain box.
+      const near = mix(smoothstep(0.6, 2.5, dist), smoothstep(6.5, 13.5, dist), isFar);
+      // Travelling downwind squall waves modulate rain density like real gusting sheets.
+      const gustWave = sin(dot(positionWorld.xz, windDir).mul(0.42).sub(windTravel.mul(0.58))).mul(0.28).add(0.76);
+      const sheetAlpha = mix(float(0.55), float(0.26), isFar);
+      return rain.mul(sheetAlpha).mul(gustWave).mul(smoothstep(0, 0.4, along)).mul(smoothstep(1, 0.6, along)).mul(near);
     })();
-    // One draw for both faces: thin streaks, and their order among themselves doesn't show.
     mat.forceSinglePass = true;
     keepNormals(mat);
-    // (`count` instances of one streak, placed by the shader: no instance matrices needed.)
     this.drops = new THREE.Mesh(geo, mat);
-    this.drops.count = DROPS;
+    this.drops.count = frameState.ultra ? ULTRA_DROPS : DROPS;
     this.drops.frustumCulled = false;
     this.drops.renderOrder = 30;
     this.drops.layers.set(DETAIL_LAYER);
@@ -151,30 +182,47 @@ export class Weather {
     this.group.add(this.drops);
     this.disposables.push(geo, mat);
 
-    // ---- rainbow: a flat ring segment far out, coloured by radius, fading at its feet.
-    const inner = 78, outer = 85;
+    // ---- double rainbow: primary arc (78..85), subtle bright interior (Alexander's band), and
+    // faint reversed secondary bow (92..98) with downwind mist shimmer in one draw call.
+    const inner = 70, outer = 99;
     const bowGeo = new THREE.RingGeometry(inner, outer, 96, 1, 0, Math.PI);
     const bowMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
     bowMat.fog = false;
     const bow = this.rainbow;
-    bowMat.colorNode = Fn(() => {
-      const r = positionGeometry.xy.length();
-      const t = r.sub(inner).div(outer - inner); // 0 inside (violet) .. 1 outside (red)
-      const red = vec3(0.95, 0.25, 0.2), orange = vec3(1.0, 0.6, 0.15), yellow = vec3(1.0, 0.92, 0.3);
-      const green = vec3(0.3, 0.85, 0.35), blue = vec3(0.25, 0.5, 1.0), violet = vec3(0.55, 0.3, 0.9);
+    const spectrum = (t: Node<'float'>) => {
+      const red = vec3(0.96, 0.26, 0.2), orange = vec3(1.0, 0.6, 0.16), yellow = vec3(1.0, 0.92, 0.32);
+      const green = vec3(0.3, 0.85, 0.36), blue = vec3(0.25, 0.52, 1.0), violet = vec3(0.55, 0.3, 0.92);
       const c = mix(violet, blue, smoothstep(0.0, 0.2, t));
       const c2 = mix(c, green, smoothstep(0.2, 0.4, t));
       const c3 = mix(c2, yellow, smoothstep(0.4, 0.6, t));
       const c4 = mix(c3, orange, smoothstep(0.6, 0.78, t));
-      return vec4(mix(c4, red, smoothstep(0.78, 0.95, t)), 1);
+      return mix(c4, red, smoothstep(0.78, 0.96, t));
+    };
+    bowMat.colorNode = Fn(() => {
+      const r = positionGeometry.xy.length();
+      const t1 = r.sub(78).div(7).clamp(0, 1);
+      // Secondary rainbow reverses the spectrum (red inside, violet outside).
+      const t2 = float(1).sub(r.sub(92).div(6).clamp(0, 1));
+      const inSec = step(88.5, r);
+      const inInner = step(r, 78.2);
+      const arcCol = mix(spectrum(t1), spectrum(t2), inSec);
+      // Subtle warm sky brightening inside the primary bow (Alexander's bright interior).
+      const col = mix(arcCol, vec3(0.95, 0.92, 0.88), inInner).mul(this.bowSun);
+      return vec4(col, 1);
     })();
     bowMat.opacityNode = Fn(() => {
       const r = positionGeometry.xy.length();
-      const t = r.sub(inner).div(outer - inner);
-      const band = smoothstep(0.0, 0.12, t).mul(smoothstep(1.0, 0.85, t));
-      // Fade where it meets the sea, strongest at the top of the arc.
+      const t1 = r.sub(78).div(7);
+      const primary = smoothstep(0.0, 0.12, t1).mul(smoothstep(1.0, 0.85, t1));
+      const t2 = r.sub(92).div(6);
+      const secondary = smoothstep(0.0, 0.18, t2).mul(smoothstep(1.0, 0.82, t2)).mul(0.24);
+      const alexander = smoothstep(70.5, 77.5, r).mul(smoothstep(79.0, 77.6, r)).mul(0.09);
+      const band = primary.add(secondary).add(alexander);
+      // Gentle downwind mist-curtain shimmer across the arc.
+      const along = positionGeometry.x.div(outer);
+      const shimmer = sin(along.mul(18).sub(windTravel.mul(0.32))).mul(sin(along.mul(31).add(time.mul(0.35)))).mul(0.18).add(0.84);
       const height = positionGeometry.y.div(outer);
-      return bow.mul(0.35).mul(band).mul(smoothstep(0.0, 0.35, height));
+      return bow.mul(0.38).mul(band).mul(shimmer).mul(smoothstep(0.0, 0.32, height));
     })();
     bowMat.forceSinglePass = true;
     keepNormals(bowMat);
@@ -267,6 +315,9 @@ export class Weather {
     const wetTarget = this.rain.value > 0.15 ? 1 : 0;
     this.wet.value += (wetTarget - this.wet.value) * Math.min(1, dt * (wetTarget ? 0.2 * this.pace : 0.03 * this.dryPace));
     this.nightU.value = night;
+    this.stormU.value = this.storm;
+    this.sunBackU.value = (1 - night) * Math.max(0, 1 - this.overcast * 0.95);
+    this.drops.count = frameState.ultra ? ULTRA_DROPS : DROPS;
     if (night > 0.35 && this.rainbowHold > 0) this.rainbowHold = 0;
     this.rainbowHold = Math.max(0, this.rainbowHold - dt);
     const bowTarget = this.rainbowHold > 4 ? 1 : 0;
@@ -274,27 +325,36 @@ export class Weather {
     this.drops.visible = this.rain.value > 0.01;
     if (this.drops.visible) this.followCamera();
     this.bow.visible = this.rainbow.value > 0.01;
+    if (this.bow.visible) this.bowSun.value.setRGB(1, 1, 1).lerp(this.stage.sun.color, 0.45);
     this.onRain?.(this.rain.value);
 
     // Light and sky.
     const st = this.stage;
     const o = this.overcast;
-    st.sun.intensity *= 1 - 0.65 * o;
-    st.hemi.intensity *= 1 + 0.25 * o;
+    const s = this.storm;
+    st.sun.intensity *= 1 - 0.65 * o - 0.12 * s;
+    st.hemi.intensity *= 1 + 0.25 * o - 0.1 * s;
     // Overcast reads soft rather than just dark: the sun is already cut, so the grade greys
-    // and desaturates instead of the exposure dropping too.
-    st.grade.saturation.value *= 1 - 0.15 * o;
+    // and desaturates instead of the exposure dropping too. Storms pull shadows cooler slate.
+    st.grade.saturation.value *= 1 - 0.15 * o - 0.06 * s;
     const sh = st.grade.shadows.value;
-    sh.set(sh.x + (OVERCAST_SHADE.r - sh.x) * o, sh.y + (OVERCAST_SHADE.g - sh.y) * o, sh.z + (OVERCAST_SHADE.b - sh.z) * o, sh.w);
+    const shadeR = OVERCAST_SHADE.r + (STORM_SHADE.r - OVERCAST_SHADE.r) * s;
+    const shadeG = OVERCAST_SHADE.g + (STORM_SHADE.g - OVERCAST_SHADE.g) * s;
+    const shadeB = OVERCAST_SHADE.b + (STORM_SHADE.b - OVERCAST_SHADE.b) * s;
+    sh.set(sh.x + (shadeR - sh.x) * o, sh.y + (shadeG - sh.y) * o, sh.z + (shadeB - sh.z) * o, sh.w + 0.04 * s);
     st.scene.environmentIntensity *= 1 - 0.35 * o;
-    st.sky.cloudCoverage.value = 0.38 + 0.5 * o;
-    st.sky.cloudDensity.value = 0.5 + 0.4 * o;
+    st.sky.cloudCoverage.value = 0.38 + 0.5 * o + 0.08 * s;
+    st.sky.cloudDensity.value = 0.5 + 0.4 * o + 0.18 * s;
+    st.sky.cloudElevation.value = 0.5 - 0.22 * s;
+    st.sky.overcast.value = o;
+    st.sky.storm.value = s;
+    st.sky.mieCoefficient.value = 0.004 + 0.004 * o + 0.005 * s;
     if (st.scene.fog instanceof THREE.Fog) {
-      // (The overcast grey in the light there is: a storm at night closes in dark, not as a pale band on the horizon.)
-      this.greyNow.copy(this.grey).multiplyScalar(1 - 0.88 * night);
-      st.scene.fog.color.lerp(this.greyNow, 0.55 * o);
-      st.scene.fog.near = 38 - 24 * this.rain.value;
-      st.scene.fog.far = 210 - 90 * this.rain.value;
+      // (The overcast grey in the light there is: a storm closes in darker slate-blue, night-dimmed.)
+      this.greyNow.copy(this.grey).lerp(this.stormGrey, s).multiplyScalar(1 - 0.88 * night);
+      st.scene.fog.color.lerp(this.greyNow, Math.min(0.85, 0.55 * o + 0.22 * s));
+      st.scene.fog.near = 38 - 24 * this.rain.value - 4 * s;
+      st.scene.fog.far = 210 - 90 * this.rain.value - 18 * s;
     }
     // Storm: now and then lightning, mostly a bolt down to the sea, sometimes the clouds lit
     // from within; the whole scene flashes with each stroke, and the thunder follows.
@@ -305,15 +365,12 @@ export class Weather {
         this.nextFlash = 5 + Math.random() * 10;
       }
     }
-    // The strokes themselves are quick (the bolt is drawn at their pace), but the light they throw
-    // on the scene is eased: it swells over a tenth of a second and fades over half a second, so a
-    // strike brightens the sea and clouds like a passing glare rather than strobing the whole
-    // frame (a single stroke's own 40 ms spike, and its return strokes, were a hard flash).
     const raw = this.lightning(dt);
     this.flashLevel += (raw - this.flashLevel) * (1 - Math.exp(-dt / (raw > this.flashLevel ? 0.14 : 0.5)));
     const f = this.flashLevel < 0.002 ? 0 : this.flashLevel;
-    // The flash lights the clouds from within, brightest round the strike.
+    // The flash lights the clouds from within, and illuminates falling rain sheets.
     st.sky.flash.value = f;
+    this.flashU.value = f;
     if (f > 0) {
       st.hemi.intensity *= 1 + 1.6 * f;
       st.renderer.toneMappingExposure *= 1 + 0.1 * f;
@@ -391,6 +448,8 @@ export class Weather {
     this.bolt.mesh.visible = s.bolt && pulse > 0.01;
     this.bolt.glow.value = Math.min(1.6, pulse);
     this.bolt.branches.value = s.t < (s.strokes[1] ?? 1) ? 1 : 0.35;
+    // Rapid 30 ms downward leader sweep on the opening stroke (skipped under reduced motion).
+    this.bolt.leader.value = s.gentle ? 1.25 : Math.min(1.25, (s.t / 0.032) * 1.25);
     if (s.t > 1.8) {
       this.strike = null;
       this.bolt.mesh.visible = false;
@@ -423,6 +482,7 @@ export class Weather {
   private bowPlaced = false;
 
   private grey = new THREE.Color('#8f9aa3');
+  private stormGrey = new THREE.Color('#596675');
   private greyNow = new THREE.Color();
 
   /**

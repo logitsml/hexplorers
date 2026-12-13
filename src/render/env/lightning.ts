@@ -6,7 +6,7 @@
 // are compiled with everything else) and reshaped for each strike.
 
 import * as THREE from 'three/webgpu';
-import { attribute, clamp, dot, float, mix, step, uniform, vec3 } from 'three/tsl';
+import { attribute, clamp, dot, float, mix, smoothstep, step, uniform, vec3 } from 'three/tsl';
 import { SEA_LEVEL } from '../board/layout';
 
 /** Room for the main channel, its branches and the glow (in quads). */
@@ -22,6 +22,8 @@ export class Lightning {
   readonly glow = uniform(0);
   /** How much of the branches still shows: they light with the first stroke, then fade. */
   readonly branches = uniform(1);
+  /** 0..1.2 downward leader sweep across the channel height during the opening 30 ms of a strike. */
+  readonly leader = uniform(1.2);
   private geometry = new THREE.BufferGeometry();
   private pos: Float32Array;
   private edge: Float32Array;
@@ -49,8 +51,8 @@ export class Lightning {
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     // Additive, so both faces go in one draw rather than three's two passes.
     m.forceSinglePass = true;
-    // Kinds: 0 the core, 1 its halo, 2 the glow on the water. Ribbons fade across their width
-    // (edge.x), the glow from its middle out (edge.xy).
+    // Kinds: 0 the core, 1 its halo, 2 the glow on the water / cloud exit. Ribbons fade across their
+    // width (edge.x) and store normalised downward height in edge.y; discs fade radially (edge.xy).
     const e = attribute<'vec2'>('aEdge', 'vec2');
     const k = attribute<'float'>('aKind', 'float');
     const isGlow = step(1.5, k);
@@ -58,16 +60,22 @@ export class Lightning {
     const isCore = float(1).sub(step(0.5, k));
     const r2 = mix(e.x.mul(e.x), dot(e, e), isGlow);
     const fall = clamp(float(1).sub(r2), 0, 1);
-    // Far brighter than white at the core, so it burns out and blooms.
-    const color = vec3(1.0, 0.97, 1.0)
-      .mul(isCore.mul(5))
-      .add(vec3(0.55, 0.6, 1.0).mul(isHalo.mul(1.6)))
-      .add(vec3(0.75, 0.8, 1.0).mul(isGlow.mul(1.5)));
+    // Plasma cools from incandescent white-cyan at peak stroke to violet-indigo as the channel fades.
+    const hot = smoothstep(0.15, 0.95, this.glow);
+    const coreCol = mix(vec3(0.62, 0.56, 1.0), vec3(0.97, 0.99, 1.0), hot);
+    const haloCol = mix(vec3(0.42, 0.36, 0.92), vec3(0.60, 0.68, 1.0), hot);
+    const color = coreCol
+      .mul(isCore.mul(5.6))
+      .add(haloCol.mul(isHalo.mul(1.7)))
+      .add(vec3(0.75, 0.82, 1.0).mul(isGlow.mul(1.5)));
+    // Downward leader progression along ribbon height (discs appear once the leader reaches them).
+    const leaderMask = mix(smoothstep(this.leader, this.leader.sub(0.18), e.y), smoothstep(0.85, 1.05, this.leader), isGlow);
     m.colorNode = color;
     m.opacityNode = fall
       .mul(fall)
       .mul(attribute<'float'>('aAlpha', 'float'))
       .mul(mix(float(1), this.branches, attribute<'float'>('aBranch', 'float')))
+      .mul(leaderMask)
       .mul(this.glow);
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.name = 'lightning';
@@ -88,7 +96,8 @@ export class Lightning {
     // The channel leans a little and starts somewhere in the cloud above.
     const top = new THREE.Vector3(ground.x + (Math.random() - 0.5) * height * 0.5, SEA_LEVEL + height, ground.z + (Math.random() - 0.5) * height * 0.5);
     const main = channel(top, ground.clone().setY(SEA_LEVEL), 6, 0.32);
-    this.ribbon(main, core, eye, 0);
+    const topY = top.y, spanY = Math.max(0.1, topY - SEA_LEVEL);
+    this.ribbon(main, core, eye, 0, 1, topY, spanY);
     // Branches fork off the upper two thirds, heading down and outwards, and stop short.
     const forks = 3 + Math.floor(Math.random() * 4);
     for (let f = 0; f < forks; f++) {
@@ -98,24 +107,25 @@ export class Lightning {
       const len = height * (0.15 + Math.random() * 0.3);
       const to = from.clone().addScaledVector(out, len * (0.5 + Math.random() * 0.5)).add(new THREE.Vector3(0, -len * (0.6 + Math.random() * 0.5), 0));
       const twig = channel(from, to, 4, 0.38);
-      this.ribbon(twig, core * 0.55, eye, 1, 0.75);
+      this.ribbon(twig, core * 0.55, eye, 1, 0.75, topY, spanY);
       // And sometimes a fork of the fork.
       if (Math.random() < 0.5) {
         const j = Math.floor(twig.length * (0.3 + Math.random() * 0.4));
         const out2 = out.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, (Math.random() - 0.5) * 2);
         const to2 = twig[j].clone().addScaledVector(out2, len * 0.3).add(new THREE.Vector3(0, -len * 0.35, 0));
-        this.ribbon(channel(twig[j], to2, 3, 0.4), core * 0.35, eye, 1, 0.55);
+        this.ribbon(channel(twig[j], to2, 3, 0.4), core * 0.35, eye, 1, 0.55, topY, spanY);
       }
     }
-    // The water lights up where it lands.
-    this.glowDisc(ground.clone().setY(SEA_LEVEL + 0.02), Math.max(0.55, core * 12));
+    // The water lights up where it lands, and the cloud base flares where the bolt exits.
+    this.glowDisc(ground.clone().setY(SEA_LEVEL + 0.02), Math.max(0.55, core * 12), 0.65);
+    this.glowDisc(top.clone(), Math.max(1.8, core * 28), 0.42);
     const g = this.geometry;
     for (const name of ['position', 'aEdge', 'aKind', 'aAlpha', 'aBranch']) g.getAttribute(name).needsUpdate = true;
     g.setDrawRange(0, this.quads * 6);
   }
 
   /** Core and halo quads along a polyline, turned to face `eye`. */
-  private ribbon(points: THREE.Vector3[], width: number, eye: THREE.Vector3, isBranch: number, alpha = 1) {
+  private ribbon(points: THREE.Vector3[], width: number, eye: THREE.Vector3, isBranch: number, alpha = 1, topY = 20, spanY = 20) {
     for (let i = 0; i + 1 < points.length; i++) {
       const a = points[i], b = points[i + 1];
       dir.subVectors(b, a);
@@ -123,28 +133,30 @@ export class Lightning {
       side.crossVectors(dir, tmp).normalize();
       // Thinner towards the ends of a branch, as the charge runs out.
       const taper = isBranch ? 1 - (0.7 * i) / points.length : 1;
-      this.quad(a, b, side, width * taper, 0, alpha, isBranch);
-      this.quad(a, b, side, width * taper * 4.5, 1, alpha * 0.28, isBranch);
+      const ha = THREE.MathUtils.clamp((topY - a.y) / spanY, 0, 1);
+      const hb = THREE.MathUtils.clamp((topY - b.y) / spanY, 0, 1);
+      this.quad(a, b, side, width * taper, 0, alpha, isBranch, ha, hb);
+      this.quad(a, b, side, width * taper * 4.5, 1, alpha * 0.28, isBranch, ha, hb);
     }
   }
 
-  private quad(a: THREE.Vector3, b: THREE.Vector3, s: THREE.Vector3, width: number, kind: number, alpha: number, isBranch: number) {
+  private quad(a: THREE.Vector3, b: THREE.Vector3, s: THREE.Vector3, width: number, kind: number, alpha: number, isBranch: number, ha = 0, hb = 0) {
     if (this.quads >= MAX_QUADS) return;
     const h = width / 2;
-    const corners: [THREE.Vector3, number][] = [
-      [a, -1],
-      [a, 1],
-      [b, 1],
-      [a, -1],
-      [b, 1],
-      [b, -1],
+    const corners: [THREE.Vector3, number, number][] = [
+      [a, -1, ha],
+      [a, 1, ha],
+      [b, 1, hb],
+      [a, -1, ha],
+      [b, 1, hb],
+      [b, -1, hb],
     ];
-    this.write(corners.map(([p, u]) => [p.x + s.x * h * u, p.y + s.y * h * u, p.z + s.z * h * u, u, 0]), kind, alpha, isBranch);
+    this.write(corners.map(([p, u, hy]) => [p.x + s.x * h * u, p.y + s.y * h * u, p.z + s.z * h * u, u, hy]), kind, alpha, isBranch);
   }
 
-  private glowDisc(c: THREE.Vector3, r: number) {
+  private glowDisc(c: THREE.Vector3, r: number, alpha = 0.6) {
     const v = (u: number, w: number) => [c.x + u * r, c.y, c.z + w * r, u, w];
-    this.write([v(-1, -1), v(1, -1), v(1, 1), v(-1, -1), v(1, 1), v(-1, 1)], 2, 0.6, 0);
+    this.write([v(-1, -1), v(1, -1), v(1, 1), v(-1, -1), v(1, 1), v(-1, 1)], 2, alpha, 0);
   }
 
   private write(verts: number[][], kind: number, alpha: number, isBranch: number) {

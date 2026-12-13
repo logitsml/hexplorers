@@ -31,11 +31,12 @@ export const cloudSunDir = uniform(new THREE.Vector3(0.4, 0.7, -0.5)).setGroup(r
 export const squall = uniform(new THREE.Vector4(0, 0, 1, 0)).setGroup(renderGroup);
 
 export const LAYER_HEIGHT = 9;
-/** Texels across the baked field, and the world units it spans on the cloud layer. */
-const SIZE = 768;
+/** Texels across the baked field, and the world units it spans on the cloud layer (2.67 texels/unit, >2.5x Nyquist). */
+const SIZE = 512;
 const SPAN = 192;
-/** Milliseconds between bakes (time-paced rather than frame-counted so 120 Hz screens don't bake twice as often). */
+/** Milliseconds between bakes (time-paced rather than frame-counted so 120 Hz screens don't bake twice as often; smoother on Ultra). */
 const BAKE_MS = 110;
+const BAKE_MS_ULTRA = 60;
 
 /** Where the sun ray through world xz (height y) meets the cloud layer, in the field's coordinates. */
 const layerPoint = (p: Node<'vec3'>) => {
@@ -98,7 +99,7 @@ class CloudField {
     // (Dry frames only need its pipeline: they draw nothing, and the field they clear is baked
     // again by the next real frame.)
     if (frameState.dry) this.lastBakeAt = -Infinity;
-    else if (now - this.lastBakeAt < BAKE_MS) return;
+    else if (now - this.lastBakeAt < (frameState.ultra ? BAKE_MS_ULTRA : BAKE_MS)) return;
     if (!frameState.dry) {
       this.lastBakeAt = now;
       const fwd = camera.getWorldDirection(this.fwd).setY(0);

@@ -39,6 +39,7 @@ import {
   cameraPosition,
   rangeFogFactor,
   fog,
+  exp,
   sample,
   screenUV,
   packNormalToRGB,
@@ -62,7 +63,7 @@ import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { DETAIL_LAYER, SEA_LEVEL } from '../board/layout';
 import { setTerrainRings } from '../board/tiles';
 import { setMrtRenderer } from '../util/mrt';
-import { frameState } from '../util/frame';
+import { frameState, ultraTier } from '../util/frame';
 import { IslandLighting } from '../fx/lampLights';
 import { IslandSky } from '../env/sky';
 import { cloudField } from '../env/clouds';
@@ -136,7 +137,7 @@ export const QUALITY: Record<Quality, QualitySettings> = {
   low: { pixelRatio: 1, shadowMap: 1024, ao: false, aoPrepass: false, dof: false, bloom: false, aa: 'reproject', motionBlur: false, foliage: 0.35, terrainRings: 28, reflections: 0, pointLights: false, supersample: 1, shadowEvery: 2, seaLow: true, cap60: true, cap60At90: true, displayRatio: 1 },
   medium: { pixelRatio: 1.25, shadowMap: 2048, ao: true, aoPrepass: false, dof: false, bloom: true, aa: 'reproject', motionBlur: false, foliage: 0.6, terrainRings: 36, reflections: 0, pointLights: false, supersample: 1, shadowEvery: 2, seaLow: false, cap60: true, cap60At90: false, displayRatio: 2 },
   high: { pixelRatio: 1.5, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1, terrainRings: 36, reflections: 0.5, pointLights: true, supersample: 1, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
-  ultra: { pixelRatio: 2, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1.4, terrainRings: 36, reflections: 0.7, pointLights: true, supersample: 1.5, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
+  ultra: { pixelRatio: 2, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1.4, terrainRings: 40, reflections: 0.7, pointLights: true, supersample: 1.5, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
 };
 
 /**
@@ -221,7 +222,7 @@ export class Stage {
   };
   /** Sky colour at unit luminance (set by TimeOfDay): occluded light takes on its hue. */
   skyTint = uniform(new THREE.Color(1, 1, 1));
-  /** Fog: its keyed colour, range, and the sun's colour it takes on looking towards the sun. */
+  /** Fog: its keyed colour, range, height mist, and solar/lunar forward scattering. */
   fogColor = uniform(new THREE.Color(0xbcd6e6));
   fogNear = uniform(38);
   fogFar = uniform(210);
@@ -229,14 +230,24 @@ export class Stage {
   fogReach = uniform(210);
   fogSun = uniform(new THREE.Color(1, 0.9, 0.75));
   fogSunDir = uniform(new THREE.Vector3(0, 1, 0));
+  fogMoonDir = uniform(new THREE.Vector3(0, 1, 0));
+  fogMoonStrength = uniform(0);
+  /** Low-lying coastal sea mist (dawn/dusk/rain), faded away when looking from high overhead. */
+  seaMist = uniform(0);
+  private fogLiftU = uniform(0);
+  /** 0 by day, 1 at night: opens shadow detail gently under moonlight. */
+  nightToe = uniform(0);
   /**
    * Colour of the haze in a view direction: the keyed fog colour, glowing towards the sun's
-   * colour around the sun (forward scattering), as a hazy sky does.
+   * colour around the sun (with a tighter Mie forward halo) and cool moon-silver at night.
    */
   fogColorAt = Fn(([dir]: [Node<'vec3'>]) => {
     const s = max(dot(dir, this.fogSunDir), 0);
-    const glow = pow(s, 8).mul(0.6).add(pow(s, 2).mul(0.18));
-    return mix(this.fogColor, this.fogSun, glow);
+    const glow = pow(s, 32).mul(0.42).add(pow(s, 8).mul(0.52)).add(pow(s, 2).mul(0.16)).clamp(0, 1);
+    const sunlit = mix(this.fogColor, this.fogSun, glow);
+    const m = max(dot(dir, this.fogMoonDir), 0);
+    const moonHaze = pow(m, 6).mul(0.24).mul(this.fogMoonStrength);
+    return mix(sunlit, vec3(0.32, 0.42, 0.68), moonHaze);
   });
   /** The renderer's default lighting, and the clustered lighting used while lamps cast light. */
   private plainLighting: THREE.Lighting | null = null;
@@ -261,6 +272,9 @@ export class Stage {
     this.quality = QUALITY[quality];
     setTerrainRings(this.quality.terrainRings);
     frameState.seaLow = this.quality.seaLow;
+    frameState.ultra = quality === 'ultra';
+    ultraTier.value = quality === 'ultra' ? 1 : 0;
+    this.sharpness.value = quality === 'ultra' ? 0.42 : quality === 'high' ? 0.56 : 0.66;
     // (WebGPU only where it was found to run the game, on the device found: see gpuProbe.ts.)
     const gpu = probedGpu();
     const forceWebGL = new URLSearchParams(location.search).has('webgl') || gpu === null;
@@ -286,9 +300,17 @@ export class Stage {
     this.camera.lookAt(0, 0, 0);
 
     // The keyed fog (colour and range) lives on scene.fog, which time of day and weather
-    // adjust; the fog actually drawn is this node, which adds the glow towards the sun.
+    // adjust; the fog actually drawn combines range haze with low coastal sea mist in the distance.
     this.scene.fog = new THREE.Fog(0xbcd6e6, 38, 210);
-    this.scene.fogNode = fog(this.fogColorAt(normalize(positionWorld.sub(cameraPosition))), rangeFogFactor(this.fogNear, this.fogFar));
+    const fogFactor = Fn(() => {
+      const range = rangeFogFactor(this.fogNear, this.fogFar);
+      const dist = length(positionWorld.sub(cameraPosition));
+      const hAboveSea = max(positionWorld.y.sub(SEA_LEVEL), 0);
+      const liftFade = float(1).sub(smoothstep(0, 18, this.fogLiftU));
+      const mist = exp(hAboveSea.negate().mul(0.32)).mul(this.seaMist).mul(smoothstep(14, 72, dist)).mul(liftFade);
+      return clamp(range.add(mist.mul(float(1).sub(range))), 0, 1);
+    })();
+    this.scene.fogNode = fog(this.fogColorAt(normalize(positionWorld.sub(cameraPosition))), fogFactor);
 
     // Sun: golden-hour key light from the north-west so shadows fall towards the viewer's lower right.
     this.sun = new THREE.DirectionalLight(0xfff1de, 3.3);
@@ -314,6 +336,9 @@ export class Stage {
 
     this.sky = new IslandSky();
     this.sky.scale.setScalar(450);
+    // Drawn after opaque land, seabed and far mountains (0) and before transparent sea (10), so
+    // hardware Early-Z skips 60–90% of sky pixels occluded by the island and distant ranges.
+    this.sky.renderOrder = 5;
     this.sky.turbidity.value = 3.2;
     this.sky.rayleigh.value = 1.35;
     this.sky.mieCoefficient.value = 0.004;
@@ -426,6 +451,8 @@ export class Stage {
       this.envScene = new THREE.Scene();
       this.envSky = new IslandSky();
       this.envSky.scale.setScalar(450);
+      // Fast 4-octave path without Milky Way / cirrus / sun-march for cheap PMREM bakes.
+      this.envSky.detail.value = 0;
       this.envScene.add(this.envSky);
     }
     const sky = this.envSky;
@@ -437,6 +464,13 @@ export class Stage {
     // fair-weather clouds stay out: they would wash the island with white sky light).
     sky.cloudCoverage.value = Math.max(0, this.sky.cloudCoverage.value - 0.38) * 1.6;
     sky.cloudDensity.value = this.sky.cloudDensity.value;
+    sky.cloudScale.value = this.sky.cloudScale.value;
+    sky.cloudElevation.value = this.sky.cloudElevation.value;
+    sky.overcast.value = this.sky.overcast.value;
+    sky.storm.value = this.sky.storm.value;
+    sky.horizonColor.value.copy(this.sky.horizonColor.value);
+    sky.moonDirection.value.copy(this.sky.moonDirection.value);
+    sky.moonLight.value = this.sky.moonLight.value;
     sky.sunPosition.value.copy(this.sky.sunPosition.value);
     sky.showSunDisc.value = 0;
     this.envTarget = this.pmrem.fromScene(this.envScene, 0, 1, 500, this.envTarget ? { renderTarget: this.envTarget } : {});
@@ -501,7 +535,33 @@ export class Stage {
   timeFrames = false;
 
   /** How much the temporal presets are sharpened after their AA (see sharpen): 0 none, 1 the most. */
-  sharpness = uniform(0.66);
+  sharpness = uniform(0.56);
+  /** Active bloom node on Medium/High/Ultra, modulated by TimeOfDay for golden-hour and night warmth. */
+  private bloomNode: ReturnType<typeof bloom> | null = null;
+  private bloomMood = { strength: 0.16, radius: 0.3, threshold: 1.6, warm: 0, night: 0 };
+
+  setBloomMood(strength: number, radius: number, threshold: number, warm: number, night: number) {
+    const m = this.bloomMood;
+    m.strength = strength;
+    m.radius = radius;
+    m.threshold = threshold;
+    m.warm = warm;
+    m.night = night;
+    const b = this.bloomNode;
+    if (!b) return;
+    b.strength.value = strength;
+    b.radius.value = radius;
+    b.threshold.value = threshold;
+    // Subtle per-mip bloom tinting: warm golden haze at dawn/sunset, faint cool glow under night sky.
+    const tints = b.bloomTintColors;
+    for (let i = 0; i < tints.length; i++) {
+      const w = i / Math.max(1, tints.length - 1);
+      const wr = 1 + 0.02 * warm * w - 0.08 * night * w;
+      const wg = 1 - 0.12 * warm * w - 0.05 * night * w;
+      const wb = 1 - 0.24 * warm * w + 0.06 * night * w;
+      tints[i].set(wr, wg, wb);
+    }
+  }
   /** 1 while the camera's motion blur is on (Settings), 0 off: it switches without a rebuild. */
   private blurOn = uniform(1);
 
@@ -567,12 +627,15 @@ export class Stage {
     let lit: Node<'vec4'> = vec4(color.rgb, float(1));
 
     const aoScale = q.pixelRatio > 1.25 ? 0.5 : 0.75;
-    const tuneAO = (aoPass: ReturnType<typeof ao>) => {
+    const tuneAO = (aoPass: ReturnType<typeof ao>, temporal: boolean) => {
       aoPass.resolutionScale = aoScale;
       aoPass.radius.value = 0.35;
-      aoPass.distanceExponent.value = 1.4;
       aoPass.scale.value = 1.15;
       aoPass.thickness.value = 0.8;
+      // On TRAA tiers, temporal GTAO rotates slice directions across frames (resolved by TRAA),
+      // giving cleaner occlusion at 10 samples instead of 16 for a large GPU saving on High & Ultra.
+      aoPass.useTemporalFiltering = temporal;
+      aoPass.samples.value = temporal ? 10 : 12;
       return aoPass;
     };
     let context: ReturnType<typeof builtinAOContext> | null = null;
@@ -591,6 +654,7 @@ export class Stage {
       if (!this.ambient) {
         const preNormal = this.prePass.getTextureNode('output');
         const aoPass = ao(this.prePass.getTextureNode('depth'), sample((uv) => unpackRGBToNormal(preNormal.sample(uv).rgb)), this.camera);
+        tuneAO(aoPass, q.aa === 'taa');
         // The sea's mirror is rendered from a camera below the water, inside this pass, and so
         // inherits its context; the AO texture belongs to the main view (in the mirror it painted
         // bands into the reflection), so only views from above the sea are occluded.
@@ -606,7 +670,7 @@ export class Stage {
         node.setup = (builder) => (result ??= setup(builder));
         this.ambient = { ao: aoPass, context: builtinAOContext(mix(float(1), aoPass.getTextureNode().sample(screenUV).r, fromAbove)) };
       }
-      tuneAO(this.ambient.ao);
+      tuneAO(this.ambient.ao, q.aa === 'taa');
       context = this.ambient.context;
     } else {
       // The prepass and the AO give back their screen-sized buffers while unused.
@@ -620,7 +684,7 @@ export class Stage {
 
     // Post-process AO goes in before the temporal resolve so TRAA also smooths its noise.
     if (postAO && normal) {
-      const aoPass = this.own(tuneAO(ao(depth, normal, this.camera)));
+      const aoPass = this.own(tuneAO(ao(depth, normal, this.camera), false));
       this.scaled.push((k) => (aoPass.resolutionScale = aoScale * k));
       const aoTex = aoPass.getTextureNode();
       // Faded out with distance, gone by the far islands (in the haze): out there a pixel spans more
@@ -645,11 +709,19 @@ export class Stage {
     lit = vec4(min(lit.rgb, vec3(6)), lit.a);
 
     let dofNode: ReturnType<typeof dof> | null = null;
+    let preDof: THREE.TextureNode | null = null;
     if (q.dof) {
       const viewZ = scenePass.getViewZNode();
       // Tilt-shift: the board around the focus stays crisp, the horizon and extreme foreground soften.
-      dofNode = this.own(dof(this.own(convertToTexture(lit)), viewZ, this.focus, this.focalRange, this.bokeh));
-      lit = dofNode as unknown as Node<'vec4'>;
+      preDof = this.own(convertToTexture(lit)) as unknown as THREE.TextureNode;
+      dofNode = this.own(dof(preDof, viewZ, this.focus, this.focalRange, this.bokeh));
+      // Skip all 7 DoF passes when Board Blur is turned off (still runs during dry precompile frames).
+      const runDof = dofNode.updateBefore.bind(dofNode);
+      dofNode.updateBefore = (frame: unknown) => {
+        if (this.bokeh.value < 0.005 && !frameState.dry) return;
+        runDof(frame as never);
+      };
+      lit = mix(preDof as unknown as Node<'vec4'>, dofNode as unknown as Node<'vec4'>, step(0.005, this.bokeh)) as unknown as Node<'vec4'>;
     }
 
     if (blur && vel) {
@@ -661,7 +733,9 @@ export class Stage {
       const capped = v.mul(min(float(1), float(0.012).div(length(v).add(1e-5)))).mul(this.blurOn);
       // The depth of field's own result texture when there is one (no extra copy).
       // (r186 has getTextureNode on the depth of field; its type declaration doesn't.)
-      const src = dofNode ? (dofNode as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode() : this.own(convertToTexture(lit));
+      const dofTex = dofNode ? (dofNode as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode() : null;
+      const src = dofTex ?? (this.own(convertToTexture(lit)) as unknown as THREE.TextureNode);
+      const useDof = step(0.005, this.bokeh);
       // three's motionBlur with 10 taps, except that with the camera still (inside the dead
       // zone) every tap reads the same texel, so it takes one. (It averages n + 1 taps over n,
       // so a still frame comes out 11/10 as bright: kept, as the grade was tuned with it. With
@@ -670,10 +744,20 @@ export class Stage {
       const blurred = Fn(() => {
         // The centre tap from the depth of field node itself: that keeps the node in the graph,
         // which is what makes it render each frame (its texture alone wouldn't).
-        const c = (dofNode ? (dofNode as unknown as Node<'vec4'>) : src.sample(uv())).toVar();
+        const centre = dofNode && preDof ? mix(preDof.sample(uv()).level(float(0)), dofNode as unknown as Node<'vec4'>, useDof) : src.sample(uv());
+        const c = centre.toVar();
         If(length(capped).greaterThan(0), () => {
           Loop({ start: int(1), end: int(10), type: 'int', condition: '<=' }, ({ i }: { i: Node<'int'> }) => {
-            c.addAssign(src.sample(uv().add(capped.mul(float(i).div(9).sub(0.5)))).level(float(0)));
+            const p = uv().add(capped.mul(float(i).div(9).sub(0.5)));
+            if (dofTex && preDof) {
+              If(this.bokeh.greaterThanEqual(0.005), () => {
+                c.addAssign(dofTex.sample(p).level(float(0)));
+              }).Else(() => {
+                c.addAssign(preDof.sample(p).level(float(0)));
+              });
+            } else {
+              c.addAssign(src.sample(p).level(float(0)));
+            }
           });
         }).Else(() => {
           c.mulAssign(this.blurOn.add(10));
@@ -685,45 +769,62 @@ export class Stage {
       lit = q.bloom ? (this.own(convertToTexture(blurred)) as unknown as Node<'vec4'>) : blurred;
     }
 
-    // After TRAA, its softening taken back (see sharpen), from the texture the chain has here
-    // already on High and Ultra (the motion blur's: the bloom reads it too). (The lighter temporal
-    // AA is sharpened on its way to the screen, below.)
+    // After TRAA, its softening taken back (see sharpen), masked off on sky pixels so sky
+    // gradients, stars and the moon halo stay silky smooth while board geometry stays crisp.
     let out = lit;
     let frostLit = lit;
+    const nonSky = smoothstep(0.9999, 0.9995, depth.sample(screenUV).r);
     if (q.aa === 'taa') {
       const isTexture = (lit as unknown as { isTextureNode?: boolean }).isTextureNode;
       const litTex = (isTexture ? lit : this.own(convertToTexture(lit))) as unknown as THREE.TextureNode;
-      out = sharpen(litTex, this.sharpness);
+      out = sharpen(litTex, this.sharpness.mul(nonSky));
       // Frost renders into a half/quarter-res target: sharpen's integer screenCoordinate texel
       // loads would sample only the top-left corner of the screen there, and blur removes RCAS
       // sharpening anyway, so frost reads the uv-sampled unsharpened texture.
       frostLit = litTex as unknown as Node<'vec4'>;
     }
+    this.bloomNode = null;
     if (q.bloom) {
       // High threshold with a soft knee: only genuinely bright highlights glow, without a
       // milky veil over the island when looking towards the sun.
-      const b = this.own(bloom(lit, 0.16, 0.3, 1.6));
+      const b = this.own(bloom(lit, this.bloomMood.strength, this.bloomMood.radius, this.bloomMood.threshold));
       b.smoothWidth.value = 1.0;
+      // On 2x/supersampled Ultra, bloom is low-frequency so 0.35x gives the same silky halo at half the GPU cost.
       if (q.aa === 'reproject') this.scaled.push((k) => b.setResolutionScale(0.5 * k));
+      else if (q.pixelRatio > 1.5) b.setResolutionScale(0.35);
+      this.bloomNode = b;
+      this.setBloomMood(this.bloomMood.strength, this.bloomMood.radius, this.bloomMood.threshold, this.bloomMood.warm, this.bloomMood.night);
       out = vec4(out.rgb.add(b.rgb), 1);
       if (q.aa === 'taa') frostLit = vec4(frostLit.rgb.add(b.rgb), 1);
     }
 
-    // Grading keyed to the time of day: white balance and saturation, the shadows tinted
-    // towards the sky and the highlights towards the sun, and a soft vignette.
+    // Grading keyed to the time of day: white balance, selective vibrance (lifting muted sky and
+    // foliage tones without clipping saturated player colours), shadow/highlight split, subtle
+    // night shadow lift, and a sky-friendly vignette (lighter at the upper corners).
     const g = this.grade;
     const gradeAndShow = (src: Node<'vec4'>) => {
       const graded = Fn(() => {
         const c = cdl(vec4(src.rgb, 1), g.balance, vec3(0), vec3(1), g.saturation).rgb.toVar();
+        // Selective vibrance: subtly enriches muted terrain and twilight hues while leaving vivid pieces faithful.
+        const mxC = max(c.r, max(c.g, c.b));
+        const mnC = min(c.r, min(c.g, c.b));
+        const satEst = mxC.sub(mnC).div(mxC.add(1e-4));
+        const l0 = luminance(c);
+        c.assign(mix(vec3(l0), c, float(1).add(float(1).sub(satEst).mul(0.08))));
         // Shadows and highlights by brightness, compressed so the split holds in HDR.
         const l = luminance(c);
         const tl = l.div(l.add(0.35));
         const inShadow = smoothstep(0.62, 0.1, tl).mul(g.shadows.w);
         const inLight = smoothstep(0.45, 0.95, tl).mul(g.highlights.w);
         c.assign(c.mul(mix(vec3(1), g.shadows.xyz, inShadow)).mul(mix(vec3(1), g.highlights.xyz, inLight)));
-        const d = length(uv().sub(0.5).mul(vec2(1.0, 0.85)));
-        const vig = clamp(pow(smoothstep(0.85, 0.25, d), 0.8), 0, 1);
-        c.assign(c.mul(mix(0.72, 1.0, vig)));
+        // Gentle moonlight shadow floor lift so dark nocturnal relief stays legible rather than crushing.
+        c.assign(pow(c.max(0), vec3(mix(float(1.01), float(0.975), this.nightToe))));
+        // Asymmetrical vignette: lighter along the upper sky so dawn and twilight stay wide and luminous.
+        const pUV = uv();
+        const d = length(pUV.sub(0.5).mul(vec2(1.0, 0.85)));
+        const vig = clamp(pow(smoothstep(0.92, 0.3, d), 0.8), 0, 1);
+        const cornerFloor = mix(float(0.77), float(0.87), smoothstep(0.25, 0.85, pUV.y));
+        c.assign(c.mul(mix(cornerFloor, 1.0, vig)));
         return vec4(c, 1);
       })();
       return renderOutput(graded, this.renderer.toneMapping, this.renderer.outputColorSpace);
@@ -754,7 +855,7 @@ export class Stage {
         finished.setResolutionScale(k);
         resolve.scale = k;
       });
-      const sharp = sharpen(resolve.getTextureNode() as unknown as THREE.TextureNode, this.sharpness, resolve as unknown as Node<'vec4'>);
+      const sharp = sharpen(resolve.getTextureNode() as unknown as THREE.TextureNode, this.sharpness.mul(nonSky), resolve as unknown as Node<'vec4'>);
       pipeline.outputNode = vec4(frosted(sharp.rgb).add(dither), 1);
     }
     else pipeline.outputNode = vec4(frosted(shown.rgb).add(dither), shown.a);
@@ -819,6 +920,9 @@ export class Stage {
     // (The next board's ground is built to it: the one up stays as it was built.)
     setTerrainRings(this.quality.terrainRings);
     frameState.seaLow = this.quality.seaLow;
+    frameState.ultra = name === 'ultra';
+    ultraTier.value = name === 'ultra' ? 1 : 0;
+    this.sharpness.value = name === 'ultra' ? 0.42 : name === 'high' ? 0.56 : 0.66;
     this.applyLighting();
     // The shadow node resizes its own map to mapSize on the next render.
     this.sun.shadow.mapSize.set(this.quality.shadowMap, this.quality.shadowMap);
@@ -1337,10 +1441,12 @@ export class Stage {
     const f = this.scene.fog;
     if (f instanceof THREE.Fog) {
       this.fogColor.value.copy(f.color);
+      this.sky.horizonColor.value.copy(f.color);
       this.fogNear.value = f.near + this.fogLift;
       this.fogFar.value = f.far + this.fogLift;
       this.fogReach.value = f.far;
     }
+    this.fogLiftU.value = this.fogLift;
     // Every pass of the frame (shadow map, AO prepass, sea mirror, main) sees the same
     // transforms, so they're brought up to date once here rather than at each render call.
     this.scene.updateMatrixWorld();

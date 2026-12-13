@@ -3,8 +3,9 @@
 
 import * as THREE from 'three/webgpu';
 import { keepNormals } from '../util/mrt';
-import { uniform, vec4, vec3, Fn, sin, time, attribute, smoothstep, cameraProjectionMatrix, modelViewMatrix, positionGeometry, screenSize, normalize, positionWorld, cameraPosition } from 'three/tsl';
+import { uniform, vec4, vec3, Fn, abs, float, max, mix, pow, sin, time, attribute, smoothstep, step, cameraProjectionMatrix, modelViewMatrix, positionGeometry, screenSize, normalize, positionWorld, cameraPosition } from 'three/tsl';
 import type { Stage } from '../core/stage';
+import { frameState } from '../util/frame';
 
 export type TimeMode = 'dynamic' | 'daytime' | 'morning' | 'noon' | 'golden' | 'dusk' | 'night';
 
@@ -53,9 +54,13 @@ const KEYS: Key[] = [
   { t: 0.36, elev: 36, az: 268, sun: '#fff1de', sunI: 4.2, hemiSky: '#a9c5ec', hemiGround: '#6f6a45', hemiI: 0.52, fog: '#bfd5e2', exposure: 1.08, env: 0.32, turbidity: 3.2, rayleigh: 1.35, night: 0, wb: [1.03, 1.0, 0.965], shadow: ['#6d8cc2', 0.07], light: ['#ffeed6', 0.04], sat: 1.08 },
   { t: 0.45, elev: 13, az: 292, sun: '#ffcf96', sunI: 3.9, hemiSky: '#a9bcd6', hemiGround: '#766a45', hemiI: 0.5, fog: '#e8cdb0', exposure: 1.28, env: 0.3, turbidity: 4.8, rayleigh: 2.0, night: 0.05, wb: [1.06, 1.0, 0.93], shadow: ['#576697', 0.12], light: ['#ffcf96', 0.1], sat: 1.12 },
   { t: 0.52, elev: 3, az: 300, sun: '#ff9a5c', sunI: 2.1, hemiSky: '#a99ac6', hemiGround: '#4a3a30', hemiI: 0.34, fog: '#8a6a62', exposure: 1.28, env: 0.24, turbidity: 8, rayleigh: 3.0, night: 0.45, wb: [1.07, 0.99, 0.94], shadow: ['#594a82', 0.14], light: ['#ffa070', 0.1], sat: 1.08 },
+  // Civil twilight (blue hour): rose-violet horizon and cobalt fill before deep moonlight settles in.
+  { t: 0.555, elev: -4, az: 310, sun: '#c098c8', sunI: 1.35, hemiSky: '#6874b4', hemiGround: '#322b38', hemiI: 0.42, fog: '#524664', exposure: 1.24, env: 0.22, turbidity: 4.5, rayleigh: 1.8, night: 0.78, wb: [0.99, 0.98, 1.03], shadow: ['#423c74', 0.15], light: ['#d8a2b4', 0.04], sat: 0.96 },
   { t: 0.6, elev: -12, az: 320, sun: '#9fb3ff', sunI: 1.3, hemiSky: '#5b6a9c', hemiGround: '#2a2833', hemiI: 0.44, fog: '#2a3552', exposure: 1.2, env: 0.2, turbidity: 2, rayleigh: 1, night: 0.95, wb: [0.95, 0.98, 1.05], shadow: ['#2a3558', 0.14], light: ['#ffffff', 0], sat: 0.88 },
   { t: 0.75, elev: -32, az: 10, sun: '#b0c2ff', sunI: 1.5, hemiSky: '#52619a', hemiGround: '#24232e', hemiI: 0.48, fog: '#1f2944', exposure: 1.25, env: 0.2, turbidity: 2, rayleigh: 0.6, night: 1, wb: [0.94, 0.98, 1.06], shadow: ['#212c4c', 0.15], light: ['#ffffff', 0], sat: 0.85 },
   { t: 0.9, elev: -10, az: 60, sun: '#9fb3ff', sunI: 1.3, hemiSky: '#5b6a9c', hemiGround: '#2a2833', hemiI: 0.44, fog: '#2f3a5a', exposure: 1.2, env: 0.2, turbidity: 2, rayleigh: 1, night: 0.9, wb: [0.95, 0.98, 1.05], shadow: ['#2a3558', 0.14], light: ['#ffffff', 0], sat: 0.88 },
+  // Pre-dawn civil twilight: soft mauve-indigo horizon warming ahead of sunrise.
+  { t: 0.95, elev: -3, az: 70, sun: '#d4a6b4', sunI: 1.45, hemiSky: '#7d84b8', hemiGround: '#3e3539', hemiI: 0.42, fog: '#665c78', exposure: 1.18, env: 0.24, turbidity: 4.5, rayleigh: 1.8, night: 0.62, wb: [1.01, 0.99, 1.01], shadow: ['#53568c', 0.13], light: ['#e8b6a4', 0.05], sat: 0.97 },
   { t: 1.0, elev: 4, az: 80, sun: '#ffb07a', sunI: 2.0, hemiSky: '#b4b2d6', hemiGround: '#5b4a3a', hemiI: 0.4, fog: '#e3c9b8', exposure: 1.12, env: 0.28, turbidity: 6, rayleigh: 2.2, night: 0.15, wb: [1.05, 1.0, 0.96], shadow: ['#6f78b8', 0.1], light: ['#ffc9a0', 0.08], sat: 1.04 },
 ];
 
@@ -105,6 +110,7 @@ export class TimeOfDay {
   night = uniform(0);
   private lastEnvPhase = -1;
   private lastEnvCloud = -1;
+  private lastEnvStorm = -1;
   private envTimer = 0;
   stars: THREE.Mesh;
   private starMat: THREE.MeshBasicNodeMaterial;
@@ -113,30 +119,31 @@ export class TimeOfDay {
   private starClear = uniform(1);
 
   constructor(private stage: Stage) {
-    // Stars on a large dome, fading in at night. Each is a small quad held at a constant size on
-    // screen: WebGPU draws points one pixel wide whatever their size, and temporal AA and depth
-    // of field all but erased those.
-    const n = 900;
+    // Stars on a large dome, fading in at night. 1800 quads allocated (900 drawn normally, all 1800
+    // on Ultra via drawRange so switching presets compiles no new shader).
+    const n = 1800;
     const pos = new Float32Array(n * 4 * 3);
     const corner = new Float32Array(n * 4 * 2);
-    const tw = new Float32Array(n * 4);
+    // tw = (twinkle phase, spectral colour temperature 0=ice-blue .. 1=warm-amber).
+    const tw = new Float32Array(n * 4 * 2);
     const size = new Float32Array(n * 4);
     const index: number[] = [];
     const CORNERS = [-1, -1, 1, -1, 1, 1, -1, 1];
     for (let i = 0; i < n; i++) {
-      const u = Math.random() * 0.9 + 0.1;
+      const u = Math.random() * 0.92 + 0.08;
       const th = Math.random() * Math.PI * 2;
       const r = 380;
       const y = u;
       const s = Math.sqrt(1 - y * y);
-      // A few bright stars among many faint ones.
-      const big = 0.6 + Math.pow(Math.random(), 3) * 1.1;
-      const phase = Math.random() * 10;
+      // A few bright stars among many faint ones (the extra Ultra stars lean slightly finer).
+      const big = (i < 900 ? 0.6 : 0.48) + Math.pow(Math.random(), 3) * (i < 900 ? 1.15 : 0.85);
+      const phase = Math.random() * 20;
+      const temp = Math.random();
       for (let k = 0; k < 4; k++) {
         const v = i * 4 + k;
         pos.set([Math.cos(th) * s * r, y * r, Math.sin(th) * s * r], v * 3);
         corner.set([CORNERS[k * 2], CORNERS[k * 2 + 1]], v * 2);
-        tw[v] = phase;
+        tw.set([phase, temp], v * 2);
         size[v] = big;
       }
       index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
@@ -144,26 +151,45 @@ export class TimeOfDay {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('aCorner', new THREE.BufferAttribute(corner, 2));
-    g.setAttribute('tw', new THREE.BufferAttribute(tw, 1));
+    g.setAttribute('tw', new THREE.BufferAttribute(tw, 2));
     g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
     g.setIndex(index);
+    g.setDrawRange(0, (frameState.ultra ? 1800 : 900) * 6);
     this.starMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide });
     this.starMat.forceSinglePass = true;
     const night = this.night;
     const c = attribute<'vec2'>('aCorner', 'vec2');
     const big = attribute<'float'>('aSize', 'float');
+    const twAttr = attribute<'vec2'>('tw', 'vec2');
     this.starMat.vertexNode = Fn(() => {
       const clip = cameraProjectionMatrix.mul(modelViewMatrix.mul(vec4(positionGeometry, 1))).toVar();
-      clip.xy.addAssign(c.mul(big.mul(this.starPx).mul(2)).div(screenSize).mul(clip.w));
+      // Slightly larger quad for the brightest stars so their delicate 4-point diffraction cross fits.
+      const span = big.mul(mix(float(1.0), float(1.45), step(1.35, big)));
+      clip.xy.addAssign(c.mul(span.mul(this.starPx).mul(2)).div(screenSize).mul(clip.w));
       return clip;
     })();
-    // Bright enough (past 1) that the blur of depth of field and the temporal resolve leave a point.
-    this.starMat.colorNode = vec4(vec3(1, 0.97, 0.9).mul(big.mul(1.4)), 1);
+    // Realistic O/B/A/G/K stellar colour ramp (ice-blue -> white -> warm gold -> pale amber).
+    this.starMat.colorNode = Fn(() => {
+      const t = twAttr.y;
+      const blue = vec3(0.72, 0.84, 1.0), white = vec3(1.0, 0.99, 0.97), gold = vec3(1.0, 0.89, 0.66), amber = vec3(1.0, 0.75, 0.54);
+      const col = mix(mix(blue, white, smoothstep(0.0, 0.35, t)), mix(gold, amber, smoothstep(0.68, 1.0, t)), smoothstep(0.35, 0.7, t));
+      return vec4(col.mul(big.mul(1.45)), 1);
+    })();
     this.starMat.opacityNode = Fn(() => {
-      const twinkle = sin(time.mul(2).add(attribute<'float'>('tw', 'float'))).mul(0.3).add(0.7);
-      // Behind the sky's clouds as the moon is (thin cloud lets a few through).
-      const cloud = stage.sky.clouds(normalize(positionWorld.sub(cameraPosition))).alpha;
-      return night.mul(twinkle).mul(smoothstep(1, 0.2, c.length())).mul(cloud.oneMinus()).mul(this.starClear);
+      const dir = normalize(positionWorld.sub(cameraPosition));
+      // Multi-harmonic scintillation weighted by horizon airmass (low stars twinkle more crisply).
+      const air = pow(max(float(0), float(1).sub(dir.y)), 1.5);
+      const ph = twAttr.x;
+      const scin = sin(time.mul(3.4).add(ph)).mul(sin(time.mul(5.9).add(ph.mul(2.1))));
+      const twinkle = float(1).sub(air.mul(0.32).add(0.14)).add(scin.mul(air.mul(0.32).add(0.14))).clamp(0.35, 1.25);
+      // Soft core + faint 4-point diffraction cross on the brightest stars.
+      const core = smoothstep(0.85, 0.16, c.length());
+      const crossH = smoothstep(0.18, 0.0, abs(c.y)).mul(smoothstep(1.0, 0.08, abs(c.x)));
+      const crossV = smoothstep(0.18, 0.0, abs(c.x)).mul(smoothstep(1.0, 0.08, abs(c.y)));
+      const shape = max(core, max(crossH, crossV).mul(0.55).mul(step(1.35, big)));
+      // Behind the sky's clouds via the fast 3-octave shell check.
+      const cloud = stage.sky.cloudAlphaFast(dir);
+      return night.mul(twinkle).mul(shape).mul(cloud.oneMinus()).mul(this.starClear);
     })();
     keepNormals(this.starMat);
     this.stars = new THREE.Mesh(g, this.starMat);
@@ -261,20 +287,28 @@ export class TimeOfDay {
     if (az < -180) az += 360;
     const elev = L(a.elev, b.elev);
     const azimuth = a.az + az * u;
-    // Below the horizon the key light becomes moonlight from high in the south-west; the sky keeps the true sun.
+    // The moon arcs gently across the south-west night sky (205° -> 248°, peaking at 42°), so
+    // moonlight and the moon's reflection path glide slowly across the sea through the night.
+    const nightArc = THREE.MathUtils.clamp((p - 0.55) / 0.4, 0, 1);
+    const moonEl = 29 + Math.sin(nightArc * Math.PI) * 13;
+    const moonAz = 208 + nightArc * 40;
+    const mElR = THREE.MathUtils.degToRad(moonEl), mAzR = THREE.MathUtils.degToRad(moonAz);
+    st.sky.moonDirection.value.set(Math.sin(mAzR) * Math.cos(mElR), Math.sin(mElR), -Math.cos(mAzR) * Math.cos(mElR)).normalize();
+    // Below the horizon the key light becomes moonlight; the sky keeps the true sun.
     const sunUp = THREE.MathUtils.smoothstep(elev, -4, 6);
-    const lightEl = Math.max(elev, 0) * sunUp + MOON_ELEVATION * (1 - sunUp);
-    const lightAz = sunUp > 0.5 ? azimuth : MOON_AZIMUTH;
-    st.setSun(lightEl, sunUp > 0.02 && sunUp < 0.98 ? azimuth * sunUp + MOON_AZIMUTH * (1 - sunUp) : lightAz, elev, azimuth);
+    const lightEl = Math.max(elev, 0) * sunUp + moonEl * (1 - sunUp);
+    const lightAz = sunUp > 0.5 ? azimuth : moonAz;
+    st.setSun(lightEl, sunUp > 0.02 && sunUp < 0.98 ? azimuth * sunUp + moonAz * (1 - sunUp) : lightAz, elev, azimuth);
     lerpColor(a.sun, b.sun, u, st.sun.color);
-    // Softly dip directional key intensity while shadows hand over from the setting sun to the
-    // moon so twilight shadows fade out and re-emerge rather than sweeping visibly across the island.
-    const crossDip = 1 - 0.72 * 4 * sunUp * (1 - sunUp);
+    // Deepen the directional trough right at the sun/moon crossover while lifting hemisphere fill
+    // softly so shadows dissolve cleanly into twilight and re-emerge under moonlight without sweeping.
+    const crossBell = 4 * sunUp * (1 - sunUp);
+    const crossDip = 1 - 0.92 * crossBell;
     st.sun.intensity = L(a.sunI, b.sunI) * crossDip;
     lerpColor(a.hemiSky, b.hemiSky, u, st.hemi.color);
     // (By day the ground bounce is olive: the island is mostly green, ringed by sea.)
     lerpColor(a.hemiGround, b.hemiGround, u, st.hemi.groundColor);
-    st.hemi.intensity = L(a.hemiI, b.hemiI);
+    st.hemi.intensity = L(a.hemiI, b.hemiI) + 0.12 * crossBell;
     if (st.scene.fog instanceof THREE.Fog) lerpColor(a.fog, b.fog, u, st.scene.fog.color);
     st.renderer.toneMappingExposure = L(a.exposure, b.exposure);
     // The sky environment is mostly a reflection source: as diffuse fill it flattens the sun's
@@ -285,34 +319,47 @@ export class TimeOfDay {
     st.sky.turbidity.value = L(a.turbidity, b.turbidity);
     st.sky.rayleigh.value = L(a.rayleigh, b.rayleigh);
     this.night.value = L(a.night, b.night);
-    // The moon rises into view as the night deepens; stars and moon hide behind thick cloud
-    // (the sky's own clouds cover the moon; the stars are drawn over the sky, so they fade).
+    // The moon rises into view as the night deepens; stars and moon hide behind thick cloud.
     moonGlow.value = THREE.MathUtils.smoothstep(this.night.value, 0.45, 0.9) * (1 - sunUp);
     st.sky.moonLight.value = moonGlow.value;
     this.starClear.value = 1 - THREE.MathUtils.smoothstep(st.sky.cloudCoverage.value, 0.45, 0.8);
     this.stars.visible = this.night.value > 0.01;
+    this.stars.geometry.setDrawRange(0, (frameState.ultra ? 1800 : 900) * 6);
     // (In the scene's own pixels: see Stage.sceneScale.)
     this.starPx.value = 1.5 * st.scenePixelRatio;
-    // Grade.
+    // Grade & adaptive time-of-day bloom (warm sunset halo, luminous night lanterns, crisp noon).
     st.grade.balance.value.set(L(a.wb[0], b.wb[0]), L(a.wb[1], b.wb[1]), L(a.wb[2], b.wb[2]));
     lerpTint(a.shadow, b.shadow, u, st.grade.shadows.value);
     lerpTint(a.light, b.light, u, st.grade.highlights.value);
     st.grade.saturation.value = L(a.sat, b.sat);
+    st.nightToe.value = this.night.value;
+    const warmHour = THREE.MathUtils.smoothstep(elev, -4, 18) * (1 - THREE.MathUtils.smoothstep(elev, 14, 34));
+    const nVal = this.night.value;
+    st.setBloomMood(
+      0.14 + 0.07 * warmHour + 0.08 * nVal,
+      0.28 + 0.16 * warmHour + 0.12 * nVal,
+      1.65 - 0.3 * warmHour - 0.5 * nVal,
+      warmHour,
+      nVal,
+    );
     st.skyTint.value.copy(st.hemi.color).multiplyScalar(1 / lum(st.hemi.color));
-    // Haze glows towards the real sun in its colour (the light at night is the moon).
+    // Haze glows towards the real sun by day and picks up a cool silver scatter near the moon at night.
     st.fogSunDir.value.copy(st.sky.sunPosition.value).normalize();
+    st.fogMoonDir.value.copy(st.sky.moonDirection.value);
+    st.fogMoonStrength.value = moonGlow.value;
     const fogL = st.scene.fog instanceof THREE.Fog ? lum(st.scene.fog.color) : 0.5;
     const sunUpSky = THREE.MathUtils.smoothstep(elev, -6, 2);
     st.fogSun.value.copy(st.sun.color).multiplyScalar((fogL * 1.7 * sunUpSky) / Math.max(1e-4, lum(st.sun.color)));
     if (st.scene.fog instanceof THREE.Fog) st.fogSun.value.lerp(st.scene.fog.color, 1 - sunUpSky);
-    // Refresh the reflection environment occasionally while the light changes.
+    // Refresh the reflection environment occasionally while the light or storm changes (faster on Ultra).
     this.envTimer -= dt;
-    // (Also when the weather has changed the cloud cover since the last bake.)
     const cloud = st.sky.cloudCoverage.value;
-    if (this.envTimer <= 0 && (Math.abs(p - this.lastEnvPhase) > 0.01 || Math.abs(cloud - this.lastEnvCloud) > 0.05)) {
-      this.envTimer = this.rushing ? 0.45 : 1.5;
+    const storm = st.sky.storm.value;
+    if (this.envTimer <= 0 && (Math.abs(p - this.lastEnvPhase) > 0.01 || Math.abs(cloud - this.lastEnvCloud) > 0.05 || Math.abs(storm - this.lastEnvStorm) > 0.05)) {
+      this.envTimer = this.rushing ? 0.45 : frameState.ultra ? 0.8 : 1.5;
       this.lastEnvPhase = p;
       this.lastEnvCloud = cloud;
+      this.lastEnvStorm = storm;
       // (Baked at the next frame that is drawn: none while the flat map or a compile hides the island.)
       st.requestEnvironment();
     }
