@@ -34,8 +34,8 @@ export const LAYER_HEIGHT = 9;
 /** Texels across the baked field, and the world units it spans on the cloud layer. */
 const SIZE = 768;
 const SPAN = 192;
-/** Frames between bakes (the noise only billows slowly). */
-const BAKE_EVERY = 6;
+/** Milliseconds between bakes (time-paced rather than frame-counted so 120 Hz screens don't bake twice as often). */
+const BAKE_MS = 110;
 
 /** Where the sun ray through world xz (height y) meets the cloud layer, in the field's coordinates. */
 const layerPoint = (p: Node<'vec3'>) => {
@@ -47,10 +47,10 @@ class CloudField {
   /** The field's corner on the cloud layer at the last bake, and the noise's time then. */
   readonly origin = uniform(new THREE.Vector2(-SPAN / 2, -SPAN / 2));
   private bakeTime = uniform(0);
-  readonly target = new THREE.RenderTarget(SIZE, SIZE, { type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: false });
+  readonly target = new THREE.RenderTarget(SIZE, SIZE, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: false });
   private quad: THREE.QuadMesh;
   private material = new THREE.NodeMaterial();
-  private frames = BAKE_EVERY;
+  private lastBakeAt = -Infinity;
   private fwd = new THREE.Vector3();
 
   constructor() {
@@ -94,12 +94,13 @@ class CloudField {
 
   /** Re-bake now and then, centred a little ahead of the camera on the cloud layer. */
   update(renderer: THREE.Renderer, camera: THREE.Camera) {
+    const now = performance.now();
     // (Dry frames only need its pipeline: they draw nothing, and the field they clear is baked
     // again by the next real frame.)
-    if (frameState.dry) this.frames = BAKE_EVERY;
-    else if (++this.frames < BAKE_EVERY) return;
+    if (frameState.dry) this.lastBakeAt = -Infinity;
+    else if (now - this.lastBakeAt < BAKE_MS) return;
     if (!frameState.dry) {
-      this.frames = 0;
+      this.lastBakeAt = now;
       const fwd = camera.getWorldDirection(this.fwd).setY(0);
       if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
       fwd.normalize();
@@ -112,7 +113,7 @@ class CloudField {
       // Snapped to whole texels, so a re-centred field samples the noise at the same points.
       const texel = SPAN / SIZE;
       this.origin.value.set(Math.round((cx - SPAN / 2) / texel) * texel, Math.round((cz - SPAN / 2) / texel) * texel);
-      this.bakeTime.value = performance.now() / 1000;
+      this.bakeTime.value = now / 1000;
     }
     const target = renderer.getRenderTarget();
     const mrt = renderer.getMRT();

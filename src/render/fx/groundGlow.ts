@@ -16,6 +16,7 @@ const POOLS = 64;
 export class GroundGlow {
   readonly mesh: THREE.InstancedMesh;
   private n = 0;
+  private hadAny = true;
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private p = new THREE.Vector3();
@@ -68,6 +69,9 @@ export class GroundGlow {
   }
 
   end() {
+    // Skip re-uploading empty buffers every daytime frame once cleared.
+    if (this.n === 0 && !this.hadAny) return;
+    this.hadAny = this.n > 0;
     // (At least one instance, a dark one when there's none, so the stand-in compiles as drawn.)
     if (this.n === 0) this.mesh.setColorAt(0, this.c.setRGB(0, 0, 0));
     this.mesh.count = Math.max(1, this.n);

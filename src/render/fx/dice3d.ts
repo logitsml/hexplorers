@@ -170,13 +170,21 @@ function cubeContact(a: Body, b: Body) {
 
 const CORNERS = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => new THREE.Vector3(x, y, z).multiplyScalar(HALF))));
 
+const _up = new THREE.Vector3();
+const _uq = new THREE.Quaternion();
+
 /** The face (index into FACES) pointing up for orientation q. */
 function upFace(q: THREE.Quaternion) {
-  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q.clone().invert());
+  _up.set(0, 1, 0).applyQuaternion(_uq.copy(q).invert());
   let best = 0;
-  FACES.forEach((f, i) => {
-    if (f.n.dot(up) > FACES[best].n.dot(up)) best = i;
-  });
+  let bestDot = FACES[0].n.dot(_up);
+  for (let i = 1; i < FACES.length; i++) {
+    const d = FACES[i].n.dot(_up);
+    if (d > bestDot) {
+      bestDot = d;
+      best = i;
+    }
+  }
   return best;
 }
 

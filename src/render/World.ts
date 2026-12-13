@@ -925,29 +925,35 @@ export class World {
       this.ocean.daylight.value = (1 - night * 0.92) * (1 - 0.35 * this.weather.overcast);
       this.ocean.setReflections(this.stage.scene.environment, this.time.reflections * (1 - 0.35 * this.weather.overcast));
     }
-    this.boardView?.setNight(night);
-    this.distant.update(dt, t, night);
-    // An island under the sea (the title's, or one just left) rests: no flocks, mills or trails.
-    if (this.boardGroup.visible) {
-      for (const m of this.life) m.update(dt, t);
-      this.wildlife?.update(dt, t);
-      this.fireflies(dt, night);
+    const draw = this.drawEnabled && (!this.coarse || started - this.lastDrawn >= COARSE_MS);
+    if (draw) this.lastDrawn = started;
+    // Skip purely visual 3D simulations (scenery, flocks, particles, lamps, grass trails) when
+    // the 3D scene isn't being drawn (2D map editor resting or skipped coarse frames on the flat map).
+    if (draw) {
+      this.boardView?.setNight(night);
+      this.distant.update(dt, t, night);
+      // An island under the sea (the title's, or one just left) rests: no flocks, mills or trails.
+      if (this.boardGroup.visible) {
+        for (const m of this.life) m.update(dt, t);
+        this.wildlife?.update(dt, t);
+        this.fireflies(dt, night);
+      }
+      if (this.wildlife) this.wildlife.daylight.value = 1 - night;
+      for (const p of this.pools) p.update(dt);
     }
-    if (this.wildlife) this.wildlife.daylight.value = 1 - night;
-    for (const p of this.pools) p.update(dt);
     for (const fn of this.frameHandlers) fn(dt, t);
     this.dice.update(dt, this.stage.camera);
     this.diceTotal.update(dt, this.stage.camera);
-    this.lamps.enabled = this.stage.pointLightsOn;
-    this.lamps.update(night, t, this.stage.scene);
-    this.effects.trail.update(dt);
-    const draw = this.drawEnabled && (!this.coarse || started - this.lastDrawn >= COARSE_MS);
-    if (draw) this.lastDrawn = started;
-    // The wave simulation runs on the GPU just ahead of the frame that samples it.
-    if (draw) this.ocean?.sim?.update(t, dt, this.weather.pace);
+    if (draw) {
+      this.lamps.enabled = this.stage.pointLightsOn;
+      this.lamps.update(night, t, this.stage.scene);
+      this.effects.trail.update(dt);
+      // The wave simulation runs on the GPU just ahead of the frame that samples it.
+      this.ocean?.sim?.update(t, dt, this.weather.pace);
+    }
     // Right before drawing, so nothing added this frame is drawn without its hook; the
     // occasional sweep catches a material swapped on a mesh already there.
-    if (added !== this.seenAdded || ++this.cloudPatchFrame % 240 === 0) {
+    if (draw && (added !== this.seenAdded || ++this.cloudPatchFrame % 240 === 0)) {
       this.seenAdded = added;
       this.patchCloudShadows();
     }

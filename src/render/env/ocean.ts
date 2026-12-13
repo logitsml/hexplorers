@@ -805,7 +805,8 @@ export class Ocean {
     };
 
     const full = surface(false);
-    this.tiers = { full, low: fft ? surface(true) : full };
+    // Use the lighter shore-foam shader on Low for WebGL2 as well as WebGPU.
+    this.tiers = { full, low: surface(true) };
     this.mirror = reflector({ resolutionScale: 0.5, bounces: false, depth: true });
     this.mirror.target.rotation.x = -Math.PI / 2;
     this.mirror.target.position.y = SEA_LEVEL;

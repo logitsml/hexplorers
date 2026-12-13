@@ -289,8 +289,11 @@ export class DistantScenery {
    * would cross it sails a wider one, out of its way; the whale surfaces only in open water; and the
    * lighthouse sinks out of sight under land. (The editor sets it as the draft changes.)
    */
+  private lighthouseClear = true;
+
   keepClear(land: readonly { x: number; z: number }[]) {
     this.landAt = land;
+    this.lighthouseClear = !this.byLand(this.lighthousePos.x, this.lighthousePos.z, 1.6);
     for (const s of this.ships) {
       let reach = 0;
       for (const h of land) reach = Math.max(reach, Math.hypot(h.x - s.cx, h.z - s.cz));
@@ -313,7 +316,7 @@ export class DistantScenery {
     this.beamStrength.value = night * 0.75;
     this.beam.visible = night > 0.05;
     // (Sunk out of sight while the land covers its rock, raised again once it's clear.)
-    const lit = this.byLand(this.lighthousePos.x, this.lighthousePos.z, 1.6) ? 0 : 0.5;
+    const lit = this.lighthouseClear ? 0.5 : 0;
     const lh = this.lighthouse;
     if (lh.scale.x !== lit) {
       const k = Math.min(1, dt * 4);

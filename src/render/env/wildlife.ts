@@ -19,6 +19,11 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
+const cr = (a: number, b: number, c: number, d: number, u: number, u2: number, u3: number) =>
+  0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (-a + 3 * b - 3 * c + d) * u3);
+const dcr = (a: number, b: number, c: number, d: number, u: number, u2: number) =>
+  0.5 * (-a + c + 2 * (2 * a - 5 * b + 4 * c - d) * u + 3 * (-a + 3 * b - 3 * c + d) * u2);
+
 // ------------------------------------------------------------------ gulls
 
 function makeGull(): THREE.BufferGeometry {
@@ -228,7 +233,7 @@ const DAYLIGHT = uniform(1);
  * The wildlife's materials, built once for the session: fresh ones for every game left the
  * renderer a little more to keep each time.
  */
-let shared: { gull: THREE.Material; fish: THREE.Material[]; ring: THREE.Material; butterfly: THREE.Material } | null = null;
+let shared: { gull: THREE.Material; fish: THREE.Material; ring: THREE.Material; butterfly: THREE.Material } | null = null;
 function materials() {
   if (shared) return shared;
   const gullMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide });
@@ -248,21 +253,20 @@ function materials() {
     const y = p.y.add(span.mul(sin(angle)).mul(wing)).sub(sin(flapN).mul(0.004).mul(ampN));
     return vec3(p.x, y, p.z);
   })();
-  const fish = [0, 1, 2, 3].map((pi) => {
-    const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.5, metalness: 0, side: THREE.DoubleSide });
-    // Darker the deeper they swim, so fish under the surface don't glow.
-    mat.colorNode = vec4(vec3(mix(float(1), float(0.45), smoothstep(-0.05, -0.2, positionWorld.y.sub(SEA_LEVEL)))), 1);
-    mat.positionNode = Fn(() => {
-      const p = positionLocal.toVar();
-      const along = positionGeometry.x;
-      // Travelling body wave: barely moves the head, swings the tail.
-      const amp = smoothstep(0.02, -0.04, along).pow(1.4).mul(0.0075);
-      const wag = sin(time.mul(11).add(along.mul(95)).add(float(pi * 1.7)).add(attribute<'float'>('aSwim', 'float')));
-      p.z.addAssign(wag.mul(amp));
-      return p;
-    })();
-    return mat;
-  });
+  // All four fish species share one material (the per-species phase offset is baked into aSwim),
+  // saving 12-16 redundant shader builds across passes.
+  const fish = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.5, metalness: 0, side: THREE.DoubleSide });
+  // Darker the deeper they swim, so fish under the surface don't glow.
+  fish.colorNode = vec4(vec3(mix(float(1), float(0.45), smoothstep(-0.05, -0.2, positionWorld.y.sub(SEA_LEVEL)))), 1);
+  fish.positionNode = Fn(() => {
+    const p = positionLocal.toVar();
+    const along = positionGeometry.x;
+    // Travelling body wave: barely moves the head, swings the tail.
+    const amp = smoothstep(0.02, -0.04, along).pow(1.4).mul(0.0075);
+    const wag = sin(time.mul(11).add(along.mul(95)).add(attribute<'float'>('aSwim', 'float')));
+    p.z.addAssign(wag.mul(amp));
+    return p;
+  })();
   const ringMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   ringMat.colorNode = vec4(0.84, 0.93, 0.97, 1);
   // A feathered, uneven band rather than a crisp white circle; faint at night.
@@ -371,9 +375,9 @@ export class Wildlife {
     const fishPerMesh = count.schools * perSchool;
     palettes.forEach((look, pi) => {
       const geo = makeFish(look);
-      const swim = new THREE.InstancedBufferAttribute(new Float32Array(fishPerMesh).map(() => Math.random() * 6.28), 1);
+      const swim = new THREE.InstancedBufferAttribute(new Float32Array(fishPerMesh).map(() => Math.random() * 6.28 + pi * 1.7), 1);
       geo.setAttribute('aSwim', swim);
-      const mesh = instancedMesh(geo, mats.fish[pi], fishPerMesh);
+      const mesh = instancedMesh(geo, mats.fish, fishPerMesh);
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.castShadow = true;
@@ -458,13 +462,11 @@ export class Wildlife {
     const u = f - i;
     const p0 = loop[(i + n - 1) % n], p1 = loop[i], p2 = loop[(i + 1) % n], p3 = loop[(i + 2) % n];
     const u2 = u * u, u3 = u2 * u;
-    const cr = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (-a + 3 * b - 3 * c + d) * u3);
-    const dcr = (a: number, b: number, c: number, d: number) => 0.5 * (-a + c + 2 * (2 * a - 5 * b + 4 * c - d) * u + 3 * (-a + 3 * b - 3 * c + d) * u2);
     const o = this.lp;
-    o.x = cr(p0.x, p1.x, p2.x, p3.x);
-    o.z = cr(p0.z, p1.z, p2.z, p3.z);
-    o.dx = dcr(p0.x, p1.x, p2.x, p3.x);
-    o.dz = dcr(p0.z, p1.z, p2.z, p3.z);
+    o.x = cr(p0.x, p1.x, p2.x, p3.x, u, u2, u3);
+    o.z = cr(p0.z, p1.z, p2.z, p3.z, u, u2, u3);
+    o.dx = dcr(p0.x, p1.x, p2.x, p3.x, u, u2);
+    o.dz = dcr(p0.z, p1.z, p2.z, p3.z, u, u2);
     return o;
   }
 
@@ -476,7 +478,9 @@ export class Wildlife {
   update(dt: number, t: number) {
     const { m, q, e, s, p } = this;
     // Gulls.
-    this.gulls.forEach((g, i) => {
+    const flapArr = this.flap.array as Float32Array;
+    for (let i = 0; i < this.gulls.length; i++) {
+      const g = this.gulls[i];
       g.angle += (g.speed / g.r) * dt * 1.6;
       g.glide -= dt;
       const flapping = g.glide < 0;
@@ -495,17 +499,19 @@ export class Wildlife {
       s.set(0.83, 0.83, 0.83);
       m.compose(p, q, s);
       this.gullMesh.setMatrixAt(i, m);
-      (this.flap.array as Float32Array)[i * 2] = g.beat;
-      (this.flap.array as Float32Array)[i * 2 + 1] = g.amp;
-    });
+      flapArr[i * 2] = g.beat;
+      flapArr[i * 2 + 1] = g.amp;
+    }
     this.gullMesh.instanceMatrix.needsUpdate = true;
     this.flap.needsUpdate = true;
 
     // Fish.
     for (const sc of this.schools) sc.t += sc.speed * sc.dir * dt;
-    this.fish.forEach((list, mi) => {
+    for (let mi = 0; mi < this.fish.length; mi++) {
+      const list = this.fish[mi];
       const mesh = this.fishMeshes[mi];
-      list.forEach((f, i) => {
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
         const sc = this.schools[f.school];
         const lp = this.loopPoint(sc.loop, sc.t + f.ox * 0.02);
         // Heading eases toward the path's direction instead of following it exactly.
@@ -545,9 +551,9 @@ export class Wildlife {
         s.set(0.9, 0.9, 0.9);
         m.compose(p, q, s);
         mesh.setMatrixAt(i, m);
-      });
+      }
       mesh.instanceMatrix.needsUpdate = true;
-    });
+    }
     // Ambient ripples from swells near the shore.
     if (Math.random() < dt * 0.8) {
       const sc = this.schools[Math.floor(Math.random() * this.schools.length)];

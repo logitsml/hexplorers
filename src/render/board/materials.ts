@@ -788,20 +788,27 @@ function makeBeachMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
   const mark = smoothstep(reach.add(SEA_LEVEL + 0.008), reach.add(SEA_LEVEL - 0.002), p.y).mul(exp(breaker.since.mul(-0.4)).mul(0.65).add(0.35)).mul(effects.surf);
   const wet = max(max(mark, sheet), smoothstep(SEA_LEVEL + 0.012, SEA_LEVEL - 0.005, p.y));
   const foam = Fn(() => {
-    const t = effects.now;
-    // Bubble walls (Worley cell edges), as on the sea's foam, rather than blotches.
-    const cellA = mx_worley_noise_vec2(vec3(p.x.mul(40), p.z.mul(40), t.mul(0.6)));
-    const cellB = mx_worley_noise_vec2(vec3(p.x.mul(110), p.z.mul(110), t.mul(0.9)));
-    const lace = smoothstep(0.12, 0.02, cellA.y.sub(cellA.x));
-    const fine = smoothstep(0.1, 0.015, cellB.y.sub(cellB.x));
-    // The front: a thick roll of foam while the water climbs, fraying as it drains.
+    const out = float(0).toVar();
+    // The front and rim weights don't depend on Worley noise: skip dual 3D Worley on dry/far sand.
     const front = smoothstep(0.012, 0.0, abs(sheetD.sub(0.004))).mul(breaker.surge.mul(0.7).add(0.3));
-    const surging = front.mul(mix(max(lace, fine).mul(0.4).add(0.6), max(lace, fine.mul(0.6)), draining));
-    // Lace left behind in the draining sheet.
-    const trail = sheet.mul(draining).mul(max(lace.mul(0.6), fine.mul(0.35)));
-    // The rim where the sea meets the sand, always there.
-    const rim = smoothstep(0.007, 0.0, abs(p.y.sub(SEA_LEVEL + 0.002))).mul(lace.mul(0.6).add(0.4));
-    return max(max(surging, trail), rim).mul(effects.surf).mul(detailFade(34)).clamp(0, 1);
+    const rimBase = smoothstep(0.007, 0.0, abs(p.y.sub(SEA_LEVEL + 0.002)));
+    const fade = effects.surf.mul(detailFade(34));
+    If(max(max(front, sheet.mul(draining)), rimBase).mul(fade).greaterThan(0.001), () => {
+      const t = effects.now;
+      // Bubble walls (Worley cell edges), as on the sea's foam, rather than blotches.
+      const cellA = mx_worley_noise_vec2(vec3(p.x.mul(40), p.z.mul(40), t.mul(0.6)));
+      const cellB = mx_worley_noise_vec2(vec3(p.x.mul(110), p.z.mul(110), t.mul(0.9)));
+      const lace = smoothstep(0.12, 0.02, cellA.y.sub(cellA.x));
+      const fine = smoothstep(0.1, 0.015, cellB.y.sub(cellB.x));
+      // The front: a thick roll of foam while the water climbs, fraying as it drains.
+      const surging = front.mul(mix(max(lace, fine).mul(0.4).add(0.6), max(lace, fine.mul(0.6)), draining));
+      // Lace left behind in the draining sheet.
+      const trail = sheet.mul(draining).mul(max(lace.mul(0.6), fine.mul(0.35)));
+      // The rim where the sea meets the sand, always there.
+      const rim = rimBase.mul(lace.mul(0.6).add(0.4));
+      out.assign(max(max(surging, trail), rim).mul(fade).clamp(0, 1));
+    });
+    return out;
   })();
   m.colorNode = Fn(() => {
     const grain = mx_noise_float(p.mul(60)).mul(0.06).mul(detailFade(60)).add(mx_noise_float(p.mul(14)).mul(0.06));

@@ -169,6 +169,8 @@ export class LampLights {
   readonly group = new THREE.Group();
   /** Lights are only in the scene (and so only cost anything) while point lighting is on. */
   enabled = false;
+  private allOff = false;
+  private pruneTick = 0;
 
   add(
     parent: THREE.Object3D,
@@ -186,6 +188,7 @@ export class LampLights {
     const lamp: Lamp = { light, anchor, strength: opts.strength, day: opts.day ?? 0, flicker: opts.flicker ?? 0.06, gain: 1, seed: Math.random() * 100, away: 0, pool: opts.pool ?? 0 };
     if (lamp.pool > 0) this.glow ??= new GroundGlow();
     this.lamps.add(lamp);
+    this.allOff = false;
     return lamp;
   }
 
@@ -225,6 +228,13 @@ export class LampLights {
       glow.begin();
     }
     if (this.group.parent !== scene) scene.add(this.group);
+    // Daytime with real point lights off and no ground pools needed: skip per-frame world matrix
+    // queries for every lamp, pruning detached anchors only periodically.
+    if (!this.enabled && pools === 0 && this.allOff && ++this.pruneTick % 60 !== 0) {
+      glow?.end();
+      return;
+    }
+    let anyVisible = false;
     for (const lamp of this.lamps) {
       const { light, anchor } = lamp;
       // (Its light taken away by its owner: gone.)
@@ -245,6 +255,10 @@ export class LampLights {
         continue;
       }
       lamp.away = 0;
+      if (!this.enabled && pools === 0) {
+        light.visible = false;
+        continue;
+      }
       // (Hidden with what carries it: dark.)
       let shown = true;
       for (let o: THREE.Object3D | null = anchor; o && shown; o = o.parent) shown = o.visible;
@@ -268,7 +282,9 @@ export class LampLights {
       light.intensity = (lamp.strength * lampLevel(night, lamp.day * full)) / full * lamp.gain * flicker;
       // A dark lamp (a window by day) stays out of the light grid.
       light.visible = light.intensity > 0;
+      if (light.visible) anyVisible = true;
     }
+    this.allOff = !this.enabled && pools === 0 && !anyVisible;
     glow?.end();
   }
 }

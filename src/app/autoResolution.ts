@@ -27,15 +27,26 @@ const LATE = 22;
 const CALM = 3;
 const MAX_CALM = 32;
 
-const quantile = (xs: number[], q: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * q))];
+const scratch: number[] = [];
+
+/** Quantile over the trailing `limit` entries of `xs` without allocating a copy every frame. */
+function quantileTail(xs: number[], q: number, limit = xs.length): number {
+  const n = Math.min(xs.length, limit);
+  const start = xs.length - n;
+  scratch.length = n;
+  for (let i = 0; i < n; i++) scratch[i] = xs[start + i];
+  scratch.sort((a, b) => a - b);
+  return scratch[Math.min(n - 1, Math.floor(n * q))];
+}
 
 export function watchResolution(world: World) {
   const stage = world.stage;
   let step = 0;
-  let gaps: number[] = [];
-  let work: number[] = [];
+  const gaps: number[] = [];
+  const work: number[] = [];
   let since = 0;
   let last = 0;
+  let lastCheck = 0;
   let quietUntil = 0;
   let calm = CALM;
   let wasPaced = false;
@@ -69,38 +80,53 @@ export function watchResolution(world: World) {
       quietUntil = Math.max(quietUntil, now + 1000);
     }
     if (!on || building || world.drawEnabled === false || world.coarse || world.idling || ui.paused || document.hidden || now < quietUntil || gap > 250) {
-      gaps = [];
-      work = [];
+      gaps.length = 0;
+      work.length = 0;
       stage.frameTimes.length = 0;
-      since = now;
+      since = lastCheck = now;
       return;
     }
     gaps.push(gap);
     work.push(world.frameMs);
     const span = now - since;
     if (span < 1000 || gaps.length < 20) return;
+    // Judge at most ~5 times a second rather than sorting on every frame for 30 seconds.
+    if (now - lastCheck < 200) return;
+    lastCheck = now;
     const times = stage.frameTimes;
     if (times.length < 20) return;
     // A step down is judged on the last second or so (a judder shows at once), a step back up on
     // all the frames since the last judgement, a few seconds of them at least.
-    const recent = gaps.slice(-60);
+    const recentN = Math.min(60, gaps.length);
+    const recentStart = gaps.length - recentN;
     // (On a 90 Hz screen paced to 60, every other gap is two refreshes, 22 ms: a frame is late at
     // three. Two and a half, from the refresh as measured, so a 72 or 75 Hz one is judged right too.)
     const lateAt = world.pacedAt90 ? world.refreshMs * 2.5 : LATE;
-    const late = recent.filter((g) => g > lateAt).length / recent.length;
-    const cpu = quantile(work.slice(-60), 0.5);
+    let recentLate = 0;
+    let recentCapped = 0;
+    for (let i = recentStart; i < gaps.length; i++) {
+      const g = gaps[i];
+      if (g > lateAt) recentLate++;
+      if (g > 31 && g < 36) recentCapped++;
+    }
+    const late = recentLate / recentN;
+    const cpu = quantileTail(work, 0.5, 60);
     // Held to 30 a second with little work in them: a cap that no resolution lifts.
-    const capped = cpu < 6 && recent.filter((g) => g > 31 && g < 36).length / recent.length > 0.8;
+    const capped = cpu < 6 && recentCapped / recentN > 0.8;
     // The frame's own work on the CPU past most of a refresh: fewer pixels wouldn't help either.
-    const gpuBound = !capped && cpu < 12 && quantile(times.slice(-60), 0.5) > 13;
+    const gpuBound = !capped && cpu < 12 && quantileTail(times, 0.5, 60) > 13;
     if (late > 0.08 && gpuBound && step < STEPS.length - 1) set(step + 1, now);
-    else if (step > 0 && span >= calm * 1000 && gaps.filter((g) => g > lateAt).length / gaps.length < 0.02) {
-      const k = STEPS[step - 1] / STEPS[step];
-      if (quantile(times, 0.9) * k * k < 15) set(step - 1, now);
+    else if (step > 0 && span >= calm * 1000) {
+      let totalLate = 0;
+      for (let i = 0; i < gaps.length; i++) if (gaps[i] > lateAt) totalLate++;
+      if (totalLate / gaps.length < 0.02) {
+        const k = STEPS[step - 1] / STEPS[step];
+        if (quantileTail(times, 0.9) * k * k < 15) set(step - 1, now);
+      }
     } else if (span < Math.max(3000, step > 0 ? calm * 1000 : 0)) return;
-    gaps = [];
-    work = [];
+    gaps.length = 0;
+    work.length = 0;
     times.length = 0;
-    since = now;
+    since = lastCheck = now;
   });
 }

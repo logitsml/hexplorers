@@ -20,18 +20,30 @@
 
 import type * as THREE from 'three/webgpu';
 
-type Binding = { isNodeUniformBuffer?: boolean; buffer?: unknown; updateRanges?: readonly unknown[] };
+type Binding = { isNodeUniformBuffer?: boolean; buffer?: unknown; updateRanges?: readonly unknown[]; groupNode?: { name?: string } };
 type Backend = { isWebGPUBackend?: boolean; isWebGLBackend?: boolean; updateBinding?(binding: Binding): void; get?(o: object): { buffer?: GPUBuffer; bufferGPU?: WebGLBuffer } };
 
 /**
- * Each array, as last seen: its bits, the render or compute call it was last looked at in, and a
- * stamp that changes whenever its bits do. (Looked at once a call, not once for every object that
- * draws with it: comparing a tile array per object cost as much as writing it.)
+ * Each array, as last seen: its bits, the frame or call it was last looked at in, and a stamp
+ * that changes whenever its bits (or tracked version) do.
  */
-const seen = new WeakMap<ArrayBufferView, { call: number; stamp: number; bits: Uint32Array; copy: Uint32Array }>();
+const seen = new WeakMap<ArrayBufferView, { tick: number; stamp: number; version?: number; bits?: Uint32Array; copy?: Uint32Array }>();
+/** Version getters for arrays whose owner already bumps a version integer on mutation (e.g. InstancedMesh matrices). */
+const versions = new WeakMap<ArrayBufferView, () => number>();
 /** The stamp of the contents each GPU buffer (WebGPU's or WebGL's) was last given. */
 const written = new WeakMap<object, number>();
 let stamps = 0;
+let uniformFrame = 0;
+
+/** Advance the frame stamp at the start of Stage.render() so per-frame arrays are checked at most once per frame. */
+export function beginUniformFrame() {
+  uniformFrame++;
+}
+
+/** Register an O(1) version counter for a uniform array (skips byte-comparing unchanged instance matrices). */
+export function trackBufferVersion(array: ArrayBufferView, versionOf: () => number) {
+  versions.set(array, versionOf);
+}
 
 export function skipUnchangedUniformArrays(renderer: THREE.WebGPURenderer) {
   const backend = (renderer as unknown as { backend?: Backend }).backend;
@@ -50,16 +62,29 @@ export function skipUnchangedUniformArrays(renderer: THREE.WebGPURenderer) {
       const data = get.call(this, binding);
       const gpu = webgpu ? data.buffer : data.bufferGPU;
       if (gpu) {
-        // (Arrays are set before a render or a compute call, never during one: see the header.)
-        const call = info.calls + info.compute.calls;
+        // Render-group arrays (clipping planes, per-pass light lists) can change between passes
+        // within a frame; object/frame arrays only mutate between frames, before Stage.render().
+        const tick = binding.groupNode?.name === 'render' ? info.calls + info.compute.calls : uniformFrame;
         let a = seen.get(array);
-        if (!a) {
+        const versionOf = versions.get(array);
+        if (versionOf) {
+          const v = versionOf();
+          if (!a) {
+            seen.set(array, (a = { tick, stamp: ++stamps, version: v }));
+          } else if (a.tick !== tick) {
+            a.tick = tick;
+            if (a.version !== v) {
+              a.version = v;
+              a.stamp = ++stamps;
+            }
+          }
+        } else if (!a) {
           const bits = new Uint32Array(array.buffer, array.byteOffset, array.byteLength >> 2);
-          seen.set(array, (a = { call, stamp: ++stamps, bits, copy: bits.slice() }));
-        } else if (a.call !== call) {
-          a.call = call;
-          if (!same(a.copy, a.bits)) {
-            a.copy.set(a.bits);
+          seen.set(array, (a = { tick, stamp: ++stamps, bits, copy: bits.slice() }));
+        } else if (a.tick !== tick) {
+          a.tick = tick;
+          if (!same(a.copy!, a.bits!)) {
+            a.copy!.set(a.bits!);
             a.stamp = ++stamps;
           }
         }
@@ -72,7 +97,12 @@ export function skipUnchangedUniformArrays(renderer: THREE.WebGPURenderer) {
 }
 
 function same(a: Uint32Array, b: Uint32Array) {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  const n = a.length;
+  if (n !== b.length) return false;
+  let i = 0;
+  for (; i + 3 < n; i += 4) {
+    if (((a[i] ^ b[i]) | (a[i + 1] ^ b[i + 1]) | (a[i + 2] ^ b[i + 2]) | (a[i + 3] ^ b[i + 3])) !== 0) return false;
+  }
+  for (; i < n; i++) if (a[i] !== b[i]) return false;
   return true;
 }

@@ -13,8 +13,9 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, Loop, abs, clamp, convertToTexture, dot, float, int, length, max, min, mix, screenCoordinate, screenUV, uniform, uniformArray, vec3 } from 'three/tsl';
+import { Fn, If, Loop, abs, clamp, convertToTexture, dot, float, int, length, max, min, mix, screenCoordinate, screenUV, uniform, uniformArray, vec3 } from 'three/tsl';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
+import { frameState } from '../util/frame';
 
 /** The most panels frosted at once. */
 export const FROST_MAX = 16;
@@ -22,6 +23,9 @@ export const FROST_MAX = 16;
 const BLUR_CSS = 7;
 /** Texels per CSS pixel of the frame drawn for the frost. */
 const DENSITY = 0.5;
+
+type RTTLike = { setResolutionScale(k: number): void; updateBefore?(frame: THREE.NodeFrame): boolean | undefined };
+type BlurLike = { getTextureNode(): { sample(uv: Node<'vec2'>): { level(l: Node<'float'>): Node<'vec4'> } }; updateBefore?(frame: THREE.NodeFrame): boolean | undefined };
 
 export class Frost {
   /** Each panel's box in the canvas's pixels (left, top, right, bottom). */
@@ -33,7 +37,7 @@ export class Frost {
   readonly contrast = uniform(0.25);
   readonly brightness = uniform(1.65);
   /** The frame drawn small for the blur (sized by setScale), while the chain has one. */
-  private source: (Node<'vec4'> & { setResolutionScale(k: number): void }) | null = null;
+  private source: RTTLike | null = null;
   private pixelRatio = 1;
   private active = false;
 
@@ -42,11 +46,22 @@ export class Frost {
    * own render targets are handed to `own`.
    */
   apply(shown: Node<'vec4'>, frame: Node<'vec3'>, own: <T>(node: T) => T): Node<'vec3'> {
-    const source = own(convertToTexture(shown)) as unknown as Node<'vec4'> & { setResolutionScale(k: number): void };
+    const source = own(convertToTexture(shown)) as unknown as RTTLike;
     this.source = source;
     this.setScale();
+    // Skip the source copy and both Gaussian blur passes completely when no panels are frosted
+    // (still run during dry precompile frames so every pipeline builds ahead of time).
+    if (typeof source.updateBefore === 'function') {
+      const origSource = source.updateBefore.bind(source);
+      source.updateBefore = (f) => (this.active || frameState.dry ? origSource(f) : undefined);
+    }
     // (three's blur spreads over (3 + 2s) / 3 texels: 3.5, the CSS radius at half a texel a pixel.)
-    const blurred = (own(gaussianBlur(source, null, (3 * BLUR_CSS * DENSITY - 3) / 2)) as unknown as { getTextureNode(): { sample(uv: Node<'vec2'>): Node<'vec4'> } }).getTextureNode();
+    const blurNode = own(gaussianBlur(source as unknown as Node<'vec4'>, null, (3 * BLUR_CSS * DENSITY - 3) / 2)) as unknown as BlurLike;
+    if (typeof blurNode.updateBefore === 'function') {
+      const origBlur = blurNode.updateBefore.bind(blurNode);
+      blurNode.updateBefore = (f) => (this.active || frameState.dry ? origBlur(f) : undefined);
+    }
+    const blurred = blurNode.getTextureNode();
     const { boxes, looks, count } = this;
     const cover = Fn(() => {
       const m = float(0).toVar();
@@ -60,14 +75,24 @@ export class Frost {
       });
       return m;
     })();
-    // The CSS filters in turn, each clamped as the browser's are: contrast, brightness, saturate(1.8).
-    const filtered = Fn(() => {
-      const c = blurred.sample(screenUV).rgb;
-      const lifted = clamp(clamp(c.sub(0.5).mul(this.contrast).add(0.5), 0, 1).mul(this.brightness), 0, 1);
-      const grey = dot(lifted, vec3(0.213, 0.715, 0.072));
-      return clamp(mix(vec3(grey), lifted, 1.8), 0, 1);
+    // Short-circuit the blur texture read and filter math outside panel boxes (~80% of pixels).
+    // Explicit mip level 0 is required in WGSL for texture sampling inside per-pixel control flow.
+    return Fn(() => {
+      const out = frame.toVar();
+      If(cover.greaterThan(0.001), () => {
+        const c = blurred.sample(screenUV).level(float(0)).rgb;
+        const lifted = clamp(clamp(c.sub(0.5).mul(this.contrast).add(0.5), 0, 1).mul(this.brightness), 0, 1);
+        const grey = dot(lifted, vec3(0.213, 0.715, 0.072));
+        out.assign(mix(frame, clamp(mix(vec3(grey), lifted, 1.8), 0, 1), cover));
+      });
+      return out;
     })();
-    return mix(frame, filtered, cover);
+  }
+
+  /** Update contrast and brightness directly from glassLight.ts without reading computed CSS. */
+  setFilter(contrast: number, brightness: number) {
+    this.contrast.value = contrast;
+    this.brightness.value = brightness;
   }
 
   /** The canvas's pixels per CSS pixel (the renderer's pixel ratio), for the small frame's size. */
@@ -76,7 +101,7 @@ export class Frost {
     this.setScale();
   }
 
-  /** Whether any panel is frosted here: without one, the small frame is drawn at a hundredth of the canvas's size. */
+  /** Whether any panel is frosted here: without one, the small frame is shrunk and skipped. */
   setActive(on: boolean) {
     if (on === this.active) return;
     this.active = on;

@@ -444,27 +444,33 @@ export class OceanSim {
   private writeUniforms(time: number, dt: number) {
     const k = this.storm;
     const s = this.settings;
-    this.pack({ ...s, choppiness: s.choppiness + (STORM.choppiness - s.choppiness) * k }, time, dt, k);
+    this.pack(s, time, dt, k, s.choppiness + (STORM.choppiness - s.choppiness) * k);
     this.device.queue.writeBuffer(this.uniform, 0, this.uniformData);
   }
 
   /** Fill the uniform block for `s`, with `storm` of the storm's spectrum and foam. */
-  private pack(s: OceanSimSettings, time: number, dt: number, storm = 0) {
+  private pack(s: OceanSimSettings, time: number, dt: number, storm = 0, choppiness = s.choppiness) {
     const d = this.uniformData;
     const L = CASCADE_L;
     // Each cascade covers its own band of wavenumbers (from the 6th harmonic of the next
     // larger patch), so no wave is counted twice.
-    const split = (c: number) => (2 * Math.PI * 6) / L[c];
-    d.set([L[0], L[1], L[2], 1], 0);
-    d.set([0, split(1), split(2), 0], 4);
-    d.set([split(1), split(2), 1e9, 0], 8);
-    d.set([s.wind, s.windDir, 120000, 3.3], 12);
-    d.set([s.swell, s.windDir + 0.5, 0.75, 22], 16);
-    d.set([s.choppiness, 0.006, 600, 11], 20);
+    const s1 = (2 * Math.PI * 6) / L[1];
+    const s2 = (2 * Math.PI * 6) / L[2];
+    d[0] = L[0]; d[1] = L[1]; d[2] = L[2]; d[3] = 1;
+    d[4] = 0; d[5] = s1; d[6] = s2; d[7] = 0;
+    d[8] = s1; d[9] = s2; d[10] = 1e9; d[11] = 0;
+    d[12] = s.wind; d[13] = s.windDir; d[14] = 120000; d[15] = 3.3;
+    d[16] = s.swell; d[17] = s.windDir + 0.5; d[18] = 0.75; d[19] = 22;
+    d[20] = choppiness; d[21] = 0.006; d[22] = 600; d[23] = 11;
     // More of the sea breaks in a storm (a higher fold threshold) and its foam lingers longer.
-    const lerp = (a: number, b: number) => a + (b - a) * storm;
-    d.set([time % 600, dt, lerp(CALM_FOAM.decay, STORM.foamDecay), 1], 24);
-    d.set([lerp(CALM_FOAM.threshold, STORM.foamThreshold), 2.2, storm, 0], 28);
+    d[24] = time % 600;
+    d[25] = dt;
+    d[26] = CALM_FOAM.decay + (STORM.foamDecay - CALM_FOAM.decay) * storm;
+    d[27] = 1;
+    d[28] = CALM_FOAM.threshold + (STORM.foamThreshold - CALM_FOAM.threshold) * storm;
+    d[29] = 2.2;
+    d[30] = storm;
+    d[31] = 0;
   }
 
   /** `pace`: how fast the weather is turning (Weather.pace): the sea builds or calms that much sooner. */

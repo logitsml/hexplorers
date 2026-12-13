@@ -126,12 +126,23 @@ function skyNight(): number {
   return t === 'night' ? 1 : t === 'dusk' ? 0.55 : 0;
 }
 
+let lastContrast = 0.25;
+let lastBright = 1.65;
+
+/** Current Sea Glass backdrop contrast & brightness (read by app/frost.ts without getComputedStyle). */
+export function getGlassFilter(): { contrast: number; bright: number } {
+  return { contrast: lastContrast, bright: lastBright };
+}
+
 function paint() {
   const t = ease(turn);
   const L = lightLook(night);
   const D = darkLook(night);
   const fill = mix(L.fill, D.fill, t);
   const alpha = lerp(L.alpha, D.alpha, t), contrast = lerp(L.contrast, D.contrast, t), bright = lerp(L.bright, D.bright, t);
+  lastContrast = contrast;
+  lastBright = bright;
+  session.world?.stage.frost.setFilter(contrast, bright);
   // Without a blur behind it (app/frost.ts: the WebGL fallback), the glass is opaque, as it would
   // come out over the open sea: the sea lifted by the frost's filters, the fill laid over it.
   if (document.documentElement.dataset.backdrop === 'solid') write('--glass-fill', css(mix(frosted(mix(SEA_DAY, SEA_NIGHT, night), contrast, bright), fill, alpha)));

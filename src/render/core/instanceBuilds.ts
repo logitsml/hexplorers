@@ -28,6 +28,7 @@
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import { buffer, instanceIndex, normalLocal, positionLocal, positionPrevious, transformNormal } from 'three/tsl';
+import { trackBufferVersion } from './uniformUploads';
 
 type MRT = { has(name: string): boolean } | null;
 type Renderer = THREE.WebGPURenderer & { getMRT(): MRT };
@@ -55,6 +56,7 @@ function last(mesh: THREE.InstancedMesh) {
     l = { array: (mesh.instanceMatrix.array as Float32Array).slice(), version: mesh.instanceMatrix.version };
     lastMatrices.set(mesh, l);
     previous.add(l.array);
+    trackBufferVersion(l.array, () => l!.version);
     placed.push(new WeakRef(mesh));
   }
   return l;
@@ -102,6 +104,7 @@ export function shareInstanceBuilds(renderer: THREE.WebGPURenderer) {
     if (Math.max(m.instanceMatrix.count, 1) * 64 > limit) return false;
     if (!placing && (renderer.getMRT()?.has('velocity') || getData(o).useVelocity === true)) return false;
     matrices.add(m.instanceMatrix.array);
+    trackBufferVersion(m.instanceMatrix.array as Float32Array, () => m.instanceMatrix.version);
     return true;
   };
 
@@ -186,6 +189,7 @@ function placeForMotion(limit: number): boolean {
     }
     // Its instancing, as three's (nodes/accessors/Instance.js), with last frame's matrices from here.
     const count = Math.max(attr.count, 1);
+    trackBufferVersion(attr.array as Float32Array, () => attr.version);
     type Matrices = { element(i: unknown): Node<'mat4'> };
     const now = (buffer(attr.array as Float32Array, 'mat4', count) as unknown as Matrices).element(instanceIndex);
     const before = (buffer(last(m).array, 'mat4', count) as unknown as Matrices).element(instanceIndex);

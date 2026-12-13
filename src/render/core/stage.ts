@@ -6,7 +6,7 @@ import { shareInstanceShaders } from './instanceShaders';
 import { keepLastMatrices, shareInstanceBuilds } from './instanceBuilds';
 import { keepNodeBuilds } from './buildCache';
 import { setPrepassMRT, skipPrepassLighting } from './prepassLighting';
-import { skipUnchangedUniformArrays } from './uniformUploads';
+import { beginUniformFrame, skipUnchangedUniformArrays } from './uniformUploads';
 import { carryDisplacementToMotion } from './motionVectors';
 import { ReprojectAANode } from './reprojectAA';
 import { Frost } from './frost';
@@ -662,9 +662,15 @@ export class Stage {
     // already on High and Ultra (the motion blur's: the bloom reads it too). (The lighter temporal
     // AA is sharpened on its way to the screen, below.)
     let out = lit;
+    let frostLit = lit;
     if (q.aa === 'taa') {
       const isTexture = (lit as unknown as { isTextureNode?: boolean }).isTextureNode;
-      out = sharpen((isTexture ? lit : this.own(convertToTexture(lit))) as unknown as THREE.TextureNode, this.sharpness);
+      const litTex = (isTexture ? lit : this.own(convertToTexture(lit))) as unknown as THREE.TextureNode;
+      out = sharpen(litTex, this.sharpness);
+      // Frost renders into a half/quarter-res target: sharpen's integer screenCoordinate texel
+      // loads would sample only the top-left corner of the screen there, and blur removes RCAS
+      // sharpening anyway, so frost reads the uv-sampled unsharpened texture.
+      frostLit = litTex as unknown as Node<'vec4'>;
     }
     if (q.bloom) {
       // High threshold with a soft knee: only genuinely bright highlights glow, without a
@@ -673,31 +679,36 @@ export class Stage {
       b.smoothWidth.value = 1.0;
       if (q.aa === 'reproject') this.scaled.push((k) => b.setResolutionScale(0.5 * k));
       out = vec4(out.rgb.add(b.rgb), 1);
+      if (q.aa === 'taa') frostLit = vec4(frostLit.rgb.add(b.rgb), 1);
     }
 
     // Grading keyed to the time of day: white balance and saturation, the shadows tinted
     // towards the sky and the highlights towards the sun, and a soft vignette.
     const g = this.grade;
-    const graded = Fn(() => {
-      const c = cdl(vec4(out.rgb, 1), g.balance, vec3(0), vec3(1), g.saturation).rgb.toVar();
-      // Shadows and highlights by brightness, compressed so the split holds in HDR.
-      const l = luminance(c);
-      const tl = l.div(l.add(0.35));
-      const inShadow = smoothstep(0.62, 0.1, tl).mul(g.shadows.w);
-      const inLight = smoothstep(0.45, 0.95, tl).mul(g.highlights.w);
-      c.assign(c.mul(mix(vec3(1), g.shadows.xyz, inShadow)).mul(mix(vec3(1), g.highlights.xyz, inLight)));
-      const d = length(uv().sub(0.5).mul(vec2(1.0, 0.85)));
-      const vig = clamp(pow(smoothstep(0.85, 0.25, d), 0.8), 0, 1);
-      c.assign(c.mul(mix(0.72, 1.0, vig)));
-      return vec4(c, 1);
-    })();
+    const gradeAndShow = (src: Node<'vec4'>) => {
+      const graded = Fn(() => {
+        const c = cdl(vec4(src.rgb, 1), g.balance, vec3(0), vec3(1), g.saturation).rgb.toVar();
+        // Shadows and highlights by brightness, compressed so the split holds in HDR.
+        const l = luminance(c);
+        const tl = l.div(l.add(0.35));
+        const inShadow = smoothstep(0.62, 0.1, tl).mul(g.shadows.w);
+        const inLight = smoothstep(0.45, 0.95, tl).mul(g.highlights.w);
+        c.assign(c.mul(mix(vec3(1), g.shadows.xyz, inShadow)).mul(mix(vec3(1), g.highlights.xyz, inLight)));
+        const d = length(uv().sub(0.5).mul(vec2(1.0, 0.85)));
+        const vig = clamp(pow(smoothstep(0.85, 0.25, d), 0.8), 0, 1);
+        c.assign(c.mul(mix(0.72, 1.0, vig)));
+        return vec4(c, 1);
+      })();
+      return renderOutput(graded, this.renderer.toneMapping, this.renderer.outputColorSpace);
+    };
 
     // Tone-mapped and in sRGB (the lighter temporal AA works on the finished frame). Named
     // outright: three tone-maps and encodes only when drawing to the screen, and the lighter
     // temporal AA draws this into a texture of its own first. Dithered by half a level of the
     // screen's 8 bits either way, so the sky's and the fog's long gradients (dusk's and night's
     // dark ones most) don't step into bands.
-    const shown = renderOutput(graded, this.renderer.toneMapping, this.renderer.outputColorSpace);
+    const shown = gradeAndShow(out);
+    const frostSource = q.aa === 'taa' ? gradeAndShow(frostLit) : shown;
     const dither = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).div(255);
     pipeline.outputColorTransform = false;
     // (The glass panels' frost goes in under them on the way to the screen: see frost.ts. Only
@@ -705,7 +716,7 @@ export class Stage {
     // would be three passes a frame for nothing.)
     const own = <T,>(node: T) => this.own(node);
     const gpu = !!(this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
-    const frosted = (frame: Node<'vec3'>) => (gpu ? this.frost.apply(shown, frame, own) : frame);
+    const frosted = (frame: Node<'vec3'>) => (gpu ? this.frost.apply(frostSource, frame, own) : frame);
     if (q.aa === 'reproject') {
       // The finished frame (8 bits a channel), resolved over the frames, sharpened as the temporal
       // presets are and dithered on its way to the screen. (The centre read through the resolve
@@ -1279,6 +1290,7 @@ export class Stage {
 
   render() {
     if (this.lost || this.canvas.width < 2 || this.canvas.height < 2) return;
+    beginUniformFrame();
     const dry = frameState.dry;
     const started = performance.now();
     // A new pixel ratio at the same CSS size (the window moved to another monitor, a zoom)
