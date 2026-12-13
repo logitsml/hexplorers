@@ -144,7 +144,7 @@ export default function Harbour() {
                   )}
                   <button className={`btn ${rejoin ? 'ghost' : 'gold'} large`} onClick={() => (press(), session.leaveRoom())}>
                     <LineIcon name="home" size={20} />
-                    Back to the menu
+                    Back to title
                   </button>
                 </>
               )}

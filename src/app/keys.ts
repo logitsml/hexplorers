@@ -28,7 +28,7 @@ export function installShortcuts(): () => void {
   window.addEventListener('click', onClick);
   const onKey = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
-    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
     const store = useUI.getState();
     if (store.screen !== 'game') return;
     const key = shortcutKey(e);
@@ -182,5 +182,5 @@ export function installShortcuts(): () => void {
 }
 
 function focusedControl(el: HTMLElement | null) {
-  return !!el?.closest('button, a[href], input, select, [role="button"]') && el.matches(':focus-visible');
+  return !!el?.closest('button, a[href], input, select, textarea, summary, [role="button"], [role="tab"], [role="switch"], [role="menuitem"]') && el.matches(':focus-visible');
 }

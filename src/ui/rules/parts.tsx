@@ -24,9 +24,10 @@ export function useRules() {
 
 /** A cost as pictures (two wheat show twice), commodities and oil included. */
 export function CostIcons({ cost }: { cost: Partial<Record<Card, number>> }) {
+  const parts = CARDS.filter((r) => (cost[r] ?? 0) > 0).map((r) => `${cost[r]} ${CARD_NAMES[r]}`);
   return (
-    <span className="cost-icons">
-      {CARDS.flatMap((r) => Array.from({ length: cost[r] ?? 0 }, (_, i) => <img key={`${r}${i}`} src={asset(CARD_ICON[r])} alt={CARD_NAMES[r]} draggable={false} />))}
+    <span className="cost-icons" role="img" aria-label={parts.join(', ')}>
+      {CARDS.flatMap((r) => Array.from({ length: cost[r] ?? 0 }, (_, i) => <img key={`${r}${i}`} src={asset(CARD_ICON[r])} alt="" draggable={false} />))}
     </span>
   );
 }
@@ -146,6 +147,13 @@ export function CostRow({ name, icon, cost, children }: { name: string; icon?: U
 export function Costs({ children }: { children: ReactNode }) {
   return (
     <table className="costs">
+      <thead className="sr-only">
+        <tr>
+          <th scope="col">Piece</th>
+          <th scope="col">Cost</th>
+          <th scope="col">Rule</th>
+        </tr>
+      </thead>
       <tbody>{children}</tbody>
     </table>
   );

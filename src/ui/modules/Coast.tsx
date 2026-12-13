@@ -68,7 +68,7 @@ export function Coast() {
             const n = i.raiders[h];
             const { label, numbers } = seenHex(view, h);
             return (
-              <li key={h} className={`cp-hex${n >= CONQUER ? ' fallen' : n === CONQUER - 1 ? ' near' : ''}`} onMouseEnter={() => previewSpots('hex', [h])} onMouseLeave={() => previewSpots(null)}>
+              <li key={h} className={`cp-hex${n >= CONQUER ? ' fallen' : n === CONQUER - 1 ? ' near' : ''}`} tabIndex={0} onMouseEnter={() => previewSpots('hex', [h])} onMouseLeave={() => previewSpots(null)} onFocus={() => previewSpots('hex', [h])} onBlur={() => previewSpots(null)}>
                 <span className="cp-where">
                   {numbers.length > 0 && <b className="cp-disc">{numbers.join('/')}</b>}
                   {label}
@@ -183,7 +183,7 @@ export function MusterDecision() {
       </div>
       {soFar && <p className="mp-sub">{soFar}</p>}
       <div className="mp-buttons">
-        <button type="button" className={`btn small gold${on ? ' on' : ''}`} aria-pressed={on} onClick={choose}>
+        <button type="button" className={`btn small gold${on ? ' on' : ''}`} onClick={choose}>
           <Morph>{on ? 'Cancel' : card === 'turncoat' ? `${def.ask} on the board` : `${def.ask} (${answers.length})`}</Morph>
         </button>
         {on && restart && (

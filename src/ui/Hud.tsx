@@ -308,9 +308,13 @@ const BankStack = memo(function BankStack({ kind, left, income, earning, counted
   // (With the counts hidden, Settings, Play, the stack says only what it is.)
   const tip = `${CARD_NAMES[kind]}${counted ? `: ${left} in supply` : ''}${ways > 0 ? `; your buildings draw it ${ways} ways in 36 (about ${perRoll(per)} a roll)` : ''}`;
   return (
-    <div className={`bank-stack tip${counted ? '' : ' uncounted'}`} data-tip={tip} data-anchor={`bank-${kind}`} data-kind={kind}>
-      <img src={asset(CARD_ICON[kind])} alt={tip} draggable={false} />
-      {counted && <Morph>{left}</Morph>}
+    <div className={`bank-stack tip${counted ? '' : ' uncounted'}`} data-tip={tip} data-anchor={`bank-${kind}`} data-kind={kind} role="img" aria-label={tip}>
+      <img src={asset(CARD_ICON[kind])} alt="" draggable={false} />
+      {counted && (
+        <span aria-hidden>
+          <Morph>{left}</Morph>
+        </span>
+      )}
       <YieldPips per={per} />
     </div>
   );
@@ -384,8 +388,10 @@ export function TopRight() {
 /** Flies the camera home; dim while the view is already there, lit once it has wandered. */
 export function ResetViewButton() {
   const off = useUI((s) => s.cameraOffHome);
+  const binds = useUI((s) => s.settings.keys);
+  const key = keyLabel(keysOf('home', binds)[0] ?? '');
   return (
-    <button className={`icon-btn tip reset-view${off ? ' away' : ''}`} data-tip="Reset view (H)" onClick={() => session.world?.rig.reset()} aria-label="Reset view">
+    <button className={`icon-btn tip reset-view${off ? ' away' : ''}`} data-tip={key ? `Reset view (${key})` : 'Reset view'} onClick={() => session.world?.rig.reset()} aria-label="Reset view">
       <Filled name="focus">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <circle cx="12" cy="12" r="7" />
@@ -399,8 +405,10 @@ export function ResetViewButton() {
 
 function MuteButton() {
   const muted = useUI((s) => s.muted);
+  const binds = useUI((s) => s.settings.keys);
+  const key = keyLabel(keysOf('mute', binds)[0] ?? '');
   return (
-    <button className="icon-btn tip" data-tip={muted ? 'Sound off (M)' : 'Sound on (M)'} onClick={() => setMuted(!muted)} aria-label="Mute" aria-pressed={muted}>
+    <button className="icon-btn tip" data-tip={key ? `${muted ? 'Sound off' : 'Sound on'} (${key})` : muted ? 'Sound off' : 'Sound on'} onClick={() => setMuted(!muted)} aria-label="Mute" aria-pressed={muted}>
       <Filled name={muted ? 'muted' : 'sound'}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M11 5 6 9H2v6h4l5 4z" />
@@ -521,7 +529,7 @@ export function LogText({ text }: { text: string }) {
         const r = m[2] as Resource;
         return (
           <span key={i} className="log-res">
-            {n > 1 && n}
+            {n > 1 && <span aria-hidden>{n}</span>}
             <img src={asset(CARD_ICON[r])} alt={`${n} ${CARD_NAMES[r]}`} draggable={false} />
           </span>
         );
@@ -872,18 +880,9 @@ const HandStack = memo(function HandStack({ r, n, trade }: { r: Card; n: number;
   const nChanged = useChanged(n);
   const layers = Math.min(n, 5);
   const place = (i: number) => ({ x: i * 3, y: -i * 3, rotate: (i - (layers - 1) / 2) * 1.6 });
-  // (On your turn, a press opens a trade with one of these put up.)
-  const press = trade
-    ? {
-        role: 'button',
-        tabIndex: 0,
-        'aria-label': `${CARD_NAMES[r]}: ${n}. Trade it`,
-        onClick: () => tradeFromHand(r),
-        onKeyDown: (e: React.KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), tradeFromHand(r)),
-      }
-    : { role: 'img', 'aria-label': `${CARD_NAMES[r]}: ${n}` };
-  return (
-    <div className={`stack tip ${n === 0 ? 'empty' : ''}${trade ? ' tradeable' : ''}`} data-anchor={`hand-${r}`} data-tip={trade ? `${CARD_NAMES[r]} · click to trade` : CARD_NAMES[r]} {...press} style={{ ['--tint' as string]: CARD_TINT[r] }}>
+  // (On your turn, a real <button> opens a trade with one of these put up.)
+  const content = (
+    <>
       {/* None held: a slim slot with the resource's icon, so the empty hand stays small. A card
           arriving settles onto the stack (fading in under the one flying in); a card leaving
           lifts off it and fades (as its flight sets off from here). */}
@@ -903,11 +902,23 @@ const HandStack = memo(function HandStack({ r, n, trade }: { r: Card; n: number;
         ))}
       </AnimatePresence>
       {n > 0 && (
-        <div className="count">
+        <div className="count" aria-hidden>
           {nChanged && <motion.span key={n} className="count-ring" initial={{ opacity: 0.8, scale: 0.8 }} animate={{ opacity: 0, scale: 1.7 }} transition={{ duration: 0.6 }} aria-hidden />}
           <Morph>{n}</Morph>
         </div>
       )}
+    </>
+  );
+  if (trade) {
+    return (
+      <button type="button" className={`stack tip ${n === 0 ? 'empty' : ''} tradeable`} data-anchor={`hand-${r}`} data-tip={`${CARD_NAMES[r]} · click to trade`} aria-label={`${CARD_NAMES[r]}: ${n}. Trade it`} onClick={() => tradeFromHand(r)} style={{ ['--tint' as string]: CARD_TINT[r] }}>
+        {content}
+      </button>
+    );
+  }
+  return (
+    <div className={`stack tip ${n === 0 ? 'empty' : ''}`} data-anchor={`hand-${r}`} data-tip={CARD_NAMES[r]} role="img" aria-label={`${CARD_NAMES[r]}: ${n}`} style={{ ['--tint' as string]: CARD_TINT[r] }}>
+      {content}
     </div>
   );
 });
@@ -955,7 +966,7 @@ function ReplayPanel() {
       </div>
       {/* Play and pause lead (the one wooden button); the rest are quieter. */}
       <div className="row replay-buttons">
-        <button className="btn small" onClick={c.toggle} disabled={over} aria-pressed={r.paused}>
+        <button className="btn small" onClick={c.toggle} disabled={over}>
           {r.paused ? <PlayGlyph size={16} /> : <LineIcon name="pause" size={16} />}
           <Morph>{r.paused ? 'Play' : 'Pause'}</Morph>
         </button>
@@ -1067,11 +1078,12 @@ function Actions() {
   const picking = interaction.kind === 'pick' ? interaction.label : null;
   // (The keys as the player has them: game/bindings.ts.)
   const hk = (a: BindAction) => keyLabel(keysOf(a, binds)[0] ?? '');
+  const rollKey = hk('roll'), tradeKey = hk('trade'), supplyKey = hk('supply'), endKey = hk('endTurn');
   return (
     <div className="actions parchment">
       {view.currentPlayer === me && view.phase === 'roll' ? (
-        <ReasonButton className="btn gold roll-btn" reason={why.roll} onClick={rollDice} title={`Roll the dice (${hk('roll')})`}>
-          <Icon name="dice" size={26} /> Roll the dice <kbd>{hk('roll')}</kbd>
+        <ReasonButton className="btn gold roll-btn" reason={why.roll} onClick={rollDice} title={rollKey ? `Roll the dice (${rollKey})` : 'Roll the dice'}>
+          <Icon name="dice" size={26} /> Roll the dice {rollKey && <kbd>{rollKey}</kbd>}
         </ReasonButton>
       ) : null}
       <div {...buildsRow(3 + (cardForSale(view) ? 1 : 0) + extras.length)}>
@@ -1086,10 +1098,10 @@ function Actions() {
       </div>
       {!glass && (
         <div className="row">
-          <ReasonButton className="btn ghost small" reason={why.trade} onClick={() => openModal('trade')} title="Offer a trade to other players (T)">
+          <ReasonButton className="btn ghost small" reason={why.trade} onClick={() => openModal('trade')} title={tradeKey ? `Offer a trade to other players (${tradeKey})` : 'Offer a trade to other players'}>
             <Icon name="trade" size={20} /> Offer trade
           </ReasonButton>
-          <ReasonButton className="btn ghost small" reason={why.bank} onClick={() => openModal('bank')} title="Trade with the supply or your harbours (B)">
+          <ReasonButton className="btn ghost small" reason={why.bank} onClick={() => openModal('bank')} title={supplyKey ? `Trade with the supply or your harbours (${supplyKey})` : 'Trade with the supply or your harbours'}>
             <Icon name="harbour" size={20} /> Supply trade
           </ReasonButton>
         </div>
@@ -1105,11 +1117,11 @@ function Actions() {
         )}
         {/* (Sea Glass: one Trade button, its dialog's tabs holding the players and the supply.) */}
         {glass && (
-          <ReasonButton className="btn trade-btn" reason={why.trade && why.bank} onClick={() => openModal(why.trade ? 'bank' : 'trade')} title="Trade with players (T) or the supply (B)">
+          <ReasonButton className="btn trade-btn" reason={why.trade && why.bank} onClick={() => openModal(why.trade ? 'bank' : 'trade')} title={`Trade with players${tradeKey ? ` (${tradeKey})` : ''} or the supply${supplyKey ? ` (${supplyKey})` : ''}`}>
             <Icon name="trade" size={20} /> Trade
           </ReasonButton>
         )}
-        <ReasonButton className="btn end-btn" reason={why.end} onClick={() => endTurn()} title="End your turn (Enter)" aria-label={confirmEnd ? 'Press again to end turn' : 'End turn'}>
+        <ReasonButton className="btn end-btn" reason={why.end} onClick={() => endTurn()} title={endKey ? `End your turn (${endKey})` : 'End your turn'} aria-label={confirmEnd ? 'Press again to end turn' : 'End turn'}>
           <Morph>{confirmEnd ? 'Press again to end turn' : 'End turn'}</Morph>
           <LineIcon name="arrowRight" size={18} />
         </ReasonButton>
@@ -1145,12 +1157,13 @@ const FREE_ROADS = 'Place your free roads first';
  */
 export function BuildButton({ label, hotkey, cost, reason, on, onClick, icon, note }: { label: string; hotkey: string; cost: CardCounts; reason: string | null; on: boolean; onClick: () => void; icon: React.ReactNode; note?: string | null }) {
   const blocked = on && reason !== FREE_ROADS ? null : reason;
-  const title = blocked ? `${label}: ${blocked}` : `${label} (${hotkey})${on ? ' — click again or press Esc to cancel' : ''}`;
+  const keyHint = hotkey ? ` (${hotkey})` : '';
+  const title = blocked ? `${label}: ${blocked}` : `${label}${keyHint}${on ? ' — click again or press Esc to cancel' : ''}`;
   return (
-    <ReasonButton className={`build-btn ${on ? 'on' : ''}`} reason={blocked} onClick={onClick} title={title} aria-label={`${label}${on ? ', placing' : ''}. Costs ${describeCards(cost)}`}>
+    <ReasonButton className={`build-btn ${on ? 'on' : ''}`} reason={blocked} onClick={onClick} title={title} aria-pressed={on} aria-label={`${label}${on ? ', placing' : ''}. Costs ${describeCards(cost)}`}>
       <span className="ico">
         {icon}
-        <kbd className="hk">{hotkey}</kbd>
+        {hotkey && <kbd className="hk">{hotkey}</kbd>}
       </span>
       <span className="lbl">{label}</span>
       <span className="cost">

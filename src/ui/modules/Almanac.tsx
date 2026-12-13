@@ -6,7 +6,7 @@
 // its rule are never on screen twice; a phone, with no room up there, answers the decision in the
 // dock and keeps the mending in the chip's note. Every answer is one legalActions lists.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RESOURCES, type Action, type GameState, type PlayerId } from '../../engine';
 import { useUI } from '../../game/store';
 import { CARD_ICON, asset } from '../../game/names';
@@ -63,6 +63,25 @@ export function AlmanacChip({ compact = false }: { compact?: boolean }) {
   // and the question opens under the chip once that moment has passed, rather than under it.)
   const bannerUp = useUI((s) => s.banners.length > 0);
   const [open, setOpen] = useState(false);
+  const chipRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!compact || !open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      if (chipRef.current && !chipRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [compact, open]);
   const card = st && st.card !== null ? st.card : null;
   const art = st?.happening ? happeningPainting(st.happening) : null;
   const name = view && st?.happening ? happeningName(view, st.happening) : 'No happening';
@@ -75,7 +94,7 @@ export function AlmanacChip({ compact = false }: { compact?: boolean }) {
   const label = dice ? `Almanac card ${dice[0]} and ${dice[1]}: ${name}. ${line}` : 'The Almanac';
   if (compact) {
     return (
-      <div className="al-chip compact" data-hud-obstacle="almanac">
+      <div ref={chipRef} className="al-chip compact" data-hud-obstacle="almanac">
         <button type="button" className="al-chip-btn" aria-expanded={open} aria-label={`${label}${cracked ? ` ${cracked > 1 ? `${cracked} roads` : 'A road'} of yours cracked.` : ''}`} onClick={() => setOpen(!open)}>
           {dice && <CardDie value={dice[0]} />}
           {dice && <CardDie value={dice[1]} />}
@@ -96,7 +115,7 @@ export function AlmanacChip({ compact = false }: { compact?: boolean }) {
   return (
     <div className={`al-chip${owed ? ' owed' : ''}${drawer ? ' with-drawer' : ''}`} data-hud-obstacle="almanac">
       {dice && (
-        <div className="al-face" role="img" aria-label={label} {...previewProps}>
+        <div className="al-face" role="img" tabIndex={0} aria-label={label} {...previewProps}>
           <span className="al-tag" aria-hidden>
             Almanac
           </span>
@@ -158,7 +177,7 @@ function Ask({ d, s, me, busy, short = false }: { d: Decision; s: GameState; me:
             Crack the suggested road
           </button>
         )}
-        <button type="button" className={`btn small${crack ? ' ghost' : ' gold'}${picking === label ? ' on' : ''}`} aria-pressed={picking === label} onClick={() => (picking === label ? endPick() : startPick(label, 'edge', cracks, 'The Road Splits: choose one of your roads to crack'))}>
+        <button type="button" className={`btn small${crack ? ' ghost' : ' gold'}${picking === label ? ' on' : ''}`} onClick={() => (picking === label ? endPick() : startPick(label, 'edge', cracks, 'The Road Splits: choose one of your roads to crack'))}>
           <Morph>{picking === label ? 'Cancel' : crack ? 'Choose another' : `Choose the road (${cracks.length})`}</Morph>
         </button>
       </>
@@ -264,7 +283,7 @@ function CrackedRoad({ s, me, busy }: { s: GameState; me: PlayerId; busy: boolea
         </span>
       </p>
       {mine && (
-        <ReasonButton className={`btn small ghost al-mend${picking === label ? ' on' : ''}`} reason={reason} aria-pressed={picking === label ? true : undefined} aria-label={picking === label ? 'Cancel the mending' : 'Mend it for 1 brick and 1 wood'} onClick={mend}>
+        <ReasonButton className={`btn small ghost al-mend${picking === label ? ' on' : ''}`} reason={reason} aria-label={picking === label ? 'Cancel the mending' : 'Mend it for 1 brick and 1 wood'} onClick={mend}>
           {picking === label ? (
             'Cancel'
           ) : (

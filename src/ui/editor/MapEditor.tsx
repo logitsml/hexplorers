@@ -269,7 +269,7 @@ export function MapEditor() {
       {flat && <Board2D hidden={!flat.on} />}
 
       <header className="ed-top parchment">
-        <button className="ed-icon-btn ed-plain tip" data-tip="Back to the title" onClick={() => (press(), closeEditor())} aria-label="Back to the title">
+        <button className="ed-icon-btn ed-plain tip" data-tip="Back to title" onClick={() => (press(), closeEditor())} aria-label="Back to title">
           <LineIcon name="back" size={20} />
         </button>
         <input className="ed-name" value={map.name} maxLength={40} aria-label="Map name" spellCheck={false} onChange={(e) => useEditor.setState({ map: { ...map, name: e.target.value }, dirty: true })} />

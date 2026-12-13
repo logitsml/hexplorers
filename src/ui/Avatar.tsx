@@ -1,5 +1,5 @@
 import { AVATARS, asset } from '../game/names';
-import { PLAYER_PALETTE, isPaleColor } from '../render/board/pieces';
+import { PLAYER_PALETTE, isLightHudColor } from '../render/board/pieces';
 import type { PlayerColor } from '../engine';
 import { sfx } from '../audio/sfx';
 import { LineIcon } from './LineIcons';
@@ -31,7 +31,7 @@ export function avatarName(code: number) {
 export function AvatarFace({ code, name, color }: { code: number; name: string; color: PlayerColor }) {
   const crest = code <= -2 ? CRESTS[-2 - code] : undefined;
   return (
-    <span className={`face${isPaleColor(color) ? ' pale' : ''}`} style={{ ['--pc' as string]: PLAYER_PALETTE[color].ui }} aria-hidden>
+    <span className={`face${isLightHudColor(color) ? ' pale' : ''}`} style={{ ['--pc' as string]: PLAYER_PALETTE[color].ui }} aria-hidden>
       {code >= 0 && AVATARS[code] ? (
         <img src={asset(AVATARS[code])} alt="" draggable={false} />
       ) : crest ? (

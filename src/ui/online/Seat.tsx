@@ -127,9 +127,19 @@ function WantsEditor({ wants, onDone }: { wants: Wants | undefined; onDone: () =
       })}
     </div>
   );
-  // (Opened, the first card takes the focus; closed, the button that opened it has it back.)
+  // (Opened, the first card takes the focus; Escape closes it rather than cancelling placement behind.)
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.querySelector<HTMLButtonElement>('.want-pick')?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    box.current?.querySelector<HTMLButtonElement>('.want-pick')?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onDone();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onDone]);
   return (
     <div className="wants-editor" role="group" aria-label="What you’d trade" ref={box}>
       {row('looking', 'Looking for')}

@@ -296,7 +296,7 @@ button.acct-who {
   padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid var(--line-strong);
-  background: #fffbf2;
+  background: var(--surface);
   color: var(--ink);
   user-select: text;
 }
@@ -373,6 +373,7 @@ button.acct-who {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
+  zoom: var(--ui-scale, 1);
   display: grid;
   place-items: center;
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
@@ -382,13 +383,14 @@ button.acct-who {
 
 .acct-sheet {
   width: min(400px, 100%);
-  max-height: calc(100dvh - 24px);
+  max-height: calc((100dvh - 24px) / var(--ui-scale, 1));
   overflow-y: auto;
   overscroll-behavior: contain;
   display: grid;
   gap: var(--sp-3);
   padding: var(--sp-5) var(--sp-4) var(--sp-4);
   text-align: left;
+  user-select: text;
 }
 
 .acct-sheet h2 {
@@ -447,7 +449,7 @@ button.acct-who {
 }
 
 .acct-reasons .chip-btn.on {
-  background: #fffaf0;
+  background: var(--surface-hover);
   box-shadow: 0 0 0 2px var(--wood-2);
 }
 
@@ -489,7 +491,7 @@ button.acct-who {
 }
 
 .seat-menu-btn:hover {
-  background: #fffaf0;
+  background: var(--surface-hover);
   color: var(--ink);
 }
 
@@ -515,7 +517,7 @@ button.acct-who {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: #fbf3e0;
+  background: var(--parchment);
   color: var(--ink-soft);
   font: 700 11px/1 var(--font-body);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);

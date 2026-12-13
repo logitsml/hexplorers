@@ -222,7 +222,7 @@
 }
 
 /* One focus indicator everywhere: dark ink reads on parchment, gold and the 3D board alike. */
-#root :is(button, input, select, summary, [tabindex]):focus-visible {
+#root :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
@@ -238,7 +238,7 @@
 }
 
 @media (forced-colors: active) {
-  #root :is(button, input, select, summary, [tabindex]):focus-visible {
+  #root :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
     outline-color: Highlight;
   }
 }
@@ -812,7 +812,7 @@
 }
 
 .face.pale {
-  color: #3a2a18;
+  color: #2b2118;
   text-shadow: none;
 }
 
@@ -1258,7 +1258,7 @@
 
 @media (hover: hover) {
   .chip-btn:hover {
-    background: #fffaf0;
+    background: var(--surface-hover);
   }
 }
 
@@ -2586,7 +2586,7 @@ body:has(.modal-backdrop) .quality-toast {
   line-height: 1;
   border-radius: 8px;
   border: 1px solid var(--line-strong);
-  background: #fffaf0;
+  background: var(--surface-hover);
   cursor: pointer;
   font-weight: 800;
   color: var(--ink);
@@ -2687,7 +2687,7 @@ body:has(.modal-backdrop) .quality-toast {
   align-items: center;
   padding: 7px 10px;
   border-radius: 10px;
-  background: rgba(255, 250, 238, 0.75);
+  background: var(--surface);
   border: 1px solid var(--line-soft);
 }
 
@@ -2705,14 +2705,15 @@ body:has(.modal-backdrop) .quality-toast {
 
 /* ------------------------------------------------------------- trading colours */
 
-/* One code for every trade: cards going out warm, cards coming in green; a counter-offer gold. */
+/* One code for every trade: cards going out warm, cards coming in green; a counter-offer gold.
+   Darkened slightly so Parchment text holds WCAG 4.5:1 AA on both --parchment and --parchment-2. */
 :root {
-  --give: #b0502f;
-  --give-soft: rgba(176, 80, 47, 0.1);
-  --give-line: rgba(176, 80, 47, 0.32);
-  --get: #3a8049;
-  --get-soft: rgba(58, 128, 73, 0.11);
-  --get-line: rgba(58, 128, 73, 0.34);
+  --give: #9e4223;
+  --give-soft: rgba(158, 66, 35, 0.1);
+  --give-line: rgba(158, 66, 35, 0.34);
+  --get: #2c6a3a;
+  --get-soft: rgba(44, 106, 58, 0.11);
+  --get-line: rgba(44, 106, 58, 0.34);
 }
 
 .trade-row {
@@ -3142,12 +3143,12 @@ body:has(.modal-backdrop) .quality-toast {
 }
 
 .response.accepted {
-  background: linear-gradient(90deg, rgba(58, 128, 73, 0.16), rgba(255, 250, 238, 0.85) 70%);
+  background: linear-gradient(90deg, var(--get-soft), var(--surface) 70%);
   box-shadow: inset 0 0 0 1px var(--get-line);
 }
 
 .response.counter {
-  background: linear-gradient(90deg, rgba(196, 149, 59, 0.2), rgba(255, 250, 238, 0.85) 70%);
+  background: linear-gradient(90deg, rgba(196, 149, 59, 0.2), var(--surface) 70%);
   box-shadow: inset 0 0 0 1px rgba(196, 149, 59, 0.45);
 }
 
@@ -5771,7 +5772,7 @@ kbd {
   padding: 0;
   border-radius: 8px;
   border: 1px solid var(--line-strong);
-  background: #fffaf0;
+  background: var(--surface-hover);
   color: var(--ink);
   cursor: pointer;
 }
@@ -9288,9 +9289,64 @@ line.flat-hit {
   opacity: 1;
 }
 
-:root[data-contrast='more'] #root :is(button, input, select, summary, [tabindex]):focus-visible {
+:root[data-contrast='more'] #root :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline-width: 3px;
   outline-offset: 2px;
+}
+
+/* Re-enable text selection where players reasonably copy rules, error details, logs or chat. */
+.rules-page,
+.loader-error .detail,
+.logpanel .entries,
+.chat-lines {
+  user-select: text;
+}
+
+/* Native <button> reset when a hand stack is interactive on your turn. */
+button.stack {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+}
+
+/* Recovery card shown when an ErrorBoundary hits a recurring crash (ErrorBoundary.tsx). */
+.error-card {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(380px, calc(100vw - 32px));
+  height: fit-content;
+  z-index: var(--z-tooltip);
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-5);
+  text-align: center;
+  pointer-events: auto;
+}
+
+.error-card h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  color: var(--ink);
+}
+
+.error-card p {
+  margin: 0;
+  font-size: var(--fs-base);
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+
+.error-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
 }
 
 /* Something that can't be used now is plainly greyed, but its label still reads. */
@@ -9785,7 +9841,7 @@ line.flat-hit {
 }
 
 .ledger-btn.on {
-  background: #fffaf0;
+  background: var(--surface-hover);
   box-shadow: inset 0 0 0 2px var(--ink), var(--shadow);
 }
 
@@ -10320,7 +10376,7 @@ svg.gb-key {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: #f1e3c2;
+  background: var(--surface);
   box-shadow: inset 0 0 0 1.5px var(--line-strong);
   transition: transform 0.15s ease-out, box-shadow 0.15s ease-out;
 }
@@ -11522,8 +11578,8 @@ svg.gb-key {
   padding: 8px;
   border: 1px solid var(--line-soft);
   border-radius: var(--r-md);
-  background: linear-gradient(180deg, #fff9eb, #efe2c6);
-  box-shadow: 0 1px 2px #563c1b18, inset 0 1px #fff9;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
   color: var(--ink);
   font: 600 var(--fs-sm)/1.3 var(--font-display);
   text-align: left;
@@ -11554,7 +11610,7 @@ svg.gb-key {
 @media (hover: hover) {
   .module-move:hover,
   .module-option:hover {
-    background: #fff9eb;
+    background: var(--surface-hover);
     border-color: var(--ink-soft);
   }
 }

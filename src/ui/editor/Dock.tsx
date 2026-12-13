@@ -41,7 +41,7 @@ function Chip({ tool, label, tip, children, small }: { tool: Tool; label: string
   return (
     <button className={`ed-chip-btn${on ? ' on' : ''}`} aria-pressed={on} title={tip ?? label} onClick={() => (press(), useEditor.getState().set({ tool, drawing: tool.kind === 'river' ? useEditor.getState().drawing : null }))}>
       {on && <motion.span layoutId="ed-tool-ring" className="ed-ring" transition={{ type: 'spring', duration: 0.35, bounce: 0.25 }} />}
-      <span className="ed-pic">{children}</span>
+      <span className="ed-pic" aria-hidden>{children}</span>
       <span className="ed-label">
         <Morph duration={320}>{label}</Morph>
       </span>
@@ -324,7 +324,7 @@ function FeatureTools() {
           </svg>
         </Chip>
         {terrain('swamp', 'Swamp', 'Rivers', 'A swamp: where a river meets the sea', <TileHex terrain="swamp"><SwampGlyph x={15} y={15} s={19} /></TileHex>)}
-        <Chip tool={{ kind: 'river' }} label={drawing !== null ? 'Drawing…' : 'River'} small="Rivers" tip="Tap hexes from a spring to a swamp on the coast; tap the end again to finish">
+        <Chip tool={{ kind: 'river' }} label={drawing !== null ? 'Drawing…' : 'River'} small="Rivers" tip="Choose hexes from a spring to a swamp on the coast; choose the end again to finish">
           <svg viewBox="0 0 24 24" width="28" height="28" fill="none" aria-hidden>
             <path d="M5 4q6 4 2 8t5 8" stroke="#3b8fc4" strokeWidth="3" strokeLinecap="round" />
           </svg>

@@ -119,7 +119,6 @@ function BidControls({ s, me, busy }: { s: GameState; me: PlayerId; busy: boolea
         <ReasonButton
           className={`btn small${picking === proposeLabel ? ' on' : ''}`}
           reason={wait ?? none ?? (proposing.length ? null : 'There is nowhere to propose')}
-          aria-pressed={picking === proposeLabel ? true : undefined}
           aria-label={picking === proposeLabel ? 'Cancel proposing' : `Bid ${count(votes, 'card')} and propose where the wagon goes, on the board`}
           onClick={() => (picking === proposeLabel ? endPick() : startPick(proposeLabel, 'edge', proposing, `Bid ${count(votes, 'vote')} and propose a spot: choose a glowing edge`))}
         >
@@ -151,7 +150,7 @@ function VoteControls({ s, me, a, busy }: { s: GameState; me: PlayerId; a: Aucti
             {letterOf(a, v.edge)}: {edgePlace(s, v.edge)}
           </button>
         ))}
-        <button type="button" className={`btn small ghost${picking === label ? ' on' : ''}`} aria-pressed={picking === label} onClick={() => (picking === label ? endPick() : startPick(label, 'edge', votes))}>
+        <button type="button" className={`btn small ghost${picking === label ? ' on' : ''}`} onClick={() => (picking === label ? endPick() : startPick(label, 'edge', votes))}>
           <Morph>{picking === label ? 'Cancel' : 'Choose on the board'}</Morph>
         </button>
       </div>
@@ -166,7 +165,7 @@ function PlaceControls({ s, me }: { s: GameState; me: PlayerId }) {
   const label = 'Place the wagon';
   return (
     <div className="mp-buttons">
-      <button type="button" className={`btn small gold${picking === label ? ' on' : ''}`} aria-pressed={picking === label} onClick={() => (picking === label ? endPick() : startPick(label, 'edge', places, 'Place the wagon: choose a glowing edge'))}>
+      <button type="button" className={`btn small gold${picking === label ? ' on' : ''}`} onClick={() => (picking === label ? endPick() : startPick(label, 'edge', places, 'Place the wagon: choose a glowing edge'))}>
         <Morph>{picking === label ? 'Cancel' : `Choose its spot (${places.length})`}</Morph>
       </button>
     </div>

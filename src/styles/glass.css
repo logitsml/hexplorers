@@ -480,7 +480,7 @@
   box-shadow: 0 2px 6px -2px var(--glass-shadow-near), 0 1px 2px var(--glass-shadow-near);
 }
 :root[data-look='glass'] .roll-chip .mini-die svg { width: 24px; height: 24px; fill: var(--ink); }
-:root[data-look='glass'] .roll-chip .mini-die + .mini-die svg { fill: var(--glass-accent); }
+:root[data-look='glass'] .roll-chip .mini-die + .mini-die svg { fill: var(--glass-link, var(--glass-accent)); }
 :root[data-look='glass'] .roll-sum {
   font-family: var(--font-brand);
   font-weight: 650;
@@ -489,7 +489,7 @@
   color: var(--ink);
   padding-left: 2px;
 }
-:root[data-look='glass'] .roll-chip.seven .roll-sum { color: var(--glass-accent); }
+:root[data-look='glass'] .roll-chip.seven .roll-sum { color: var(--glass-link, var(--glass-accent)); }
 /* The Almanac's card: under the status bar, its width and corners. */
 :root[data-look='glass'] .al-chip:not(.compact) {
   top: calc(var(--edge) + 52px + 8px);
@@ -707,13 +707,28 @@
 :root[data-look='glass'] .speech { border-radius: 14px; }
 
 /* --- Fields: a pebble with the accent's ring when focused (not cream paper). --- */
-:root[data-look='glass'] :is(input[type='text'], input[type='search'], input:not([type]), textarea) {
+:root[data-look='glass'] :is(input[type='text'], input[type='email'], input[type='search'], input:not([type]), select, textarea) {
   background: var(--glass-pebble);
   border-color: transparent;
   border-radius: 14px;
   /* (A field's edge holds 3:1 against the panel: the ink's soft shade, not a hairline.) */
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-soft) 70%, transparent);
   color: var(--ink);
+}
+/* Sea Glass news strip buttons, kbd pills, mobile modal footers, harbour footers and callout tiles keep crisp contrast day and night. */
+:root[data-look='glass'] .dock-news-btn { color: var(--glass-link, var(--glass-accent)); }
+:root[data-look='glass'] .dock-news-btn.close { color: var(--ink-soft); }
+:root[data-look='glass'] .dock-news-btn:hover,
+:root[data-look='glass'] .dock-news-btn:focus-visible { background: rgb(var(--wash) / 0.12); }
+:root[data-look='glass'] kbd { background: var(--glass-well); color: var(--ink); border-color: var(--glass-line); }
+:root[data-look='glass'] .callout-num { background: var(--glass-pebble); color: var(--ink); box-shadow: inset 0 0 0 1px var(--glass-line); }
+:root[data-look='glass'] .harbour .harbour-actions {
+  background: linear-gradient(180deg, transparent 0, var(--glass-fill) 18px);
+}
+@media (max-width: 640px) {
+  :root[data-look='glass'] .modal .footer {
+    background: linear-gradient(180deg, transparent 0%, var(--glass-fill) 22%);
+  }
 }
 /* The way in that's primary (Host a room): the menu's accent seal, not a gold coin. */
 :root[data-look='glass'] .online-way-card.primary .menu-seal { color: var(--glass-on-accent); background: var(--glass-accent); box-shadow: 0 3px 8px -3px var(--glass-shadow-near); }
@@ -826,7 +841,8 @@
 }
 /* High contrast in Sea Glass stays solid opaque glass with firm ink borders rather than parchment cream. */
 :root[data-look='glass'][data-contrast='more'] .parchment,
-:root[data-look='glass'][data-contrast='more'] :is(.modal, .title-card, .menu-plaque).parchment {
+:root[data-look='glass'][data-contrast='more'] :is(.modal, .title-card, .menu-plaque).parchment,
+:root[data-look='glass'][data-contrast='more'] :is(.status-bar, .al-face, .errorbar, .banner-sub, .paused-pill, .hintbar:not(.status-bar .hintbar), .more-pill, .dock-news, .al-chip-btn, .menu-foot) {
   background: color-mix(in srgb, var(--glass-pebble), var(--glass-fill) 10%);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -835,6 +851,17 @@
 :root[data-look='glass'][data-contrast='more'] .parchment::after { display: none; }
 :root[data-look='glass'][data-contrast='more'] :is(.btn, .btn.ghost, .icon-btn, .build-btn, .res-pick, .chip, .chip-btn, .menu-row, .tile, .hchip, .pchip, .seg) {
   box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+:root[data-look='glass'][data-contrast='more'] :is(.seg button.on, .tabs [role='tab'].on) {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+:root[data-look='glass'][data-contrast='more'] :is(.build-btn[aria-disabled='true'], .end-btn[aria-disabled='true']) {
+  opacity: 0.65;
+}
+:root[data-look='glass'][data-contrast='more'] .hint-tip {
+  background: var(--ink);
+  color: var(--glass-pebble);
+  box-shadow: 0 0 0 1.5px var(--glass-pebble), var(--shadow-md);
 }
 :root[data-look='glass'] :is(.options summary, .summary-label, .summary-value, .subgroup-note, .toggle-label, .toggle-hint, .field-name, .test-pill) { color: var(--ink); }
 /* A rule a mix sets aside names what stands instead on a small wash, in the link's shade. */

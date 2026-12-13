@@ -6,6 +6,7 @@ import { Suspense, lazy, useLayoutEffect, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import { useUI } from './game/store';
+import { ErrorBoundary } from './ui/ErrorBoundary';
 import { Loader } from './ui/Loader';
 import { startScenery } from './render/env/sceneryJob';
 import { SPRING_UI } from './ui/motion';
@@ -108,10 +109,12 @@ function Shell() {
     // (Whatever sets no transition of its own moves on the interface's spring, which settles
     // without overshooting: see ui/motion.ts.)
     <MotionConfig reducedMotion={MOTION[reduceMotion]} transition={SPRING_UI}>
-      <AnimatePresence>{!ready && <Loader key="loader" />}</AnimatePresence>
-      <Suspense fallback={null}>
-        <App />
-      </Suspense>
+      <ErrorBoundary name="shell">
+        <AnimatePresence>{!ready && <Loader key="loader" />}</AnimatePresence>
+        <Suspense fallback={null}>
+          <App />
+        </Suspense>
+      </ErrorBoundary>
     </MotionConfig>
   );
 }

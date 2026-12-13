@@ -7,6 +7,7 @@ import { AnimatePresence, MotionConfig } from 'motion/react';
 import { create } from 'zustand';
 import { useUI } from '../../game/store';
 import { SPRING_UI } from '../motion';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { HomeScreenCoaching, type CoachReason, type CoachResult } from './HomeScreenCoaching';
 import { UpdateToast } from './UpdateToast';
 import './pwa.css';
@@ -43,8 +44,10 @@ function Layer() {
   };
   return (
     <MotionConfig reducedMotion={MOTION[reduceMotion]} transition={SPRING_UI}>
-      <UpdateToast />
-      <AnimatePresence>{open && <HomeScreenCoaching key="coach" reason={open.reason} onClose={close} />}</AnimatePresence>
+      <ErrorBoundary name="pwa" fallback="none">
+        <UpdateToast />
+        <AnimatePresence>{open && <HomeScreenCoaching key="coach" reason={open.reason} onClose={close} />}</AnimatePresence>
+      </ErrorBoundary>
     </MotionConfig>
   );
 }

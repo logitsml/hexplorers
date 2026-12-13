@@ -14,13 +14,17 @@
   box-sizing: border-box;
 }
 
-.pwa-layer :is(button, [tabindex]):focus-visible {
+.pwa-layer :is(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
+:root[data-contrast='more'] .pwa-layer :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline-width: 3px;
+}
+
 @media (forced-colors: active) {
-  .pwa-layer :is(button, [tabindex]):focus-visible {
+  .pwa-layer :is(button, a, input, select, textarea, [tabindex]):focus-visible {
     outline-color: Highlight;
   }
 }

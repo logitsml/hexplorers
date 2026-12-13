@@ -14,8 +14,14 @@ import { act, nameOf, Pips, Seat, useWatching } from './shared';
 
 const WORDS = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 
-/** "fifth", "tenth", "12th": the pollution limit is a knob, so any number can come up. */
-const ordinal = (n: number) => WORDS[n] ?? `${n}th`;
+/** "fifth", "tenth", "12th", "21st": the pollution limit is a knob, so any number can come up. */
+function ordinal(n: number): string {
+  if (WORDS[n]) return WORDS[n];
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  const suf = n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th';
+  return `${n}${suf}`;
+}
 
 /** Why `me` can't burn oil now (any resource), or null. */
 function burnBlocked(s: GameState, me: PlayerId, busy: boolean): string | null {

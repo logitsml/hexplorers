@@ -77,9 +77,8 @@ function TrackRow({ s, me, t, hoist, busy, watching }: { s: GameState; me: Playe
           className={`btn small gb-up${picking === seatLabel ? ' on' : ''}`}
           reason={reason}
           onClick={improve}
-          aria-pressed={picking === seatLabel ? true : undefined}
-          title={complete ? undefined : `Improve to level ${level + 1} for ${cost} ${commodity}`}
-          aria-label={complete ? `${TRACK_NAMES[t]} complete` : `Improve ${TRACK_NAMES[t]} to level ${level + 1} for ${cost} ${commodity}`}
+          title={complete ? undefined : picking === seatLabel ? `Cancel improving ${TRACK_NAMES[t]}` : `Improve to level ${level + 1} for ${cost} ${commodity}`}
+          aria-label={complete ? `${TRACK_NAMES[t]} complete` : picking === seatLabel ? `Cancel improving ${TRACK_NAMES[t]}` : `Improve ${TRACK_NAMES[t]} to level ${level + 1} for ${cost} ${commodity}`}
         >
           {complete ? (
             'Complete'

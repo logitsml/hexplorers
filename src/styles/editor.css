@@ -98,7 +98,7 @@
 }
 
 .ed-save:disabled .line-icon {
-  color: #2f5d24;
+  color: var(--get);
 }
 
 .ed-name {
@@ -122,7 +122,6 @@
 .ed-name:hover {
   border-color: var(--line);
   background: var(--surface);
-  outline: none;
 }
 
 .ed-grow {
@@ -530,7 +529,8 @@
   font-size: 14px;
   line-height: 1;
   padding-top: 3px;
-  color: var(--ink);
+  /* Always dark ink on the cream number disc, matching the 3D/2D board discs in both day and night themes. */
+  color: #2b2118;
 }
 
 .ed-disc i {
@@ -563,7 +563,7 @@
   font-family: 'Fraunces Variable', Georgia, serif;
   font-weight: 800;
   font-size: 12px;
-  color: var(--ink);
+  color: #2b2118;
 }
 
 /* A category's edits to the whole map: a column of quiet buttons under a small heading. */
@@ -1247,7 +1247,8 @@
 }
 
 .ed-zoom button:disabled {
-  color: rgba(93, 74, 53, 0.4);
+  color: var(--ink-faint);
+  opacity: 0.45;
   cursor: default;
 }
 

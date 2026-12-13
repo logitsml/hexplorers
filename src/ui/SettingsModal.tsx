@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { DEFAULT_SETTINGS, useUI, type Settings } from '../game/store';
+import { keyLabel, keysOf } from '../game/bindings';
 import { RESOURCES, type Resource } from '../engine/types';
 import { CARD_NAMES } from '../game/names';
 import { session } from '../app/session';
@@ -54,7 +55,7 @@ const QUALITY_NAME: Record<Quality, string> = { low: 'Low', medium: 'Medium', hi
 
 const QUALITY_NOTE: Record<Quality, string> = {
   low: 'Fastest: lighter foliage and shadows, no ambient occlusion.',
-  medium: 'Balanced. Ambient occlusion and SMAA anti-aliasing.',
+  medium: 'Balanced. Ambient occlusion and anti-aliasing.',
   high: 'Lamps, sea reflections and depth of field. Slower first load.',
   ultra: 'Everything on, at a higher resolution.',
 };
@@ -246,7 +247,7 @@ export function SettingsModal() {
               'clock',
               'Time to answer an offer',
               seg<Settings['offerTimer']>([[30, '30 seconds'], [60, '60 seconds'], [0, 'No limit']], settings.offerTimer, (offerTimer) => upd({ offerTimer })),
-              settings.offerTimer ? 'Unanswered offers are declined after this long (paused while a dialog is open).' : 'Offers wait for your answer, however long you take.',
+              settings.offerTimer ? 'Unanswered offers are declined after this long (paused while a window is open).' : 'Offers wait for your answer, however long you take.',
             )}
             {field('book', 'Announcements', seg<Settings['bannerTime']>([['short', 'Brief'], ['normal', 'Normal'], ['long', 'Longer']], settings.bannerTime, (bannerTime) => upd({ bannerTime })), 'How long the ribbons across the top stay up.')}
             <div className="toggle-list">
@@ -270,11 +271,16 @@ export function SettingsModal() {
           <>
             {/* (Named by what it says, which says what pressing does: a fixed name, "Mute all
                 sound", would be read out while the button says "Turn it on".) */}
-            <button type="button" className={`mute-btn${muted ? ' on' : ''}`} aria-keyshortcuts="M" onClick={() => setMuted(!muted)}>
-              <LineIcon name={muted ? 'muted' : 'sound'} size={22} />
-              <Morph>{muted ? 'Sound is off. Turn it on' : 'Mute all sound'}</Morph>
-              <kbd aria-hidden>M</kbd>
-            </button>
+            {(() => {
+              const muteKey = keyLabel(keysOf('mute', settings.keys)[0] ?? '');
+              return (
+                <button type="button" className={`mute-btn${muted ? ' on' : ''}`} aria-keyshortcuts={muteKey || undefined} onClick={() => setMuted(!muted)}>
+                  <LineIcon name={muted ? 'muted' : 'sound'} size={22} />
+                  <Morph>{muted ? 'Sound is off. Turn it on' : 'Mute all sound'}</Morph>
+                  {muteKey && <kbd aria-hidden>{muteKey}</kbd>}
+                </button>
+              );
+            })()}
             <div className="slider-list">
               {slider('sound', 'Effects', settings.sound, (sound) => upd({ sound }), muted)}
               {slider('music', 'Music and ambience', settings.music, (music) => upd({ music }), muted)}
@@ -310,13 +316,13 @@ export function SettingsModal() {
               'bright',
               'High contrast',
               seg<Settings['highContrast']>([['system', 'As my device'], ['on', 'On'], ['off', 'Off']], settings.highContrast, (highContrast) => upd({ highContrast })),
-              'Solid panels, darker text and stronger outlines.',
+              'Solid panels, higher-contrast text and stronger outlines.',
             )}
             {field(
               'crew',
               'Player colours',
               seg<Settings['palette']>([['standard', 'Standard'], ['colorblind', 'Colour-blind safe']], settings.palette, (palette) => upd({ palette })),
-              'Told apart with any colour vision, from your next game. Each player also has a mark of their own.',
+              'Told apart with any colour vision in solo games, from your next game. Each player also has a mark of their own.',
             )}
             <div className="toggle-list">{toggle('bright', 'Bright pieces', 'Pieces stay fully lit at night and in shade', settings.brightPieces, (brightPieces) => upd({ brightPieces }))}</div>
           </>

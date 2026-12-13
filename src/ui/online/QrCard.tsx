@@ -15,21 +15,39 @@ export function QrCard({ url, code, title, onClose }: { url: string; code: strin
       return null;
     }
   }, [url]);
+  const card = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    const was = document.activeElement as HTMLElement | null;
     close.current?.focus({ preventScroll: true });
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key !== 'Tab' || !card.current) return;
+      const stops = [...card.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')];
+      if (stops.length <= 1) {
+        e.preventDefault();
+        (stops[0] ?? close.current)?.focus();
+        return;
+      }
+      const [first, last] = [stops[0], stops[stops.length - 1]];
+      if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
+      else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
     };
-    window.addEventListener('keydown', esc, true);
-    return () => window.removeEventListener('keydown', esc, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      was?.focus?.({ preventScroll: true });
+    };
   }, [onClose]);
   const side = qr ? qr.size + 8 : 0;
   return (
     <motion.div className="qr-veil" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.15 } }}>
       <motion.div
+        ref={card}
         className="qr-card parchment"
         role="dialog"
         aria-modal="true"

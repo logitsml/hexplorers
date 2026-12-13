@@ -31,25 +31,51 @@ export function Face({ avatar, name, color, big }: { avatar?: number; name: stri
  * was opened from (that page moves and frosts, which would pin a fixed veil to it), and the veil
  * comes in by its colour, never its opacity, so the card's frosted glass blurs what's behind it.
  */
+const FOCUSABLE = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
+
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const veil = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const was = document.activeElement as HTMLElement | null;
+    // Mark sibling #root children inert while the sheet is open so Tab & screen readers stay inside.
+    const host = document.getElementById('root');
+    const siblings = host ? [...host.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c !== veil.current && !c.inert) : [];
+    for (const s of siblings) s.inert = true;
     card.current?.focus({ preventScroll: true });
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // (Only the sheet: not the menu page or the harbour behind it too.)
-      e.stopImmediatePropagation();
-      onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        // (Only the sheet: not the menu page or the harbour behind it too.)
+        e.stopImmediatePropagation();
+        onClose();
+        return;
+      }
+      if (e.key !== 'Tab' || !card.current) return;
+      const stops = [...card.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (stops.length === 0) {
+        e.preventDefault();
+        card.current.focus({ preventScroll: true });
+        return;
+      }
+      const [first, last] = [stops[0], stops[stops.length - 1]];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === card.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener('keydown', esc, true);
+    window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('keydown', esc, true);
+      window.removeEventListener('keydown', onKey, true);
+      for (const s of siblings) s.inert = false;
       was?.focus?.({ preventScroll: true });
     };
   }, [onClose]);
+  // Portal inside #root so the sheet inherits font-family, :focus-visible, high-contrast and forced-colors rules.
   return createPortal(
-    <motion.div className="acct-veil" onClick={onClose} initial={{ backgroundColor: 'rgba(20, 12, 4, 0)' }} animate={{ backgroundColor: 'rgba(20, 12, 4, 0.55)' }} exit={{ backgroundColor: 'rgba(20, 12, 4, 0)', transition: { duration: 0.15 } }}>
+    <motion.div ref={veil} className="acct-veil" onClick={onClose} initial={{ backgroundColor: 'rgba(20, 12, 4, 0)' }} animate={{ backgroundColor: 'rgba(20, 12, 4, 0.55)' }} exit={{ backgroundColor: 'rgba(20, 12, 4, 0)', transition: { duration: 0.15 } }}>
       <motion.div
         ref={card}
         tabIndex={-1}
@@ -65,7 +91,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         {children}
       </motion.div>
     </motion.div>,
-    document.body,
+    document.getElementById('root') ?? document.body,
   );
 }
 

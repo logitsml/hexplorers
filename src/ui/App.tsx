@@ -79,7 +79,7 @@ const SHOW_PERF = new URLSearchParams(location.search).has('perf');
  * right column's top (--top-h: the toolbar, the supply and the log), so a tall expansion panel in
  * the dock scrolls inside it rather than running up over the log.
  */
-function useDockHeight(layer: React.RefObject<HTMLDivElement | null>, on: boolean) {
+function useDockHeight(layer: React.RefObject<HTMLElement | null>, on: boolean) {
   useLayoutEffect(() => {
     const el = layer.current;
     const dock = el?.querySelector<HTMLElement>('.dock');
@@ -154,7 +154,7 @@ export function App() {
   const compact = useCompact();
   const glass = useUI((s) => s.settings.look === 'glass');
   const hudHeld = useUI((s) => s.hudHeld);
-  const layer = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLElement>(null);
   // (The right column's top renders once there's a game to show.)
   const hasView = useUI((s) => s.view !== null);
   const online = useUI((s) => s.online !== null);
@@ -197,32 +197,38 @@ export function App() {
           </ErrorBoundary>
         )}
         {ready && screen === 'editor' && (
-          <ErrorBoundary key="editor" name="editor">
-            {LoadedEditor ? (
-              <LoadedEditor />
-            ) : (
-              <Suspense fallback={<EditorLoading />}>
-                <MapEditor />
-              </Suspense>
-            )}
-          </ErrorBoundary>
+          <div style={{ display: 'contents' }} inert={modalOpen}>
+            <ErrorBoundary key="editor" name="editor">
+              {LoadedEditor ? (
+                <LoadedEditor />
+              ) : (
+                <Suspense fallback={<EditorLoading />}>
+                  <MapEditor />
+                </Suspense>
+              )}
+            </ErrorBoundary>
+          </div>
         )}
         {ready && screen === 'harbour' && (
-          <ErrorBoundary key="harbour" name="harbour">
-            <Suspense fallback={null}>
-              <Harbour />
-            </Suspense>
-          </ErrorBoundary>
+          <div style={{ display: 'contents' }} inert={modalOpen}>
+            <ErrorBoundary key="harbour" name="harbour">
+              <Suspense fallback={null}>
+                <Harbour />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
         )}
       </AnimatePresence>
       {/* An online table's own overlays: the link, the clock, the room's notices. (On a phone they
           stand in the status column under the hint, see below, not over it.) */}
       {screen === 'game' && online && !compact && (
-        <ErrorBoundary name="online">
-          <Suspense fallback={null}>
-            <OnlineHud />
-          </Suspense>
-        </ErrorBoundary>
+        <div style={{ display: 'contents' }} inert={modalOpen}>
+          <ErrorBoundary name="online">
+            <Suspense fallback={null}>
+              <OnlineHud />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       )}
       {/* Before the HUD, so a seven's shade at the edges stays under its panels (the total is lifted above them). */}
       <ErrorBoundary name="dice"><DiceOverlay /></ErrorBoundary>
@@ -234,7 +240,7 @@ export function App() {
         </div>
       )}
       {screen === 'game' && !compact && (
-        <div className="ui-layer" inert={modalOpen} ref={layer} data-held={hudHeld || undefined}>
+        <main className="ui-layer" inert={modalOpen} ref={layer} data-held={hudHeld || undefined}>
           <TurnAura />
           <ErrorBoundary name="players"><PlayerPanels /></ErrorBoundary>
           <ErrorBoundary name="topright"><TopRight /></ErrorBoundary>
@@ -265,11 +271,11 @@ export function App() {
           <ErrorBoundary name="results"><ResultsReturn /></ErrorBoundary>
           {/* (A tablet has the full HUD but places by touch, tap then confirm: its confirm too.) */}
           <ErrorBoundary name="confirm"><PlaceConfirm /></ErrorBoundary>
-        </div>
+        </main>
       )}
       {/* Phones: a slim top bar, the board, one dock at the bottom (see Compact.tsx). */}
       {screen === 'game' && compact && (
-        <div className="ui-layer compact" inert={modalOpen} data-held={hudHeld || undefined}>
+        <main className="ui-layer compact" inert={modalOpen} data-held={hudHeld || undefined}>
           <TurnAura />
           <ErrorBoundary name="players"><PlayerChips /></ErrorBoundary>
           <ErrorBoundary name="bar"><CompactBar /></ErrorBoundary>
@@ -326,13 +332,15 @@ export function App() {
           <ErrorBoundary name="island"><IslandText /></ErrorBoundary>
           <ErrorBoundary name="confirm"><PlaceConfirm /></ErrorBoundary>
           <ErrorBoundary name="results"><ResultsReturn /></ErrorBoundary>
-        </div>
+        </main>
       )}
       <ErrorBoundary name="flights"><FlightLayer /></ErrorBoundary>
       <ErrorBoundary name="quality"><QualityToast /></ErrorBoundary>
       {/* (On the title too: a game that couldn't start says why.) */}
       <ErrorBoundary name="error"><ErrorBar /></ErrorBoundary>
-      <ErrorBoundary name="saveaway"><SaveAway /></ErrorBoundary>
+      <div style={{ display: 'contents' }} inert={modalOpen}>
+        <ErrorBoundary name="saveaway"><SaveAway /></ErrorBoundary>
+      </div>
       <ErrorBoundary name="modals" onFail={dialogFailed}><Modals /></ErrorBoundary>
       {/* Outside everything a dialog makes inert, so what happens is still read out. */}
       <ErrorBoundary name="live"><LiveRegions /></ErrorBoundary>

@@ -20,6 +20,8 @@ import {
   type CardCounts,
 } from '../engine';
 import { emptyCounts, showError, useUI } from '../game/store';
+import { keyLabel, keysOf } from '../game/bindings';
+import { isTouch } from './useCompact';
 import { session } from '../app/session';
 import { DEV_NAMES, DEV_TEXT, CARD_ICON, CARD_NAMES, asset } from '../game/names';
 import { AvatarFace } from './Avatar';
@@ -519,7 +521,7 @@ function PlayersTrade() {
           })}
         </div>
       )}
-      {offer && <p className="setting-note trade-keep">Closing keeps your offer open: Offer trade brings the answers back.</p>}
+      {offer && <p className="setting-note trade-keep">Closing keeps your offer open: Trade brings the answers back.</p>}
       <div className="footer">
         {offer ? (
           <>
@@ -946,7 +948,7 @@ function OnlineMenuFooter() {
       <span className="footer-gap" aria-hidden />
       <button className="btn ghost" onClick={away}>
         <ExitIcon size={18} />
-        Back to the menu
+        Back to title
       </button>
       <button className="btn gold" onClick={close}>
         Keep playing
@@ -1004,6 +1006,8 @@ function LeaveModal() {
 function MenuExtras() {
   const muted = useUI((s) => s.muted);
   const paused = useUI((s) => s.paused);
+  const binds = useUI((s) => s.settings.keys);
+  const pauseKey = isTouch() ? '' : keyLabel(keysOf('pause', binds)[0] ?? '');
   // (Pause is the solo game's: a watched or replayed game has its own controls.)
   const canPause = !!session.presenter && !session.presenter.spectating;
   const off = useUI((s) => s.cameraOffHome);
@@ -1030,7 +1034,7 @@ function MenuExtras() {
           <button className="menu-row" onClick={() => (close(), session.setPaused(!paused))}>
             {paused ? glyph(<path d="M8 5v14l11-7z" />) : <LineIcon name="pause" size={20} />}
             {paused ? 'Carry on' : 'Pause'}
-            <span className="menu-note">{paused ? 'Paused' : 'P'}</span>
+            {(paused || pauseKey) && <span className="menu-note">{paused ? 'Paused' : pauseKey}</span>}
           </button>
         )}
         <button className="menu-row" onClick={() => (close(), session.world?.rig.reset())}>

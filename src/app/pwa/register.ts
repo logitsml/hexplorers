@@ -121,17 +121,19 @@ async function newerPage(): Promise<boolean> {
  * Take the new version: the waiting worker takes over and the page reloads (from the network,
  * see sw.js). From the note's Reload, so only ever between games.
  */
-export async function applyUpdate(): Promise<void> {
+export async function applyUpdate(): Promise<boolean> {
   flushSettings();
   const waiting = (await navigator.serviceWorker?.getRegistration())?.waiting;
   if (!waiting) {
+    if (navigator.onLine === false) return false;
     location.reload();
-    return;
+    return true;
   }
   navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
   waiting.postMessage({ type: 'skip-waiting' });
   // (Should the change not come, the page reloads all the same.)
   setTimeout(() => location.reload(), 4000);
+  return true;
 }
 
 /**

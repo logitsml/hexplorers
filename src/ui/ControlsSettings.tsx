@@ -63,8 +63,8 @@ export function ControlsSettings({ settings, upd }: { settings: Settings; upd: (
         <div className="bind-list">
           {BUTTONS.map(([b, name]) => (
             <div className="bind-row" key={b}>
-              <span className="bind-name">{name}</span>
-              <div className="seg">
+              <span className="bind-name" id={`mouse-${b}`}>{name}</span>
+              <div className="seg" role="group" aria-labelledby={`mouse-${b}`}>
                 {(
                   [
                     ['pan', 'Moves the map'],
@@ -99,7 +99,8 @@ export function ControlsSettings({ settings, upd }: { settings: Settings; upd: (
                   <button
                     type="button"
                     className={`bind-key${on ? ' listening' : ''}`}
-                    aria-label={on ? `${b.label}: press a key, Escape to keep it, Backspace for none` : `${b.label}: ${keys.length ? keys.map(keyLabel).join(' or ') : 'no key'}. Change it`}
+                    aria-label={on ? `${b.label}: press a key, Escape to keep it, Backspace for none` : `${b.label}: ${keys.length ? keys.map(keyLabel).join(' or ') : 'None'}. Change it`}
+                    title={keys.length > 1 ? keys.map(keyLabel).join(' or ') : undefined}
                     onClick={() => (setNote(null), setListening(on ? null : b.id))}
                   >
                     <Morph>{on ? 'Press a key…' : keys.length ? keyLabel(keys[0]) : 'None'}</Morph>

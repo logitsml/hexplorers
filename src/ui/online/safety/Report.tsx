@@ -25,7 +25,11 @@ export function ReportForm({ about, name, onDone }: { about: { user?: string; ha
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const send = async () => {
-    if (!reason || busy) return;
+    if (busy) return;
+    if (!reason) {
+      setError('Choose a reason first.');
+      return;
+    }
     press();
     setBusy(true);
     setError(null);

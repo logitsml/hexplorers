@@ -58,7 +58,7 @@ function GameStatsPanel() {
         <div className="prod-list">
           {view.players.map((p) => (
             <div key={p.id} className="prod-row">
-              <span className="dot" style={{ background: PLAYER_PALETTE[p.color].ui }} />
+              <SeatMark seat={p.id} color={PLAYER_PALETTE[p.color].ui} size={12} />
               <span className="nm">{p.name}</span>
               <span className="v">{st.produced[p.id] ?? 0}</span>
               {(st.stolen[p.id] ?? 0) > 0 && <span className="stole">+{st.stolen[p.id]} stolen</span>}

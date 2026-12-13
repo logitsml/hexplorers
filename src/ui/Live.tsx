@@ -23,6 +23,7 @@ function useLogNews() {
   const log = useUI((s) => s.log);
   const [text, setText] = useState('');
   const seen = useRef(Number.MAX_SAFE_INTEGER);
+  const flip = useRef(false);
   useEffect(() => {
     // A new game starts with an empty log: what was there before is not news.
     if (log.length === 0) {
@@ -31,7 +32,11 @@ function useLogNews() {
     }
     const fresh = log.filter((l) => l.id > seen.current);
     seen.current = log[log.length - 1].id;
-    if (fresh.length) setText(fresh.map((l) => spoken(l.text)).join('. '));
+    // Alternate a trailing zero-width space so identical consecutive events still announce.
+    if (fresh.length) {
+      flip.current = !flip.current;
+      setText(fresh.map((l) => spoken(l.text)).join('. ') + (flip.current ? '\u200b' : ''));
+    }
   }, [log]);
   return text;
 }
@@ -43,7 +48,8 @@ function useChatNews() {
   const mine = useUI((s) => !!last && last.player === s.me && !s.online?.watch);
   const name = useUI((s) => (last && s.view ? (last.name ?? s.view.players[last.player]?.name) : ''));
   const muted = useUI((s) => s.settings.chatMuted);
-  return last && !mine && !muted ? `${name} says: ${last.text}` : '';
+  if (!last || mine || muted) return '';
+  return `${name} says: ${last.text}${last.id % 2 ? '\u200b' : ''}`;
 }
 
 /** An offer made to you, once as it arrives (the toast that shows it may be behind a dialog). */
@@ -60,7 +66,7 @@ function useOfferNews() {
   useEffect(() => {
     if (!offer || session.presenter?.spectating) return;
     const timer = seconds ? ` It is declined for you after ${seconds} seconds.` : '';
-    setText(`${name} offers you ${describeCards(offer.give)} for your ${describeCards(offer.get)}. Accept, counter or decline it by the action panel.${timer}`);
+    setText(`${name} offers you ${describeCards(offer.give)} for your ${describeCards(offer.get)}. Accept, counter or decline it from the offer banner.${timer}`);
     // (Only a new offer is news, not each answer to it.)
   }, [id]);
   return text;
@@ -128,7 +134,7 @@ export function LiveRegions() {
       <div aria-live="polite" className="sr-only">
         {table}
       </div>
-      <div aria-live="assertive" className="sr-only">
+      <div aria-live="polite" className="sr-only">
         {offer}
       </div>
       <div role="status" className="sr-only">

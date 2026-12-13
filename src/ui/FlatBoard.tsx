@@ -19,7 +19,7 @@ import { PIPS, TERRAIN_RESOURCE, isLand, longestRoadEdges, numbersOf, type Board
 import { landHexes } from '../render/board/looks';
 import { interactionSpots, speedOf, useUI, type UIStore } from '../game/store';
 import { quickSpots } from '../game/commands';
-import { dragJob } from '../game/bindings';
+import { dragJob, keyLabel, keysOf } from '../game/bindings';
 import { session } from '../app/session';
 import { toggleView, fitFlat, flatNow, flatView, flatZoomable, previewFlat, settleFlat } from '../app/viewMode';
 import { panBy, zoomAbout, type FlatCam } from '../app/flatZoom';
@@ -1405,14 +1405,17 @@ function FlatDice({ layout }: { layout: Layout }) {
 /** The 2D/3D switch: which view is on, and a press (or V) for the other. */
 export function ViewToggle() {
   const mode = useUI((s) => s.viewMode);
+  const binds = useUI((s) => s.settings.keys);
   const flat = mode === '2d';
+  const key = keyLabel(keysOf('flat', binds)[0] ?? '');
+  const keyHint = key ? ` (${key})` : '';
   return (
     <button
       type="button"
       className={`view-toggle${flat ? ' flat' : ''}`}
       aria-pressed={flat}
-      aria-label="Flat map (V)"
-      title={flat ? 'Back to the 3D island (V)' : 'Flat map (V)'}
+      aria-label={flat ? `2D flat map${keyHint}` : `3D island, switch to 2D flat map${keyHint}`}
+      title={flat ? `Back to the 3D island${keyHint}` : `Flat map${keyHint}`}
       onClick={toggleView}
     >
       <span className="vt-knob" aria-hidden />

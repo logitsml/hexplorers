@@ -165,7 +165,7 @@ function paint() {
   write('--glass-text-2', css(mix(mix(rgb(F[10]), rgb(F[11]), 0.4), rgb(F[3]), tx)));
   // Links, quiet buttons and warnings turn light with the text at night so they stay above 4.5:1.
   write('--glass-link', css(mix(rgb(SEA[10]), rgb(SEA[3]), tx)));
-  write('--glass-danger', css(mix(rgb('#a15048'), rgb('#f29c92'), tx)));
+  write('--glass-danger', css(mix(rgb('#88443d'), rgb('#ebb7b0'), tx)));
   write('--glass-line', css(mix(rgb(F[4]), rgb(F[0]), t), lerp(1, 0.18, t)));
   write('--glass-rim', lerp(0.22, 0.1, t).toFixed(3));
   write('--glass-shadow', css(mix(rgb('#04222f'), rgb('#00040c'), t), lerp(0.24, 0.55, t)));
@@ -221,6 +221,13 @@ export function installGlassLight() {
       night = Math.round(skyNight() * 100) / 100;
       goal = turn = turnFrom = night >= TO_DARK ? 1 : 0;
       paint();
+    } else {
+      // Remove any inline Sea Glass properties so switching back to Parchment starts clean.
+      if (raf) (cancelAnimationFrame(raf), (raf = 0));
+      for (const k of Object.keys(written)) {
+        document.documentElement.style.removeProperty(k);
+        delete written[k];
+      }
     }
   };
   apply();

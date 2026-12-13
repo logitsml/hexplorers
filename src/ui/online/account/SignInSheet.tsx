@@ -112,8 +112,14 @@ export function SignInSheet({ mode, features, onClose }: { mode: SheetMode; feat
       {step === 'email' && (
         <form
           className="acct-form"
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
+            if (busy) return;
+            if (!email.includes('@')) {
+              setError('Enter a valid email address first.');
+              return;
+            }
             void run(async () => {
               const why = await sendLetter(email, notify);
               if (why === null) setStep('code');
@@ -144,8 +150,14 @@ export function SignInSheet({ mode, features, onClose }: { mode: SheetMode; feat
       {step === 'code' && (
         <form
           className="acct-form"
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
+            if (busy) return;
+            if (code.replace(/\D/g, '').length !== 6) {
+              setError('Enter the six-digit code from the email first.');
+              return;
+            }
             void run(() => enterCode(email, code, signUp), 'You’re signed in.');
           }}
         >

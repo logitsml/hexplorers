@@ -93,8 +93,22 @@ export const PLAYER_PALETTE: Record<PlayerColor, Palette> = new Proxy(PALETTES, 
   },
 });
 
-/** Pale colours (ivory, or a pale one of a player's own) take lighter timber beams, and dark lettering in the HUD. */
+/** Pale colours (ivory, or a pale one of a player's own) take lighter timber beams in 3D. */
 export const isPaleColor = (color: PlayerColor) => lightness(PLAYER_PALETTE[color].ui) > 0.75;
+
+/**
+ * WCAG 2.1 relative luminance check for HUD lettering on player badges (avatars, initials, crests):
+ * above 0.179, dark ink (#2b2118) holds higher contrast than pure white (fixing amber, orange, sky,
+ * and bright custom colours that have HSL lightness near 0.5 but high green/yellow luminance).
+ */
+export function isLightHudColor(color: PlayerColor): boolean {
+  const hex = PLAYER_PALETTE[color].ui;
+  const ch = (i: number) => {
+    const s = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5) > 0.179;
+}
 
 /** Two player colours too alike to tell apart on the board. */
 export function colorsClash(a: PlayerColor, b: PlayerColor) {

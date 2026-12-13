@@ -95,7 +95,10 @@ export function RulesModal() {
     </dl>
   );
   // (The keys and buttons as the player has them: game/bindings.ts, Settings, Controls.)
-  const K = ({ a }: { a: BindAction }) => <kbd>{keyLabel(keysOf(a, binds)[0] ?? '')}</kbd>;
+  const K = ({ a }: { a: BindAction }) => {
+    const label = keyLabel(keysOf(a, binds)[0] ?? '');
+    return label ? <kbd>{label}</kbd> : null;
+  };
   const drags = (job: DragJob) => (['left', 'middle', 'right'] as const).filter((b) => mouse[b] === job);
   const dragName = (bs: readonly string[]) => (bs.length ? bs.map((b, i) => (i ? b : b[0].toUpperCase() + b.slice(1))).join(' or ') + '-drag' : null);
   const panDrag = dragName(drags('pan'));
@@ -113,7 +116,7 @@ export function RulesModal() {
         <dt><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd> <kbd>Enter</kbd></dt><dd>Choose a spot while placing, then place</dd>
         <dt><K a="trade" /> <K a="supply" /></dt><dd>Offer a trade · trade with the supply</dd>
         <dt><K a="endTurn" /></dt><dd>End your turn</dd>
-        <dt><kbd>Esc</kbd></dt><dd>Cancel placing · close a dialog</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Cancel placing · close a window</dd>
         <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Take back your last move</dd>
         <dt><K a="panUp" /><K a="panLeft" /><K a="panDown" /><K a="panRight" /> <K a="turnLeft" /><K a="turnRight" /> <K a="tiltUp" /><K a="tiltDown" /></dt><dd>Move, turn and tilt the view</dd>
         <dt><K a="flat" /></dt><dd>Switch between the 3D island and the flat 2D map</dd>
@@ -361,7 +364,7 @@ function About() {
             <LineIcon name="link" size={18} /> Source on GitHub
           </a>
           <a className="btn" href={LICENSE_URL} target="_blank" rel="noopener noreferrer">
-            <LineIcon name="book" size={18} /> Apache 2.0 license
+            <LineIcon name="book" size={18} /> Apache 2.0 licence
           </a>
         </div>
       </section>
@@ -384,7 +387,7 @@ function About() {
           <dd>Synthesised in code, with no recordings</dd>
         </dl>
         <p className="rule-note">
-          Each license in full is in the{' '}
+          Each licence in full is in the{' '}
           <a className="rules-link" href={NOTICES_URL} target="_blank" rel="noopener noreferrer">
             third-party notices
           </a>

@@ -179,6 +179,10 @@ function Lists({ lists, reload, error }: { lists: FriendLists | null; reload: ()
         className="acct-inline"
         onSubmit={(e) => {
           e.preventDefault();
+          if (handle.replace(/^@/, '').length < 3) {
+            setMsg({ bad: true, text: 'Enter at least three characters of their handle.' });
+            return;
+          }
           void add();
         }}
       >

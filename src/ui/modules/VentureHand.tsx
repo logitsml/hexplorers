@@ -107,7 +107,7 @@ function VentureRow({ s, me, card, n, busy, open, onOpen }: { s: GameState; me: 
           {n > 1 && <span className="vh-n"> ×{n}</span>}
         </span>
         {def.play && (
-          <ReasonButton className={`btn small vh-play${active ? ' on' : ''}`} reason={reason} onClick={play} aria-pressed={active ? true : undefined} aria-label={active ? `Cancel playing ${def.name}` : `Play ${def.name}`}>
+          <ReasonButton className={`btn small vh-play${active ? ' on' : ''}`} reason={reason} onClick={play} aria-label={active ? `Cancel playing ${def.name}` : `Play ${def.name}`}>
             <Morph>{active ? 'Cancel' : 'Play'}</Morph>
           </ReasonButton>
         )}

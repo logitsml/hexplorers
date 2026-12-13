@@ -35,7 +35,7 @@ function pushErrorText(e: unknown): string {
       case 'unsupported':
         return 'This browser can’t take notifications.';
       case 'no-worker':
-        return 'Notifications need the installed version of the game (this build has no service worker).';
+        return 'Notifications aren’t available in this preview build.';
       case 'bad-key':
         return 'The harbour’s key for notifications isn’t right. Try again later.';
       default:

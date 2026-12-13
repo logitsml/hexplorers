@@ -31,8 +31,13 @@ export function Library({ onClose }: { onClose: () => void }) {
   // what opened it when it closes.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
+    const veil = box.current?.parentElement;
+    const parent = veil?.parentElement;
+    const siblings = parent ? [...parent.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c !== veil && !c.inert) : [];
+    for (const sib of siblings) sib.inert = true;
     box.current?.querySelector<HTMLElement>('.ed-card')?.focus({ preventScroll: true });
     return () => {
+      for (const sib of siblings) sib.inert = false;
       if (before?.isConnected) before.focus({ preventScroll: true });
       // (Opened from the ⋯ menu, which has gone: to whichever of the bar's buttons is shown.)
       else [...document.querySelectorAll<HTMLElement>('.ed-top .btn, .ed-more')].find((b) => b.offsetParent !== null)?.focus({ preventScroll: true });
@@ -42,7 +47,12 @@ export function Library({ onClose }: { onClose: () => void }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') return onClose();
       if (e.key !== 'Tab' || !box.current) return;
-      const stops = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+      const stops = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled)')].filter((el) => el.offsetParent !== null);
+      if (stops.length === 0) {
+        e.preventDefault();
+        box.current.focus({ preventScroll: true });
+        return;
+      }
       const [first, last] = [stops[0], stops[stops.length - 1]];
       if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
       else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
