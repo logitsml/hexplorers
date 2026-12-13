@@ -6,7 +6,7 @@ import { Stage, type Quality } from './core/stage';
 import { CameraRig } from './core/cameraRig';
 import { Animator } from './util/tween';
 import { Noise } from './util/noise';
-import { Ocean } from './env/ocean';
+import { Ocean, seaWakeShape, seaWakes, seaWakesOn } from './env/ocean';
 import { OceanSim } from './env/oceanSim';
 import { ContactMap } from './board/contact';
 import { LampLights } from './fx/lampLights';
@@ -567,6 +567,7 @@ export class World {
         return;
       }
       this.ocean.setIsland(this.sdf, land);
+      this.ocean.setLayer(3, null);
       this.seagrass?.place(this.sdf);
     }
     this.ocean.bank.value.set(this.islandCentre.x, this.islandCentre.z, this.islandRadius);
@@ -622,6 +623,7 @@ export class World {
       shake: (a) => this.rig.addShake(a),
       anchors: pieceAnchors(state),
       discsOn: (hex) => this.boardView?.discsShown(hex) ?? Infinity,
+      ripple: (x, z, size, life) => this.wildlife?.addRipple(x, z, size, life),
     };
     // (The life group is in the scene before its lamps are registered: lamps found outside the
     // scene are let go, see lampLights.ts.)
@@ -658,6 +660,7 @@ export class World {
     this.wildlife = new Wildlife(board, sdf, this.particles.smoke, { x: this.islandCentre.x, z: this.islandCentre.z, radius: this.islandRadius });
     this.wildlife.riseOf = (hex) => this.effects.riseValues[hex] ?? 0;
     this.boardGroup.add(this.wildlife.group);
+    this.paintRiverPlumes();
     this.extraProduce = (hex) => {
       for (const m of this.life) m.produce(hex);
     };
@@ -932,11 +935,14 @@ export class World {
       p.light.value.setRGB(1, 1, 1).lerp(tint, 0.7).multiplyScalar(dim);
     this.ocean?.sunDir.value.copy(this.stage.sunDir);
     this.ocean?.sunColor.value.copy(this.stage.sun.color);
-    // Under cloud the sea turns greyer and darker.
+    // Under cloud the sea turns greyer and darker; sync storm lightning reflection and seagrass daylight.
     if (this.ocean) {
       this.ocean.daylight.value = (1 - night * 0.92) * (1 - 0.35 * this.weather.overcast);
+      this.ocean.flash.value = this.stage.sky.flash.value;
+      this.ocean.flashDir.value.copy(this.stage.sky.flashDirection.value);
       this.ocean.setReflections(this.stage.scene.environment, this.time.reflections * (1 - 0.35 * this.weather.overcast));
     }
+    if (this.seagrass) this.seagrass.daylight.value = (1 - night * 0.92) * (1 - 0.35 * this.weather.overcast);
     const draw = this.drawEnabled && (!this.coarse || started - this.lastDrawn >= COARSE_MS);
     if (draw) this.lastDrawn = started;
     // Skip purely visual 3D simulations (scenery, flocks, particles, lamps, grass trails) when
@@ -955,6 +961,13 @@ export class World {
       for (const p of this.pools) p.update(dt);
     }
     for (const fn of this.frameHandlers) fn(dt, t);
+    // Fill any spare wake slots with the distant tall ships (marks.ts fills priority board hulls first).
+    if (draw && this.ocean) {
+      const shapes = seaWakeShape.array as THREE.Vector4[];
+      if (!this.boardView || !this.boardGroup.visible) for (const s of shapes) s.x = 0;
+      const any = this.distant.fillSpareWakes(seaWakes.array as THREE.Vector4[], shapes);
+      if (any) seaWakesOn.value = 1;
+    }
     this.dice.update(dt, this.stage.camera);
     this.diceTotal.update(dt, this.stage.camera);
     if (draw) {
@@ -983,6 +996,46 @@ export class World {
       this.fpsAcc = 0;
       this.fpsFrames = 0;
     }
+  }
+
+  /** Paint aerated turquoise freshwater outfall plumes into sdfTex.a right below coastal waterfalls. */
+  private paintRiverPlumes() {
+    if (!this.ocean || !this.tiles) return;
+    const mouths: { x: number; z: number; nx: number; nz: number }[] = [];
+    for (const t of this.tiles.tiles) {
+      const r = t.shape.ctx.river;
+      if (!r?.mouth) continue;
+      const n = r.pts.length / 2;
+      const mx = t.hex.x + r.pts[(n - 1) * 2], mz = t.hex.z + r.pts[(n - 1) * 2 + 1];
+      const tx = r.pts[(n - 1) * 2] - r.pts[(n - 3) * 2], tz = r.pts[(n - 1) * 2 + 1] - r.pts[(n - 3) * 2 + 1];
+      const l = Math.hypot(tx, tz) || 1;
+      mouths.push({ x: mx, z: mz, nx: tx / l, nz: tz / l });
+    }
+    if (!mouths.length) {
+      this.ocean.setLayer(3, null);
+      return;
+    }
+    const { size, extent } = this.ocean.layerGrid;
+    const field = new Float32Array(size * size);
+    const step = (extent * 2) / size;
+    for (let j = 0; j < size; j++) {
+      const wz = -extent + (j + 0.5) * step;
+      for (let i = 0; i < size; i++) {
+        const wx = -extent + (i + 0.5) * step;
+        let v = 0;
+        for (const m of mouths) {
+          const dx = wx - m.x, dz = wz - m.z;
+          const fwd = dx * m.nx + dz * m.nz;
+          if (fwd < -0.1 || fwd > 1.35) continue;
+          const side = Math.abs(-dx * m.nz + dz * m.nx);
+          const spread = 0.22 + Math.max(0, fwd) * 0.38;
+          const a = Math.max(0, 1 - side / spread) * Math.max(0, 1 - Math.max(0, fwd) / 1.35);
+          if (a > v) v = a * a;
+        }
+        field[j * size + i] = v;
+      }
+    }
+    this.ocean.setLayer(3, field);
   }
 
   private fireflyTiles: { set: TileSet; list: TileSet['tiles'] } | null = null;

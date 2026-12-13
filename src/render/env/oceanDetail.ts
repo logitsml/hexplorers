@@ -4,7 +4,13 @@
 /** The normal map's size in texels, each way. */
 export const DETAIL_SIZE = 256;
 
-/** The texels (RGBA) of a tileable normal map made from integer-frequency sine waves (perfectly periodic). */
+/** Wind direction angle (matches WIND_ANGLE in wind.ts without importing Three into the build worker). */
+const WIND_ANG = 0.6;
+
+/**
+ * The texels (RGBA) of a tileable normal map made from 64 wind-biased integer-frequency sine waves
+ * (perfectly periodic, aligned with the island's prevailing wind so WebGL2 and Low never show plaid).
+ */
 export function detailNormals(size = DETAIL_SIZE, seed = 3): Uint8Array {
   const data = new Uint8Array(size * size * 4);
   let s = seed;
@@ -12,11 +18,15 @@ export function detailNormals(size = DETAIL_SIZE, seed = 3): Uint8Array {
     s = (s * 16807) % 2147483647;
     return s / 2147483647;
   };
-  const comps = Array.from({ length: 48 }, () => {
-    const fx = Math.round((rnd() - 0.5) * 24);
-    const fy = Math.round((rnd() - 0.5) * 24);
+  const wx = Math.cos(WIND_ANG), wy = Math.sin(WIND_ANG);
+  const comps = Array.from({ length: 64 }, () => {
+    const fx = Math.round((rnd() - 0.5) * 28);
+    const fy = Math.round((rnd() - 0.5) * 28);
     const f = Math.max(1, Math.hypot(fx, fy));
-    return { fx, fy, amp: 1 / Math.pow(f, 1.3), ph: rnd() * Math.PI * 2 };
+    // Bias amplitude toward waves propagating roughly along the prevailing wind (broad directional spread).
+    const align = Math.abs((fx * wx + fy * wy) / f);
+    const spread = 0.45 + 0.75 * align * align;
+    return { fx, fy, amp: (spread * 0.85) / Math.pow(f, 1.3), ph: rnd() * Math.PI * 2 };
   });
   const h = new Float32Array(size * size);
   for (let y = 0; y < size; y++)

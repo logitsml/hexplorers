@@ -5,7 +5,7 @@
 // river pours over the cliff lip into the sea in a curtain of white water with spray at its foot.
 
 import * as THREE from 'three/webgpu';
-import { Fn, If, attribute, clamp, float, int, mix, mx_noise_float, normalLocal, positionLocal, positionWorld, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
+import { Fn, If, attribute, clamp, float, int, mix, mx_noise_float, mx_worley_noise_vec2, normalLocal, positionLocal, positionWorld, reflect, sin, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
 import type { Node } from 'three/webgpu';
 import { pooled, bumpedNormal, detailFade, rockMaterial, foliageMaterial, type TileEffects } from './materials';
 import { windDir, windStrength } from '../env/wind';
@@ -107,7 +107,16 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
   const bank = smoothstep(0.72, 1.02, w.w).mul(smoothstep(0.45, 0.8, pocket)).mul(calm.oneMinus());
   // (A little even on the flat: stray flecks drifting down show which way it runs.)
   const carry = tumble.mul(1.1).add(bank.mul(0.6)).add(calm.oneMinus().mul(0.14));
-  const froth = streak.mul(0.65).add(pocket.mul(0.35));
+  // Rapids & turbulent cascades break into lacy Worley bubble cells rather than smooth Perlin streaks.
+  const rapidLace = Fn(() => {
+    const out = float(0).toVar();
+    If(carry.greaterThan(0.28).and(oil.lessThan(0.5)), () => {
+      const cell = mx_worley_noise_vec2(vec3(along.mul(14), w.y.mul(36), time.mul(0.55)));
+      out.assign(smoothstep(0.2, 0.02, cell.y.sub(cell.x)).mul(smoothstep(0.28, 0.72, carry)));
+    });
+    return out;
+  })();
+  const froth = max(streak.mul(0.65).add(pocket.mul(0.35)), rapidLace.mul(0.92));
   const foam = smoothstep(float(1.0).sub(carry.mul(0.6)), float(1.1).sub(carry.mul(0.45)), froth).mul(oil.oneMinus());
   // The island's fresh water (FRESH: the lake's): deep in the middle, paler and greener in the
   // shallows at the banks. Aerated water, paler where it tumbles, in patches with the streaks
@@ -139,13 +148,18 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
     const scatter = mix(water, still.xyz.mul(still.xyz), calm).mul(effects.sunTint).mul(0.3).mul(foam.oneMinus());
     // White water lights itself a little, so a fall in the cliff's shade still reads white.
     const white = vec3(0.16, 0.17, 0.17).mul(foam).mul(effects.sunTint.mul(0.8).add(0.06));
+    // Sun glitter sparkles dancing along the ripples and calm stretches, plus shallow bank caustics.
+    const rNormal = normalize(vec3(ripple.sub(0.5).mul(0.22), 1, warp.mul(0.18)));
+    const refl = reflect(view.negate(), rNormal);
+    const riverGlint = pow(max(dot(refl, effects.sunDir), 0), 140).mul(1.35).mul(effects.sunTint).mul(foam.oneMinus()).mul(oil.oneMinus());
+    const bankCaustic = sin(along.mul(22)).mul(sin(w.y.mul(44).add(time.mul(1.6)))).mul(0.5).add(0.5).pow(3).mul(smoothstep(0.48, 0.92, w.w)).mul(calm.oneMinus()).mul(oil.oneMinus()).mul(foam.oneMinus()).mul(effects.sunTint).mul(0.18);
     // Oil's thin-film sheen: bands of colour that shift with the view and the swirls.
     const grazing = pow(float(1).sub(facing), 2);
     const film = ripple.mul(2.2).add(grazing.mul(1.5));
     const rainbow = cos(vec3(0, 2.1, 4.2).add(film.mul(6.283))).mul(0.5).add(0.5);
     // (Faint and greyed: a dark slick with only a hint of colour at a glance, never a gem.)
     const sheen = mix(vec3(0.5, 0.5, 0.5), rainbow, 0.45).mul(oil).mul(grazing.mul(grazing).mul(0.012).add(0.0015)).mul(effects.sunTint);
-    return glance.add(scatter).add(white).add(sheen);
+    return glance.add(scatter).add(white).add(riverGlint).add(bankCaustic).add(sheen);
   })();
   return m;
 }
@@ -735,17 +749,18 @@ export class RiversLife implements LifeModule {
     B.define('sedge', makeReeds(23, 0), grass, { castShadow: false, detail: true });
     // (One batch for every stone, pebble and boulder, turned and sized apiece: one draw.)
     B.define('stone', makeRock(140, noise, { flat: 0.6, color: '#8f887c', jagged: 0.8 }), rockMaterial(effects, true), { name: 'rock' });
-    for (const s of this.stretches) this.dress(s.tile, s.c);
+    for (const s of this.stretches) this.dress(s.tile, s.c, white);
     this.buildMill(white);
     B.buildAll(group);
-    // The falls and the foam: translucent, so one more draw (only where there is white water).
+    // The falls and the foam: translucent, drawn after the ocean (10) so the sea never overdraws
+    // plunge pools or curtains, and kept off DETAIL_LAYER so roaring waterfalls mirror in the sea.
     if (white.idx.length) {
       const fg = white.build();
       this.disposables.push(fg);
       const falls = new THREE.Mesh(fg, fallMaterial(effects));
       falls.name = 'falls';
       falls.receiveShadow = true;
-      falls.layers.set(DETAIL_LAYER);
+      falls.renderOrder = 11;
       glass.add(falls);
     }
   }
@@ -794,7 +809,7 @@ export class RiversLife implements LifeModule {
   }
 
   /** Reeds along the banks, pebbles at the edge, and stepping stones across a straight stretch. */
-  private dress(t: TileInfo, c: RiverCourse) {
+  private dress(t: TileInfo, c: RiverCourse, white: WaterBuilder) {
     const rnd = new Rand(t.shape.seed * 37 + 11);
     const p = c.pts;
     const n = p.length / 2;
@@ -870,6 +885,8 @@ export class RiversLife implements LifeModule {
       const x = p[best * 2] - (tz / tl) * off + (tx / tl) * rnd.range(-0.006, 0.006);
       const z = p[best * 2 + 1] + (tx / tl) * off + (tz / tl) * rnd.range(-0.006, 0.006);
       this.batches.get('stone').add({ matrix: trs(t.hex.x + x, c.level[best] - 0.012, t.hex.z + z, rnd.range(0, 6.28), 0.026, 0.024), tile: t.hex.id });
+      // Tiny upstream foam collar where the current parts around each stepping stone.
+      addFoam(white, t.hex.id, t.hex.x + x - (tx / tl) * 0.018, c.level[best] + 0.002, t.hex.z + z - (tz / tl) * 0.018, 0.022);
     }
   }
 
@@ -920,6 +937,7 @@ export class RiversLife implements LifeModule {
       const jx = (Math.random() - 0.5) * 0.08;
       spray.emit({ x: f.x + f.tz * jx, y: SEA_LEVEL + 0.01, z: f.z - f.tx * jx, vx: f.tx * 0.12 + (Math.random() - 0.5) * 0.12, vy: 0.25 + Math.random() * 0.25, vz: f.tz * 0.12 + (Math.random() - 0.5) * 0.12, life: 0.5 + Math.random() * 0.3, size: 0.012, gravity: 1.2, color: '#eef6f6' });
       if (Math.random() < 0.5) mist.emit({ x: f.x + f.tz * jx, y: SEA_LEVEL + 0.03, z: f.z - f.tx * jx, vx: f.tx * 0.05, vy: 0.06 + Math.random() * 0.05, vz: f.tz * 0.05, life: 1.6 + Math.random(), size: 0.05, grow: 2.2, color: '#f2f7f7', alpha: 0.28, drag: 0.4, fadeIn: 0.2 });
+      if (Math.random() < 0.18) this.ctx.ripple?.(f.x + f.tx * 0.08, f.z + f.tz * 0.08, 0.28, 1.35);
     }
   }
 

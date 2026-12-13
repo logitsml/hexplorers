@@ -20,6 +20,7 @@ import { makeSkiff } from './ships';
 import type { SeaLift } from './seaLift';
 import { pooled, vertexAlbedo, type TileEffects } from './materials';
 import { DETAIL_LAYER, GROUND_DISC_Y, SEA_LEVEL } from './layout';
+import { frameState } from '../util/frame';
 import { lampColor, lampLevelNode } from '../fx/lamps';
 import type { ParticleSystem } from '../fx/particles';
 import type { DiscCluster } from './tokens';
@@ -318,7 +319,8 @@ export class Grounds {
       m.castShadow = shadow;
       m.receiveShadow = true;
       m.frustumCulled = false;
-      m.layers.set(DETAIL_LAYER);
+      // On Ultra, let fishing skiffs and night buoy lanterns reflect in the sea mirror (1 draw).
+      if (key !== 'rig' || !frameState.ultra) m.layers.set(DETAIL_LAYER);
       this.disposables.push(geo, m);
       this.group.add(m);
       this.meshes[key] = m;

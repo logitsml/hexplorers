@@ -1190,7 +1190,7 @@ export class ModuleMarks {
       const [half, beam] = ModuleMarks.HULLS[p.kind]!;
       const a = -p.obj.rotation.y, sc = p.obj.scale.x * Math.min(1, p.pop);
       w.set(p.obj.position.x, p.obj.position.z, Math.cos(a), Math.sin(a));
-      shape.set(Math.min(1, p.wake * p.pop) * (p.kind === 'longship' ? 0.65 : 0.6), half * sc, beam * sc, 0);
+      shape.set(Math.min(1, p.wake * p.pop) * (p.kind === 'longship' ? 0.65 : 0.6), half * sc, beam * sc, p.kind === 'longship' ? 1 : 0);
     }
   }
 

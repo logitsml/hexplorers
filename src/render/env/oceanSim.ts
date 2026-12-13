@@ -207,7 +207,7 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t: u3
 `;
 
 // Columns, then the cascade's textures: displacement (Dx, h, Dz, jxz), derivatives
-// (sx, sz, jxx, jzz) and foam (persistent whitecap foam, Jacobian, jxz, fresh foam).
+// (sx, sz, jxx, jzz) and foam (advected persistent whitecap foam, Jacobian, jxz, fresh foam).
 const FFT_COLS = COMMON + FFT_CORE + /* wgsl */ `
 struct Cas { idx: vec4u };
 @group(0) @binding(1) var<storage, read> inA: array<vec4f>;
@@ -216,18 +216,39 @@ struct Cas { idx: vec4u };
 @group(0) @binding(4) var dispOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(5) var derivOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var foamOut: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(7) var<storage, read_write> foamState: array<f32>;
+@group(0) @binding(7) var<storage, read> foamPrev: array<f32>;
+@group(0) @binding(8) var<storage, read_write> foamNext: array<f32>;
+fn samplePrev(c: u32, fx: f32, fy: f32) -> f32 {
+  let wx = fx - floor(fx / f32(N)) * f32(N);
+  let wy = fy - floor(fy / f32(N)) * f32(N);
+  let x0 = u32(floor(wx)) % N;
+  let y0 = u32(floor(wy)) % N;
+  let x1 = (x0 + 1u) % N;
+  let y1 = (y0 + 1u) % N;
+  let tx = fract(wx);
+  let ty = fract(wy);
+  let base = c * N * N;
+  let v00 = foamPrev[base + y0 * N + x0];
+  let v10 = foamPrev[base + y0 * N + x1];
+  let v01 = foamPrev[base + y1 * N + x0];
+  let v11 = foamPrev[base + y1 * N + x1];
+  return mix(mix(v00, v10, tx), mix(v01, v11, tx), ty);
+}
 fn emit(x: u32, y: u32, c: u32, a: vec4f, b: vec4f) {
   let p = vec2u(x, y);
   textureStore(dispOut, p, vec4f(a.x, a.z, a.y, a.w));
   textureStore(derivOut, p, b);
-  // Whitecaps where this cascade's surface folds (Jacobian below the threshold); the foam
-  // lingers and fades, travelling with the water it formed on.
+  // Whitecaps where this cascade's surface folds (Jacobian below the threshold); persistent foam
+  // advects downwind in surface drift and diffuses gently into trailing windrows.
   let J = (1.0 + b.z) * (1.0 + b.w) - a.w * a.w;
   let fi = (c * N + y) * N + x;
+  let drift = (0.35 + S.foamP.z * 0.55) * S.timeP.y * (f32(N) / S.L[c]);
+  let sx = f32(x) - cos(S.wind.y) * drift;
+  let sy = f32(y) - sin(S.wind.y) * drift;
+  let adv = samplePrev(c, sx, sy);
   let inject = clamp((S.foamP.x - J) * S.foamP.y, 0.0, 1.0);
-  let f = max(foamState[fi] * exp(-S.timeP.y * S.timeP.z), inject);
-  foamState[fi] = f;
+  let f = max(adv * exp(-S.timeP.y * S.timeP.z), inject);
+  foamNext[fi] = f;
   // (jxz is repeated here so the surface shader needs only the slope and foam textures.)
   textureStore(foamOut, p, vec4f(f, J, a.w, inject));
 }
@@ -302,7 +323,8 @@ export class OceanSim {
   private gpuTextures: GPUTexture[] = [];
   private evolve!: { pipeline: GPUComputePipeline; bind: GPUBindGroup };
   private rows!: { pipeline: GPUComputePipeline; bind: GPUBindGroup };
-  private cols!: { pipeline: GPUComputePipeline; binds: GPUBindGroup[] };
+  private cols!: { pipeline: GPUComputePipeline; binds: [GPUBindGroup[], GPUBindGroup[]] };
+  private foamParity = 0;
   private mips!: { pipeline: GPUComputePipeline; binds: GPUBindGroup[][] };
   private disposed = false;
   /** Set when the GPU device is lost: nothing more is submitted. */
@@ -348,8 +370,9 @@ export class OceanSim {
       return b;
     };
     const h0 = vec4Buf(), h0Storm = vec4Buf(), specA = vec4Buf(), specB = vec4Buf(), rowA = vec4Buf(), rowB = vec4Buf();
-    const foamState = device.createBuffer({ size: cells * 4, usage: U.STORAGE });
-    this.buffers.push(foamState);
+    const foamA = device.createBuffer({ size: cells * 4, usage: U.STORAGE });
+    const foamB = device.createBuffer({ size: cells * 4, usage: U.STORAGE });
+    this.buffers.push(foamA, foamB);
     device.lost.then(() => (this.lost = true));
 
     const buf = (binding: number, buffer: GPUBuffer) => ({ binding, resource: { buffer } });
@@ -404,7 +427,8 @@ export class OceanSim {
     };
     const cl = pipes.cols;
     const mp = pipes.mips;
-    const colBinds: GPUBindGroup[] = [];
+    const colBindsA: GPUBindGroup[] = [];
+    const colBindsB: GPUBindGroup[] = [];
     const mipBinds: GPUBindGroup[][] = [];
     for (let c = 0; c < CASCADES; c++) {
       const disp = makeTex(`ocean-disp-${c}`), deriv = makeTex(`ocean-deriv-${c}`), foam = makeTex(`ocean-foam-${c}`);
@@ -412,12 +436,9 @@ export class OceanSim {
       device.queue.writeBuffer(cas, 0, new Uint32Array([c, 0, 0, 0]));
       this.buffers.push(cas);
       const level = (t: GPUTexture, l: number) => t.createView({ baseMipLevel: l, mipLevelCount: 1 });
-      colBinds.push(
-        device.createBindGroup({
-          layout: cl.getBindGroupLayout(0),
-          entries: [buf(0, this.uniform), buf(1, rowA), buf(2, rowB), buf(3, cas), { binding: 4, resource: level(disp, 0) }, { binding: 5, resource: level(deriv, 0) }, { binding: 6, resource: level(foam, 0) }, buf(7, foamState)],
-        }),
-      );
+      const baseEntries = [buf(0, this.uniform), buf(1, rowA), buf(2, rowB), buf(3, cas), { binding: 4, resource: level(disp, 0) }, { binding: 5, resource: level(deriv, 0) }, { binding: 6, resource: level(foam, 0) }];
+      colBindsA.push(device.createBindGroup({ layout: cl.getBindGroupLayout(0), entries: [...baseEntries, buf(7, foamA), buf(8, foamB)] }));
+      colBindsB.push(device.createBindGroup({ layout: cl.getBindGroupLayout(0), entries: [...baseEntries, buf(7, foamB), buf(8, foamA)] }));
       const binds: GPUBindGroup[] = [];
       for (let l = 1; l < MIPS; l++) {
         binds.push(
@@ -437,7 +458,7 @@ export class OceanSim {
       mipBinds.push(binds);
       this.cascades.push({ disp: wrap(disp), deriv: wrap(deriv), foam: wrap(foam), size: CASCADE_L[c] / METRES_PER_UNIT });
     }
-    this.cols = { pipeline: cl, binds: colBinds };
+    this.cols = { pipeline: cl, binds: [colBindsA, colBindsB] };
     this.mips = { pipeline: mp, binds: mipBinds };
   }
 
@@ -491,8 +512,10 @@ export class OceanSim {
     pass.setBindGroup(0, this.rows.bind);
     pass.dispatchWorkgroups(N, 1, n);
     pass.setPipeline(this.cols.pipeline);
+    const colSet = this.cols.binds[this.foamParity];
+    this.foamParity ^= 1;
     for (let c = 0; c < n; c++) {
-      pass.setBindGroup(0, this.cols.binds[c]);
+      pass.setBindGroup(0, colSet[c]);
       pass.dispatchWorkgroups(N, 1, 1);
     }
     pass.setPipeline(this.mips.pipeline);

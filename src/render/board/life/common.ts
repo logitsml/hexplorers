@@ -43,6 +43,8 @@ export interface LifeContext {
   anchors: Reserved;
   /** How many number discs a hex bears on show now (pollution can take some: see BoardView.discsShown). */
   discsOn?: (hex: number) => number;
+  /** Emit a surface ripple ring on the sea (e.g. waterfall plunge pools). */
+  ripple?: (x: number, z: number, size: number, life: number) => void;
 }
 
 /**

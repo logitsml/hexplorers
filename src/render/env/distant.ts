@@ -9,6 +9,7 @@ import { Fn, uniform, vec3, vec4, float, smoothstep, positionLocal, positionWorl
 import { Noise, Rand } from '../util/noise';
 import { MeshBuilder, compose, displace, smoothSphere } from '../board/geom';
 import { SEA_LEVEL } from '../board/layout';
+import { WIND, windStrength } from './wind';
 import { landMaterial, rangeMaterial } from './landmass';
 import { planScenery, type SceneryPlan } from './distantShapes';
 import { detailNormals } from './oceanDetail';
@@ -330,9 +331,13 @@ export class DistantScenery {
       s.angle += (s.speed * dt * s.base) / s.r;
       const x = s.cx + Math.cos(s.angle) * s.r;
       const z = s.cz + Math.sin(s.angle) * s.r;
+      const heading = s.angle + (s.speed > 0 ? Math.PI / 2 : -Math.PI / 2);
+      // Wind heel: tall ships lean gently away from beam winds, stronger in showers and storms.
+      const crossWind = -Math.sin(heading) * WIND.x + Math.cos(heading) * WIND.y;
+      const heel = crossWind * 0.055 * windStrength.value;
       s.obj.position.set(x, SEA_LEVEL - 0.08 + Math.sin(t * 0.9 + s.phase) * 0.04, z);
-      s.obj.rotation.y = -(s.angle + (s.speed > 0 ? Math.PI / 2 : -Math.PI / 2));
-      s.obj.rotation.z = Math.sin(t * 0.7 + s.phase) * 0.04;
+      s.obj.rotation.y = -heading;
+      s.obj.rotation.z = Math.sin(t * 0.7 + s.phase) * 0.04 + heel;
       s.obj.rotation.x = Math.sin(t * 0.55 + s.phase * 1.3) * 0.03;
     }
     const w = this.whale;
@@ -368,6 +373,25 @@ export class DistantScenery {
         w.next = 25 + Math.random() * 35;
       }
     }
+  }
+
+  /** Fill any spare ocean wake slots with the distant tall ships (zero allocations per frame). */
+  fillSpareWakes(wakes: THREE.Vector4[], shapes: THREE.Vector4[]): boolean {
+    let any = false;
+    let si = 0;
+    for (let i = 0; i < shapes.length; i++) {
+      if (shapes[i].x > 0.005) {
+        any = true;
+        continue;
+      }
+      if (si >= this.ships.length) break;
+      const s = this.ships[si++];
+      const a = -s.obj.rotation.y;
+      wakes[i].set(s.obj.position.x, s.obj.position.z, Math.cos(a), Math.sin(a));
+      shapes[i].set(0.45, 0.42, 0.14, 0);
+      any = true;
+    }
+    return any;
   }
 
   dispose() {
