@@ -243,7 +243,7 @@ export function TabPanel({ page, idBase, tab, className, children }: { page: str
   const panel = idBase ? { role: 'tabpanel', id: `${idBase}-panel`, 'aria-labelledby': `${idBase}-tab-${tab}` } : {};
   return (
     <div ref={ref} className={className} {...panel}>
-      <AnimatePresence mode="wait" initial={false}>
+      <AnimatePresence mode="wait" initial={false} propagate>
         <motion.div key={page} className="tab-page" {...PAGE_IN}>
           {children}
         </motion.div>

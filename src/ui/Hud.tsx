@@ -1,7 +1,7 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { keyLabel, keysOf, type BindAction } from '../game/bindings';
-import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
-import { EXIT, SPRING_UI } from './motion';
+import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
+import { EASE_PROMPT, EXIT, SPRING_UI } from './motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   COSTS,
@@ -544,7 +544,7 @@ export function HintBar() {
   return (
     <AnimatePresence>
       {hint && (
-        <motion.div key="hint" className="hintbar" data-hud-obstacle="hint" aria-hidden initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0, transition: SPRING_UI }} exit={{ opacity: 0, y: -10, transition: EXIT }}>
+        <motion.div key="hint" className="hintbar" data-hud-obstacle="hint" aria-hidden initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0, transition: EASE_PROMPT }} exit={{ opacity: 0, y: -8, transition: EXIT }}>
           {compact ? hint : <Morph>{hint}</Morph>}
         </motion.div>
       )}
@@ -568,7 +568,7 @@ export function ErrorBar() {
     // (One at a time: a new reason replaces the last at once rather than stacking under it.)
     <AnimatePresence mode="popLayout">
       {error && (
-        <motion.div key={error} className={`errorbar${anchor ? ' docked' : ''}`} style={anchor} aria-hidden initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0, transition: SPRING_UI }} exit={{ opacity: 0, transition: EXIT }}>
+        <motion.div key={error} className={`errorbar${anchor ? ' docked' : ''}`} style={anchor} aria-hidden initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0, transition: EASE_PROMPT }} exit={{ opacity: 0, transition: EXIT }}>
           {error}
         </motion.div>
       )}
@@ -618,7 +618,7 @@ export function Banners() {
   const tuck = { duration: 0.2, ease: [0.4, 0, 1, 1] } as const;
   return (
     <div className="banners" aria-hidden>
-      <AnimatePresence>
+      <AnimatePresence mode="popLayout">
         {banners.map((b) => {
           const pal = b.player !== undefined && seats[b.player] ? PLAYER_PALETTE[seats[b.player].color] : null;
           const c = pal ? { band: pal.base, dark: pal.dark, ink: pal.trim } : (TONE_RIBBON[b.tone ?? 'info'] ?? TONE_RIBBON.info);
@@ -633,27 +633,27 @@ export function Banners() {
               // and then around them, since its fade blinds the glass line under it while it lasts.)
               initial={{ opacity: reduce ? 0 : 1, y: reduce ? 0 : -14 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, transition: reduce ? { delay: 0.2, duration: 0.25 } : { delay: 0.5, duration: 0.12 } }}
-              transition={{ duration: 0.25 }}
+              exit={{ opacity: 0, transition: reduce ? { delay: 0.15, duration: 0.2 } : { delay: 0.45, duration: 0.12 } }}
+              transition={{ duration: 0.22 }}
             >
-              <motion.div className="ribbon-tail left" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduce ? 0 : 40, opacity: 0, transition: tuck }} transition={{ delay: 0.22, type: 'spring', stiffness: 260, damping: 22 }} />
-              <motion.div className="ribbon-tail right" initial={{ x: -40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduce ? 0 : -40, opacity: 0, transition: tuck }} transition={{ delay: 0.22, type: 'spring', stiffness: 260, damping: 22 }} />
+              <motion.div className="ribbon-tail left" initial={{ x: reduce ? 0 : 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduce ? 0 : 40, opacity: 0, transition: tuck }} transition={reduce ? { duration: 0.15 } : { delay: 0.18, type: 'spring', duration: 0.3, bounce: 0 }} />
+              <motion.div className="ribbon-tail right" initial={{ x: reduce ? 0 : -40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduce ? 0 : -40, opacity: 0, transition: tuck }} transition={reduce ? { duration: 0.15 } : { delay: 0.18, type: 'spring', duration: 0.3, bounce: 0 }} />
               <motion.div
                 className="ribbon-band"
-                initial={{ clipPath: 'inset(0 50% 0 50%)' }}
-                animate={{ clipPath: 'inset(0 0% 0 0%)' }}
-                exit={reduce ? undefined : { clipPath: 'inset(0 50% 0 50%)', transition: { delay: 0.14, duration: 0.4, ease: [0.65, 0, 0.35, 1] } }}
-                transition={{ duration: reduce ? 0 : 0.42, ease: [0.22, 1, 0.36, 1] }}
+                initial={reduce ? { opacity: 0 } : { clipPath: 'inset(0 50% 0 50%)' }}
+                animate={reduce ? { opacity: 1 } : { clipPath: 'inset(0 0% 0 0%)' }}
+                exit={reduce ? { opacity: 0, transition: { duration: 0.18 } } : { clipPath: 'inset(0 50% 0 50%)', transition: { delay: 0.12, duration: 0.36, ease: [0.65, 0, 0.35, 1] } }}
+                transition={{ duration: reduce ? 0.16 : 0.38, ease: [0.22, 1, 0.36, 1] }}
               >
                 <h2>{b.title}</h2>
               </motion.div>
               {b.subtitle && (
-                <motion.p className="banner-sub" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduce ? 0 : -8, transition: tuck }} transition={{ delay: 0.3 }}>
+                <motion.p className="banner-sub" initial={{ opacity: 0, y: reduce ? 0 : -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduce ? 0 : -8, transition: tuck }} transition={{ delay: reduce ? 0 : 0.26, duration: 0.2 }}>
                   {b.subtitle}
                 </motion.p>
               )}
               {b.art && (
-                <motion.img className="banner-art" src={asset(b.art)} alt="" draggable={false} initial={{ opacity: 0, y: reduce ? 0 : -12, rotate: reduce ? 0 : -4 }} animate={{ opacity: 1, y: 0, rotate: 0 }} exit={{ opacity: 0, y: reduce ? 0 : -8, transition: tuck }} transition={{ delay: 0.36, type: 'spring', stiffness: 220, damping: 20 }} />
+                <motion.img className="banner-art" src={asset(b.art)} alt="" draggable={false} initial={{ opacity: 0, y: reduce ? 0 : -12, rotate: reduce ? 0 : -4 }} animate={{ opacity: 1, y: 0, rotate: 0 }} exit={{ opacity: 0, y: reduce ? 0 : -8, transition: tuck }} transition={reduce ? { duration: 0.15 } : { delay: 0.3, type: 'spring', duration: 0.32, bounce: 0 }} />
               )}
             </motion.div>
           );
@@ -827,39 +827,43 @@ export function HandArea() {
             <div className="section-label">
               Cards · <Morph>{p.devCards.length}</Morph>
             </div>
-            <AnimatePresence mode="popLayout">
-              {groups.map((g) => {
-                const canPlay = g.canPlay;
-                const why = devReason(view, me, busy, g);
-                // The hand is drawn small, so the card's own lettering is too: its name and rule are
-                // in the tooltip and the button's name, at a size that reads.
-                const label = `${DEV_NAMES[g.type]}${g.count > 1 ? ` ×${g.count}` : ''}: ${DEV_TEXT[g.type]}`;
-                return (
-                  <motion.button
-                    type="button"
-                    key={g.type}
-                    className={`devslot tip ${canPlay ? 'playable' : ''}`}
-                    data-tip={canPlay ? `${label}. Click to play` : `${label}. ${why}`}
-                    aria-label={canPlay ? `Play ${label}` : `${label}. ${why}`}
-                    aria-disabled={canPlay ? undefined : true}
-                    layout
-                    layoutDependency={slotKey}
-                    initial={{ opacity: 0, y: 40, rotate: 8 }}
-                    animate={{ opacity: 1, y: 0, rotate: 0 }}
-                    exit={{ opacity: 0, y: -60, scale: 1.2 }}
-                    onClick={() => (canPlay ? playDev(g.type) : explain(why))}
-                  >
-                    {g.fresh > 0 && <div className="new-tag">New</div>}
-                    {g.count > 1 && <div className="count">{g.count}</div>}
-                    <DevCard type={g.type} variant={g.count - 1} />
-                  </motion.button>
-                );
-              })}
+            <AnimatePresence mode="popLayout" propagate>
+              {groups.map((g) => (
+                <DevSlotButton key={g.type} g={g} view={view} me={me} busy={busy} slotKey={slotKey} />
+              ))}
             </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+/** One development card slot: disables pointer events as soon as its exit animation begins. */
+function DevSlotButton({ g, view, me, busy, slotKey }: { g: ReturnType<typeof devGroups>[number]; view: GameState; me: PlayerId; busy: boolean; slotKey: string }) {
+  const present = useIsPresent();
+  const canPlay = g.canPlay;
+  const why = devReason(view, me, busy, g);
+  const label = `${DEV_NAMES[g.type]}${g.count > 1 ? ` ×${g.count}` : ''}: ${DEV_TEXT[g.type]}`;
+  return (
+    <motion.button
+      type="button"
+      className={`devslot tip ${canPlay ? 'playable' : ''}`}
+      data-tip={canPlay ? `${label}. Click to play` : `${label}. ${why}`}
+      aria-label={canPlay ? `Play ${label}` : `${label}. ${why}`}
+      aria-disabled={canPlay ? undefined : true}
+      style={{ pointerEvents: present ? undefined : 'none' }}
+      layout
+      layoutDependency={slotKey}
+      initial={{ opacity: 0, y: 40, rotate: 8 }}
+      animate={{ opacity: 1, y: 0, rotate: 0 }}
+      exit={{ opacity: 0, y: -60, scale: 1.2 }}
+      onClick={() => present && (canPlay ? playDev(g.type) : explain(why))}
+    >
+      {g.fresh > 0 && <div className="new-tag">New</div>}
+      {g.count > 1 && <div className="count">{g.count}</div>}
+      <DevCard type={g.type} variant={g.count - 1} />
+    </motion.button>
   );
 }
 

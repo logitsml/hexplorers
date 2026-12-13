@@ -8,6 +8,7 @@
 // properties a few times a second, and only when a value moves.
 
 import { useUI } from '../game/store';
+import { reducedMotion } from './display';
 import { session } from './session';
 import { DARK_ALPHA, LIGHT_ALPHA, RAMPS } from '../ui/glassPalette';
 
@@ -157,12 +158,14 @@ function paint() {
   const tx = ease(clamp01((turn - 0.42) / 0.16));
   const text = mix(rgb(F[11]), rgb(F[0]), tx);
   write('--glass-text', css(text));
-  // (The quiet washes are the ink at a low alpha, as a channel triplet for ui.css's rgb(var(--wash) / a).)
-  write('--wash', css(text).slice(4, -1));
+  // (The quiet washes are the ink at a low alpha, as a channel triplet for ui.css's rgb(var(--wash) / a).
+  // Kept on --glass-wash and mapped to --wash inside glass.css so switching back to Parchment never leaks it.)
+  write('--glass-wash', css(text).slice(4, -1));
   // (The soft ink a step deeper by day and paler at night than its ramp step: it keeps 4.5:1 on the clearest glass.)
   write('--glass-text-2', css(mix(mix(rgb(F[10]), rgb(F[11]), 0.4), rgb(F[3]), tx)));
-  // Links and quiet buttons: the accent's deep shade by day, a pale one at night, turning with the text.
+  // Links, quiet buttons and warnings turn light with the text at night so they stay above 4.5:1.
   write('--glass-link', css(mix(rgb(SEA[10]), rgb(SEA[3]), tx)));
+  write('--glass-danger', css(mix(rgb('#a15048'), rgb('#f29c92'), tx)));
   write('--glass-line', css(mix(rgb(F[4]), rgb(F[0]), t), lerp(1, 0.18, t)));
   write('--glass-rim', lerp(0.22, 0.1, t).toFixed(3));
   write('--glass-shadow', css(mix(rgb('#04222f'), rgb('#00040c'), t), lerp(0.24, 0.55, t)));
@@ -182,7 +185,7 @@ function paint() {
 
 function frame(now: number) {
   raf = 0;
-  const ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? TURN_MS_REDUCED : TURN_MS;
+  const ms = reducedMotion() ? TURN_MS_REDUCED : TURN_MS;
   turn = lerp(turnFrom, goal, clamp01((now - turnStart) / ms));
   paint();
   if (turn !== goal) raf = requestAnimationFrame(frame);

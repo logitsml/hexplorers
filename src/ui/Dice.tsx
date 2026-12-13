@@ -55,6 +55,7 @@ export function DiceOverlay() {
           aria-hidden
           initial={{ opacity: 0 }}
           animate={{ opacity: [0, 1, 0] }}
+          exit={{ opacity: 0, transition: { duration: 0.15 } }}
           transition={{ duration: 2.4, times: [0, 0.35, 1], ease: 'easeInOut' }}
           onAnimationComplete={() => setShade(null)}
         />
@@ -64,6 +65,7 @@ export function DiceOverlay() {
 }
 
 function MiniDie({ value, rolling, red = false }: { value: number; rolling: boolean; red?: boolean }) {
+  const reduce = !!useReducedMotionConfig();
   return (
     <span className={`mini-die ${red ? 'red-body' : ''} ${rolling ? 'rolling' : ''}`}>
       <AnimatePresence initial={false} mode="popLayout">
@@ -71,10 +73,10 @@ function MiniDie({ value, rolling, red = false }: { value: number; rolling: bool
           key={rolling ? 'rolling' : value}
           viewBox="0 0 24 24"
           aria-hidden
-          initial={{ scale: 0.25, opacity: 0, filter: 'blur(4px)' }}
+          initial={reduce ? { opacity: 0 } : { scale: 0.25, opacity: 0, filter: 'blur(4px)' }}
           animate={{ scale: 1, opacity: 1, filter: 'blur(0px)' }}
-          exit={{ scale: 0.25, opacity: 0, filter: 'blur(4px)' }}
-          transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
+          exit={reduce ? { opacity: 0 } : { scale: 0.25, opacity: 0, filter: 'blur(4px)' }}
+          transition={reduce ? { duration: 0.12 } : { type: 'spring', duration: 0.26, bounce: 0 }}
         >
           {(PIPS[value] ?? []).map(([c, r], i) => (
             <circle key={i} cx={6 + c * 6} cy={6 + r * 6} r={2.15} />

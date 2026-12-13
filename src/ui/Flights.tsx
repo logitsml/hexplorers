@@ -28,9 +28,9 @@ const onScreen = (p: { x: number; y: number }, m = 36) => ({
   y: Math.min(window.innerHeight - m, Math.max(m, p.y)),
 });
 
-/** A painted token in flight, in the middle of a card's box (so it travels as the cards do), its shadow following its shape. */
+/** A painted token in flight, in the middle of a card's box (no per-frame drop-shadow filter repaint). */
 const TokenFace = ({ art }: { art: string }) => (
-  <img src={asset(art)} alt="" draggable={false} style={{ display: 'block', width: 92, height: 92, marginTop: 20, filter: 'drop-shadow(0 8px 9px rgba(0, 0, 0, 0.35))' }} />
+  <img src={asset(art)} alt="" draggable={false} style={{ display: 'block', width: 92, height: 92, marginTop: 20 }} />
 );
 
 const card = (f: Flight) =>

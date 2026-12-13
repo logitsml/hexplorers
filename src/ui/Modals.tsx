@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
-import { EXIT_PANEL, FADE } from './motion';
+import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
+import { EXIT, EXIT_PANEL, FADE, SPRING_UI } from './motion';
 import {
   devCardsInGame,
   CARDS,
@@ -61,6 +61,21 @@ export function preloadDialogs() {
   void loadGameOver();
 }
 
+/** Keeps a lazy dialog wrapped in a component so AnimatePresence preserves exit transitions across Suspense. */
+function LazyModal({ children }: { children: ReactNode }) {
+  return <Suspense fallback={null}>{children}</Suspense>;
+}
+
+/** Disables clicks while an animated dock card is exiting so a stale toast can never be tapped mid-fade. */
+function PresentWrap({ className, style, children, ...rest }: React.ComponentProps<typeof motion.div>) {
+  const present = useIsPresent();
+  return (
+    <motion.div className={className} style={{ ...style, pointerEvents: present ? undefined : 'none' }} {...rest}>
+      {children}
+    </motion.div>
+  );
+}
+
 export function Modals() {
   const modal = useUI((s) => s.modal);
   useEffect(() => forgetMenu(modal), [modal]);
@@ -78,22 +93,22 @@ export function Modals() {
       {(modal === 'trade' || modal === 'bank') && <TradeDialog key="trade" />}
       {modal === 'counter' && <CounterModal key="counter" />}
       {modal === 'settings' && (
-        <Suspense key="settings" fallback={null}>
+        <LazyModal key="settings">
           <SettingsModal />
-        </Suspense>
+        </LazyModal>
       )}
       {modal === 'rules' && (
-        <Suspense key="rules" fallback={null}>
+        <LazyModal key="rules">
           <RulesModal />
-        </Suspense>
+        </LazyModal>
       )}
       {modal === 'menu' && <MenuModal key="menu" />}
       {modal === 'leave' && <LeaveModal key="leave" />}
       {modal === 'devcards' && <DevCardsModal key="devcards" />}
       {modal === 'gameover' && (
-        <Suspense key="gameover" fallback={null}>
+        <LazyModal key="gameover">
           <GameOverModal />
-        </Suspense>
+        </LazyModal>
       )}
       </AnimatePresence>
     </>
@@ -447,14 +462,14 @@ function PlayersTrade() {
                 style={{ ['--pc' as string]: PLAYER_PALETTE[p.color].ui }}
                 initial={reduce ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.07, duration: 0.28, ease: [0.2, 0.8, 0.3, 1] }}
+                transition={{ delay: i * 0.035, duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               >
                 <span className="response-face">
                   <AvatarFace code={a} name={p.name} color={p.color} />
                 </span>
                 <div>
                   <b>{p.name}</b>
-                  <AnimatePresence mode="wait" initial={false}>
+                  <AnimatePresence mode="wait" initial={false} propagate>
                     <motion.div key={state} className="response-status" initial={reduce ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.12 }}>
                       <StatusIcon state={state} />
                       {counter ? (
@@ -472,13 +487,14 @@ function PlayersTrade() {
                     </motion.div>
                   </AnimatePresence>
                 </div>
-                <AnimatePresence initial={false}>
+                <AnimatePresence initial={false} propagate>
                   {counter ? (
                     <motion.button
                       key="counter"
                       className="btn gold small"
                       initial={{ opacity: 0, scale: 0.85 }}
-                      animate={{ opacity: 1, scale: 1 }}
+                      animate={{ opacity: 1, scale: 1, transition: SPRING_UI }}
+                      exit={{ opacity: 0, scale: 0.85, transition: EXIT }}
                       // (Out of reach: it says why, as the HUD's greyed buttons do.)
                       aria-disabled={CARDS.every((r) => hand[r] >= counter.get[r]) ? undefined : true}
                       title={CARDS.every((r) => hand[r] >= counter.get[r]) ? undefined : `You need ${shortfall(hand, counter.get)} more to accept this`}
@@ -487,7 +503,7 @@ function PlayersTrade() {
                       {open ? 'Take bid' : 'Accept counter'}
                     </motion.button>
                   ) : resp === 'accepted' ? (
-                    <motion.button key="trade" className="btn gold small" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} disabled={!CARDS.every((r) => hand[r] >= offer.give[r])} onClick={() => !session.act({ type: 'acceptTrade', partner: p.id }) && close()}>
+                    <motion.button key="trade" className="btn gold small" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1, transition: SPRING_UI }} exit={{ opacity: 0, scale: 0.85, transition: EXIT }} disabled={!CARDS.every((r) => hand[r] >= offer.give[r])} onClick={() => !session.act({ type: 'acceptTrade', partner: p.id }) && close()}>
                       Trade
                     </motion.button>
                   ) : (
@@ -589,13 +605,15 @@ export function OutgoingOffer() {
   return (
     <AnimatePresence>
       {shown && (
-        <motion.button
+        <PresentWrap
           key={offer.id}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0, transition: SPRING_UI }}
+          exit={{ opacity: 0, y: 8, transition: EXIT }}
+        >
+        <button
           type="button"
           className="outgoing-offer parchment"
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 8, transition: { duration: 0.15 } }}
           aria-label={`Your offer: ${describeCards(offer.give)} for ${describeCards(offer.get)}. ${answers.map((a) => `${a.p.name} ${said[a.state]}`).join(', ')}. Open it${ready ? ' to choose whom to trade with' : ''}`}
           onClick={() => (sfx.play('click'), useUI.getState().set({ modal: 'trade' }))}
         >
@@ -622,7 +640,8 @@ export function OutgoingOffer() {
               Choose
             </span>
           )}
-        </motion.button>
+        </button>
+        </PresentWrap>
       )}
     </AnimatePresence>
   );
@@ -797,14 +816,14 @@ export function IncomingOffer() {
   return (
     <AnimatePresence>
       {offer && p && (
-        <motion.div
+        <PresentWrap
           key={offer.id}
           className="offer-toast parchment"
           role="group"
           aria-label={`${p.name} offers a trade`}
-          initial={{ opacity: 0, y: 30 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 30 }}
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0, transition: SPRING_UI }}
+          exit={{ opacity: 0, y: 18, transition: EXIT }}
           style={{ borderColor: PLAYER_PALETTE[p.color].ui }}
           onPointerEnter={() => setHold(true)}
           onPointerLeave={() => setHold(false)}
@@ -843,7 +862,7 @@ export function IncomingOffer() {
               )}
             </div>
           )}
-        </motion.div>
+        </PresentWrap>
       )}
     </AnimatePresence>
   );

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
 import { SPRING_MORPH, SPRING_PANEL } from './motion';
 import { showError, useUI } from '../game/store';
 import { session, type NewGameConfig } from '../app/session';
@@ -344,10 +344,11 @@ export function App() {
 /** The view's reset button, shown only once the camera has wandered from home. */
 function CompactReset() {
   const off = useUI((s) => s.cameraOffHome);
+  const reduce = !!useReducedMotionConfig();
   return (
     <AnimatePresence initial={false}>
       {off && (
-        <motion.div key="reset" initial={{ opacity: 0, scale: 0.25, filter: 'blur(4px)' }} animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, scale: 0.25, filter: 'blur(4px)' }} transition={{ type: 'spring', duration: 0.3, bounce: 0 }}>
+        <motion.div key="reset" initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: 'blur(4px)' }} animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }} exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: 'blur(4px)' }} transition={reduce ? { duration: 0.12 } : { type: 'spring', duration: 0.26, bounce: 0 }}>
           <ResetViewButton />
         </motion.div>
       )}

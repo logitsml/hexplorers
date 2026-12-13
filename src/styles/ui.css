@@ -4915,7 +4915,7 @@ kbd {
   }
 }
 
-.tile {
+.tiles > .tile {
   min-height: 64px;
   display: grid;
   justify-items: center;
@@ -4937,17 +4937,17 @@ kbd {
   transition-duration: 0.15s;
 }
 
-.tile:active {
+.tiles > .tile:active {
   transform: scale(0.96);
 }
 
-.tile.on {
+.tiles > .tile.on {
   background: linear-gradient(180deg, #fff3cf, #f6dd9d);
   box-shadow: 0 0 0 2px var(--gold), var(--shadow-sm);
   color: var(--ink);
 }
 
-.tile.on .line-icon {
+.tiles > .tile.on .line-icon {
   color: var(--wood-2);
 }
 
@@ -8917,11 +8917,13 @@ button.rules-instead:hover {
   transition: transform 0.7s var(--ease-out);
 }
 
-/* Spots to choose from, breathing; their (invisible) targets are larger than they look. */
+/* Spots to choose from, breathing; ringed by a crisp dark casing so gold marks read over wheat and desert alike. */
 .flat-spot {
-  fill: rgba(255, 238, 180, 0.38);
-  stroke: #f6d26c;
-  stroke-width: calc(var(--k) * 0.04);
+  fill: rgba(255, 238, 180, 0.52);
+  stroke: #332212;
+  stroke-width: calc(var(--k) * 0.055);
+  paint-order: stroke;
+  filter: drop-shadow(0 0 2px rgba(255, 224, 120, 0.9));
   animation: flat-breathe 1.4s ease-in-out infinite alternate;
   transform-box: fill-box;
   transform-origin: center;
@@ -8932,6 +8934,7 @@ line.flat-spot {
   stroke: #ffe28a;
   stroke-width: max(5px, calc(var(--k) * 0.13));
   stroke-linecap: round;
+  filter: drop-shadow(0 0 2px rgba(40, 24, 10, 0.85));
 }
 
 .flat-spot.hex {
@@ -8939,6 +8942,18 @@ line.flat-spot {
   stroke: #ffe28a;
   stroke-width: max(3px, calc(var(--k) * 0.07));
   stroke-linejoin: round;
+  filter: drop-shadow(0 0 2px rgba(40, 24, 10, 0.85));
+}
+
+:root[data-contrast='more'] .flat-spot {
+  fill: rgba(255, 244, 180, 0.85);
+  stroke: #000;
+  stroke-width: max(2.5px, calc(var(--k) * 0.07));
+}
+
+:root[data-contrast='more'] .flat-tile {
+  stroke: #1a120b;
+  stroke-width: max(1.5px, calc(var(--k) * 0.04));
 }
 
 .flat-spot.hex.chosen {
@@ -9128,7 +9143,7 @@ line.flat-hit {
 /* Settings → Access → High contrast (or the device's own, while it follows that): the page
    carries data-contrast (see App.tsx). Darker ink, solid panels without the paper's grain,
    stronger outlines and a heavier focus ring; the look stays parchment, ink and gold. */
-:root[data-contrast='more'] {
+:root:not([data-look='glass'])[data-contrast='more'] {
   --ink: #1a120b;
   --ink-soft: #3a2c1f;
   --ink-faint: #47372a;
@@ -9142,7 +9157,7 @@ line.flat-hit {
   --get: #1f5a2b;
 }
 
-:root[data-contrast='more'] .parchment {
+:root:not([data-look='glass'])[data-contrast='more'] .parchment {
   background: linear-gradient(180deg, #f8f0dc 0%, #efe2c3 100%);
   border-color: var(--line-strong);
 }

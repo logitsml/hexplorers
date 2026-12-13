@@ -972,7 +972,16 @@ const Marks = memo(
     const trader = state.ext.guilds?.trader ?? null;
     const trains = state.ext.caravans?.trains ?? [];
     const joinedEnds = new Set(joins.flatMap((j) => j.edges.map((e) => `${e}:${j.v}`)));
-  const sail = (x: number, y: number, s: number, fill: string) => <path d={`M${x - s * 0.6} ${y + s * 0.25} h${s * 1.2} l${-s * 0.25} ${s * 0.35} h${-s * 0.7} Z M${x} ${y + s * 0.2} V${y - s * 0.75} L${x + s * 0.55} ${y + s * 0.1} Z`} fill={fill} stroke={INK} strokeWidth={Math.max(1, s * 0.08)} strokeLinejoin="round" />;
+  const sail = (x: number, y: number, s: number, fill: string) => {
+    const d = `M${x - s * 0.6} ${y + s * 0.25} h${s * 1.2} l${-s * 0.25} ${s * 0.35} h${-s * 0.7} Z M${x} ${y + s * 0.2} V${y - s * 0.75} L${x + s * 0.55} ${y + s * 0.1} Z`;
+    const ink = Math.max(1, s * 0.08);
+    return (
+      <>
+        <path d={d} fill={HALO} stroke={HALO} strokeOpacity="0.88" strokeWidth={ink + Math.max(2.5, s * 0.22)} strokeLinejoin="round" />
+        <path d={d} fill={fill} stroke={INK} strokeWidth={ink} strokeLinejoin="round" />
+      </>
+    );
+  };
   return (
     <g className="flat-marks" pointerEvents="none">
       {raiders.map((n, hex) => {
@@ -1045,7 +1054,12 @@ const Marks = memo(
           // (On a cracked road the wagon stands on the far half, clear of the crack: see Pieces.)
           const [t0, t1] = state.routes[e]?.cracked ? (crackAtOf(board, joinedEnds, e) > 0.5 ? [0.22, 0.5] : [0.5, 0.78]) : [0.3, 0.7];
           const [ax, ay] = P(a.x + (b.x - a.x) * t0, a.z + (b.z - a.z) * t0), [bx, by] = P(a.x + (b.x - a.x) * t1, a.z + (b.z - a.z) * t1);
-          return <line key={`wagon${e}`} x1={ax} y1={ay} x2={bx} y2={by} stroke="#7a5432" strokeWidth={Math.max(3, k * 0.1)} strokeLinecap="butt" />;
+          return (
+            <g key={`wagon${e}`}>
+              <line x1={ax} y1={ay} x2={bx} y2={by} stroke={HALO} strokeOpacity="0.9" strokeWidth={Math.max(5.5, k * 0.15)} strokeLinecap="round" />
+              <line x1={ax} y1={ay} x2={bx} y2={by} stroke="#7a5432" strokeWidth={Math.max(3, k * 0.1)} strokeLinecap="butt" />
+            </g>
+          );
         }),
       )}
       {state.wardens.map((w) => {
@@ -1058,9 +1072,11 @@ const Marks = memo(
         else return null;
         const pal = PLAYER_PALETTE[colors[w.owner]];
         const s = Math.max(5, k * 0.14);
+        const shield = `M${x - s} ${y - s} h${s * 2} v${s} q0 ${s * 0.9} ${-s} ${s * 1.3} q${-s} ${-s * 0.4} ${-s} ${-s * 1.3} Z`;
         return (
           <g key={`warden${w.id}`}>
-            <path d={`M${x - s} ${y - s} h${s * 2} v${s} q0 ${s * 0.9} ${-s} ${s * 1.3} q${-s} ${-s * 0.4} ${-s} ${-s * 1.3} Z`} fill={w.mustered ? pal.ui : '#f2ead8'} stroke={pal.ui} strokeWidth={Math.max(1.5, s * 0.25)} />
+            <path d={shield} fill={HALO} stroke={HALO} strokeOpacity="0.9" strokeWidth={Math.max(3.5, s * 0.6)} strokeLinejoin="round" />
+            <path d={shield} fill={w.mustered ? pal.ui : '#f2ead8'} stroke={pal.ui} strokeWidth={Math.max(1.5, s * 0.25)} />
             {Array.from({ length: w.rank }, (_, i) => (
               <line key={i} x1={x - s * 0.5} x2={x + s * 0.5} y1={y - s * 0.55 + i * s * 0.45} y2={y - s * 0.55 + i * s * 0.45} stroke={w.mustered ? pal.trim : pal.ui} strokeWidth={Math.max(1, s * 0.18)} />
             ))}
@@ -1075,7 +1091,12 @@ const Marks = memo(
           <g key={`badge${v}`}>
             {bld.wall && <WallBase x={x} y={y} s={s} />}
             {bld.seat && <path d={`M${x - s * 0.9} ${y - s * 0.2} V${y - s * 1.6} l${s * 0.7} ${s * 0.25} l${-s * 0.7} ${s * 0.25}`} fill={PLAYER_PALETTE[colors[bld.owner]].ui} stroke={INK} strokeWidth={Math.max(1, s * 0.1)} />}
-            {bld.foundry && <rect x={x + s * 0.55} y={y - s * 1.5} width={s * 0.3} height={s * 0.9} fill="#3a3532" stroke={INK} strokeWidth={Math.max(1, s * 0.08)} />}
+            {bld.foundry && (
+              <>
+                <rect x={x + s * 0.55} y={y - s * 1.5} width={s * 0.3} height={s * 0.9} fill={HALO} stroke={HALO} strokeOpacity="0.9" strokeWidth={Math.max(2.5, s * 0.28)} strokeLinejoin="round" />
+                <rect x={x + s * 0.55} y={y - s * 1.5} width={s * 0.3} height={s * 0.9} fill="#3a3532" stroke={INK} strokeWidth={Math.max(1, s * 0.08)} />
+              </>
+            )}
           </g>
         );
       })}
@@ -1218,13 +1239,23 @@ function Spots({ board, layout }: { board: Board; layout: Layout }) {
           </g>
         );
       })}
-      {ghost >= 0 && kind === 'vertex' && (() => {
+      {ghost >= 0 && kind === 'vertex' && (it.kind === 'setupSettlement' || it.kind === 'settlement' || it.kind === 'city') && (() => {
         const [x, y] = P(board.vertices[ghost].x, board.vertices[ghost].z);
         return <Building kind={it.kind === 'city' ? 'city' : 'settlement'} seat={me} color={myColor} x={x} y={y} k={k} ghost />;
       })()}
       {ghost >= 0 && kind === 'edge' && (() => {
         const ed = board.edges[ghost];
-        return <Road a={P(board.vertices[ed.a].x, board.vertices[ed.a].z)} b={P(board.vertices[ed.b].x, board.vertices[ed.b].z)} color={myColor} k={k} ghost />;
+        const t = it.kind === 'pick' ? it.actions[0]?.type : undefined;
+        const routeKind: RouteKind | null =
+          it.kind === 'setupRoad' || it.kind === 'road'
+            ? 'road'
+            : t === 'sea/buildShip' || t === 'sea/moveShip' || t === 'sea/placeFreeShip' || t === 'sea/placeSetupShip'
+              ? 'ship'
+              : t === 'rivers/buildBridge'
+                ? 'bridge'
+                : null;
+        if (!routeKind) return null;
+        return <Road a={P(board.vertices[ed.a].x, board.vertices[ed.a].z)} b={P(board.vertices[ed.b].x, board.vertices[ed.b].z)} color={myColor} k={k} kind={routeKind} ghost />;
       })()}
       {ghost >= 0 && kind === 'hex' && <polygon className="flat-spot hex chosen" points={pts(hexCorners(board, ghost, P, 0.9))} />}
     </g>

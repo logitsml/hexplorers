@@ -128,8 +128,19 @@
   border-color: transparent;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), var(--shadow-sm);
 }
+:root[data-look='glass'] .btn:active:not(:disabled, [aria-disabled='true']) {
+  transform: translateY(1px) scale(0.97);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / var(--glass-rim)), 0 1px 2px var(--glass-shadow-near);
+}
+:root[data-look='glass'] .btn.gold:active:not(:disabled, [aria-disabled='true']) {
+  transform: translateY(1px) scale(0.97);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px var(--glass-shadow-near);
+}
 :root[data-look='glass'] .btn.ghost.warn {
   color: var(--glass-danger);
+}
+:root[data-look='glass'] .switch:checked {
+  background: var(--glass-accent);
 }
 :root[data-look='glass'] :is(.icon-btn, .build-btn) {
   background: var(--glass-pebble);
@@ -299,9 +310,9 @@
 :root[data-look='glass'] :is(.tabs [role='tab'], .tabs .tab-pill) { border-radius: 10px; }
 :root[data-look='glass'] .menu-card.parchment { border-radius: 999px; }
 :root[data-look='glass'] .menu-card.small.parchment { border-radius: 999px; }
-/* The title plate: the accent's strongest pale shade, the wordmark and tagline in its dark ones. */
+/* The title plate: pale sea glass by day, deep sea glass at night, so light/dark text stays crisp. */
 :root[data-look='glass'] .menu-plaque.parchment {
-  background: color-mix(in srgb, #a8e0e6 calc(52% + 30% * var(--glass-dark, 0)), transparent);
+  background: color-mix(in srgb, color-mix(in srgb, #a8e0e6, #123339 calc(var(--glass-dark, 0) * 100%)) calc(52% + 28% * var(--glass-dark, 0)), transparent);
 }
 :root[data-look='glass'] .menu-plaque .logo { color: color-mix(in srgb, #1c292b, #f9fafa calc(var(--glass-dark, 0) * 100%)); }
 :root[data-look='glass'] .menu-plaque .menu-tagline { color: color-mix(in srgb, #2e5459, #ddedef calc(var(--glass-dark, 0) * 100%)); letter-spacing: .32em; }
@@ -725,6 +736,7 @@
 :root[data-look='glass'] button.deal-label { transition-property: scale; transition-duration: 150ms; transition-timing-function: ease-out; }
 :root[data-look='glass'] button.deal-label:active { scale: 0.96; }
 @media (prefers-reduced-motion: reduce) { :root[data-look='glass'] button.deal-label:active { scale: 1; } }
+:root[data-look='glass'][data-motion='reduce'] button.deal-label:active { scale: 1; }
 /* The 3D / 2D switch: its knob a pebble (dark at night, so the light text on it still reads), 10 inside the well's 14. */
 :root[data-look='glass'] .vt-knob { border-radius: 10px; background: var(--glass-pebble); box-shadow: 0 2px 6px -2px var(--glass-shadow-near), 0 1px 2px var(--glass-shadow-near); }
 /* A side's name pill stays a pale-to-mid shade day and night, so its text stays the side's darkest shade. */
@@ -783,7 +795,26 @@
 }
 /* The quiet washes and hairlines the parchment look tints brown (ui.css's --wash): the glass's ink instead, so a well
    reads as a shade of the panel, not a stain. (Its own text keeps 4.5:1 on them: the soft ink deepens to the ink.) */
-:root[data-look='glass'] { --wash: 37 39 39; }
+:root[data-look='glass'] { --wash: var(--glass-wash, 37 39 39); }
+:root[data-look='glass'] .devslot.playable {
+  background: var(--glass-accent-subtle);
+  box-shadow: inset 0 0 0 2px var(--glass-accent-ring), var(--shadow-sm);
+}
+:root[data-look='glass'] .flat-sea {
+  background: color-mix(in srgb, #256f98, #0f2c42 calc(var(--glass-dark, 0) * 75%));
+}
+/* High contrast in Sea Glass stays solid opaque glass with firm ink borders rather than parchment cream. */
+:root[data-look='glass'][data-contrast='more'] .parchment,
+:root[data-look='glass'][data-contrast='more'] :is(.modal, .title-card, .menu-plaque).parchment {
+  background: color-mix(in srgb, var(--glass-pebble), var(--glass-fill) 10%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 0 0 1.5px var(--ink), var(--shadow);
+}
+:root[data-look='glass'][data-contrast='more'] .parchment::after { display: none; }
+:root[data-look='glass'][data-contrast='more'] :is(.btn, .btn.ghost, .icon-btn, .build-btn, .res-pick, .chip, .chip-btn, .menu-row, .tile, .hchip, .pchip, .seg) {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
 :root[data-look='glass'] :is(.options summary, .summary-label, .summary-value, .subgroup-note, .toggle-label, .toggle-hint, .field-name, .test-pill) { color: var(--ink); }
 /* A rule a mix sets aside names what stands instead on a small wash, in the link's shade. */
 :root[data-look='glass'] .rules-instead { background: rgb(var(--wash) / 0.08); color: var(--wood-2); }
