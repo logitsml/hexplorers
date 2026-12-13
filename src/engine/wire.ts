@@ -31,11 +31,13 @@ const round = (x: number) => Math.round(x * SCALE) / SCALE;
 
 /** What `viewer` is sent of `state` (see redactState for what that hides). */
 export function wireView(state: GameState, viewer: Viewer): WireView {
-  // (The take-back chain stays on the server: it is never redacted only to be cut off.)
-  const r = redactState(state.undo ? { ...state, undo: null } : state, viewer);
+  // (The take-back chain and the full tracker table stay on the server: neither is cloned and
+  // redacted only to be cut down to this viewer's slice right after.)
+  const t = state.tracker;
+  const src = state.undo || t ? { ...state, undo: null, tracker: undefined } : state;
+  const r = redactState(src, viewer);
   const out = r as unknown as WireView;
   out.undo = state.undo ? { player: state.undo.player } : null;
-  const t = r.tracker;
   if (t) {
     const n = state.players.length;
     const row = n * 2 * trackedKinds(state).length;
@@ -195,16 +197,99 @@ export function canonical(v: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(',')}}`;
 }
 
-/** A 53-bit hash (cyrb53) of the canonical view, as 14 hex digits. */
+/** Cached canonical JSON for immutable board/options objects shared across a game's views. */
+const staticCanonical = new WeakMap<object, string>();
+
+/** A 53-bit hash (cyrb53) of the canonical view, streamed without building intermediate strings. */
 export function viewHash(w: WireView): string {
-  const str = canonical(w);
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str.charCodeAt(i);
+  const feedChar = (ch: number) => {
     h1 = Math.imul(h1 ^ ch, 2654435761);
     h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
+  };
+  const feedStr = (s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+  };
+  const feedQuoted = (s: string) => {
+    // Fast path for plain ASCII identifiers/strings with no characters requiring JSON escaping.
+    let plain = true;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x20 || c === 0x22 || c === 0x5c) {
+        plain = false;
+        break;
+      }
+    }
+    if (plain) {
+      feedChar(0x22);
+      feedStr(s);
+      feedChar(0x22);
+    } else {
+      feedStr(JSON.stringify(s));
+    }
+  };
+  const walk = (v: unknown, topLevel = false): void => {
+    if (v === null || v === undefined) {
+      feedStr('null');
+      return;
+    }
+    const t = typeof v;
+    if (t === 'number') {
+      feedStr(Number.isFinite(v) ? String(v) : 'null');
+      return;
+    }
+    if (t === 'boolean') {
+      feedStr(v ? 'true' : 'false');
+      return;
+    }
+    if (t === 'string') {
+      feedQuoted(v as string);
+      return;
+    }
+    if (Array.isArray(v)) {
+      feedChar(0x5b); // [
+      for (let i = 0; i < v.length; i++) {
+        if (i > 0) feedChar(0x2c); // ,
+        walk(v[i]);
+      }
+      feedChar(0x5d); // ]
+      return;
+    }
+    if (t !== 'object') {
+      feedStr(JSON.stringify(v) ?? 'null');
+      return;
+    }
+    const o = v as Record<string, unknown>;
+    const keys = Object.keys(o).sort();
+    feedChar(0x7b); // {
+    let first = true;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const val = o[k];
+      if (val === undefined) continue;
+      if (!first) feedChar(0x2c); // ,
+      first = false;
+      feedQuoted(k);
+      feedChar(0x3a); // :
+      if (topLevel && (k === 'board' || k === 'options') && val !== null && typeof val === 'object') {
+        let cached = staticCanonical.get(val);
+        if (cached === undefined) {
+          cached = canonical(val);
+          staticCanonical.set(val, cached);
+        }
+        feedStr(cached);
+      } else {
+        walk(val);
+      }
+    }
+    feedChar(0x7d); // }
+  };
+  walk(w, true);
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');

@@ -38,8 +38,10 @@ export function recordPlays(services: Services, d: AccountDeps) {
 }
 
 async function record(ctx: HttpContext, user: string) {
-  const t = await ctx.db.first<{ n: number; w: number | null }>('SELECT COUNT(*) AS n, SUM(won) AS w FROM plays WHERE user = ?', user);
-  const recent = await ctx.db.all<{ replay: string; seat: number; points: number; won: number; at: number }>('SELECT replay, seat, points, won, at FROM plays WHERE user = ? ORDER BY at DESC LIMIT 10', user);
+  const [t, recent] = await Promise.all([
+    ctx.db.first<{ n: number; w: number | null }>('SELECT COUNT(*) AS n, SUM(won) AS w FROM plays WHERE user = ?', user),
+    ctx.db.all<{ replay: string; seat: number; points: number; won: number; at: number }>('SELECT replay, seat, points, won, at FROM plays WHERE user = ? ORDER BY at DESC LIMIT 10', user),
+  ]);
   return { played: t?.n ?? 0, won: t?.w ?? 0, recent: recent.map((r) => ({ replay: r.replay, seat: r.seat, points: r.points, won: !!r.won, at: r.at })) };
 }
 
@@ -51,9 +53,12 @@ async function meBody(ctx: HttpContext, user: string) {
   const u = await userRow(ctx.db, user);
   if (!u) return null;
   const s = readSettings(u.settings);
-  const passkeys = await ctx.db.all<{ id: string; device: string; created_at: number; used_at: number | null; backed_up: number }>('SELECT id, device, created_at, used_at, backed_up FROM passkeys WHERE user = ? ORDER BY created_at', user);
-  const links = await ctx.db.all<{ provider: string; created_at: number }>('SELECT provider, created_at FROM oauth_links WHERE user = ? ORDER BY created_at', user);
-  const email = await ctx.db.first<{ address: string | null; notify: number }>('SELECT address, notify FROM emails WHERE user = ?', user);
+  const [passkeys, links, email, rec] = await Promise.all([
+    ctx.db.all<{ id: string; device: string; created_at: number; used_at: number | null; backed_up: number }>('SELECT id, device, created_at, used_at, backed_up FROM passkeys WHERE user = ? ORDER BY created_at', user),
+    ctx.db.all<{ provider: string; created_at: number }>('SELECT provider, created_at FROM oauth_links WHERE user = ? ORDER BY created_at', user),
+    ctx.db.first<{ address: string | null; notify: number }>('SELECT address, notify FROM emails WHERE user = ?', user),
+    record(ctx, user),
+  ]);
   return {
     user,
     name: u.name,
@@ -69,7 +74,7 @@ async function meBody(ctx: HttpContext, user: string) {
       providers: links.map((l) => l.provider),
       email: email ? { address: email.address, notify: !!email.notify } : null,
     },
-    ...(await record(ctx, user)),
+    ...rec,
   };
 }
 

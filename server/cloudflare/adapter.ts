@@ -11,23 +11,23 @@ import type { CfD1Database, CfDurableObjectNamespace, CfR2Bucket, WorkerEnv } fr
 export const toBinding = (v: SqlValue): unknown => (v instanceof Uint8Array ? v.slice().buffer : v);
 
 export class D1Db implements ServiceDb {
-  constructor(private db: CfD1Database) {}
+  constructor(readonly raw: CfD1Database) {}
 
   async all<T = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): Promise<T[]> {
-    return (await this.db.prepare(query).bind(...bindings.map(toBinding)).all<T>()).results;
+    return (await this.raw.prepare(query).bind(...bindings.map(toBinding)).all<T>()).results;
   }
 
   first<T = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): Promise<T | null> {
-    return this.db.prepare(query).bind(...bindings.map(toBinding)).first<T>();
+    return this.raw.prepare(query).bind(...bindings.map(toBinding)).first<T>();
   }
 
   async run(query: string, ...bindings: SqlValue[]) {
-    const r = await this.db.prepare(query).bind(...bindings.map(toBinding)).run();
+    const r = await this.raw.prepare(query).bind(...bindings.map(toBinding)).run();
     return { changes: r.meta.changes, lastRowId: r.meta.last_row_id };
   }
 
   async batch(statements: { query: string; bindings: SqlValue[] }[]) {
-    await this.db.batch(statements.map((s) => this.db.prepare(s.query).bind(...s.bindings.map(toBinding))));
+    await this.raw.batch(statements.map((s) => this.raw.prepare(s.query).bind(...s.bindings.map(toBinding))));
   }
 }
 
@@ -48,19 +48,26 @@ export class R2Blobs implements BlobStore {
   }
 }
 
+/** One table-creation promise per D1 database across requests in the same Worker isolate. */
+const blobsReady = new WeakMap<CfD1Database, Promise<unknown>>();
+
 /**
  * The blob store as a D1 table, for an account without R2 (bind BLOBS and R2 takes over). Its
  * blobs are small: a replay gzipped, a map (a row holds up to 2 MB).
  */
 export class D1Blobs implements BlobStore {
-  private made: Promise<unknown> | null = null;
   constructor(private db: D1Db) {}
 
   private table() {
-    return (this.made ??= this.db.run('CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, value BLOB NOT NULL, type TEXT)').catch((e) => {
-      this.made = null;
-      throw e;
-    }));
+    let p = blobsReady.get(this.db.raw);
+    if (!p) {
+      p = this.db.run('CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, value BLOB NOT NULL, type TEXT)').catch((e) => {
+        blobsReady.delete(this.db.raw);
+        throw e;
+      });
+      blobsReady.set(this.db.raw, p);
+    }
+    return p;
   }
 
   async get(key: string) {

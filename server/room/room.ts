@@ -370,7 +370,7 @@ export class Room {
 
   /** A socket was just accepted (by the runtime): it says hello next. */
   opened(ws: RoomSocket) {
-    ws.serializeAttachment({ v: 1, at: this.rt.now() } satisfies Attachment);
+    this.setAtt(ws, { v: 1, at: this.rt.now() } satisfies Attachment);
   }
 
   webSocketMessage(ws: RoomSocket, data: string | ArrayBuffer): Promise<void> {
@@ -518,7 +518,7 @@ export class Room {
     const table = this.newTable(m.options, m.gameKey);
     const n = this.seats.length;
     const lastN = Array(n).fill(0);
-    const chunks = this.store.chunks<OpenRow>();
+    const chunks = this.store.recentChunks<OpenRow>();
     const ck = this.store.latestCheckpoint(chunks);
     let after = -1;
     if (ck) {
@@ -707,12 +707,22 @@ export class Room {
 
   // ================================================================ sockets
 
+  /** In-memory cache of each socket's decoded attachment (invalidated on setAtt, avoiding repeated deserialisation per move). */
+  private attCache = new WeakMap<RoomSocket, Attachment>();
+
   private att(ws: RoomSocket): Attachment {
-    return (ws.deserializeAttachment() as Attachment | null) ?? { v: 1, at: 0 };
+    let a = this.attCache.get(ws);
+    if (!a) {
+      a = (ws.deserializeAttachment() as Attachment | null) ?? { v: 1, at: 0 };
+      this.attCache.set(ws, a);
+    }
+    return a;
   }
 
   private setAtt(ws: RoomSocket, a: Attachment) {
+    // Write to the platform first so a rejected oversized carry never poisons the cache.
     ws.serializeAttachment(a);
+    this.attCache.set(ws, a);
   }
 
   /** The sockets that said hello (and still hold their seat's generation). */
@@ -976,24 +986,24 @@ export class Room {
       this.error(ws, 'banned', 'You can’t join this room.');
       return ws.close(4403, 'Not allowed.');
     }
-    const blocked = await this.rt.services.blocked(who.user).catch(() => [] as string[]);
-    this.blockedBy.set(who.user, blocked);
     let seat = this.seats.findIndex((s) => s.kind === 'human' && s.user === who.user && !s.kicked);
+    const [blocked, old] = await Promise.all([
+      this.rt.services.blocked(who.user).catch(() => [] as string[]),
+      seat < 0 && this.rt.services.aliases ? this.rt.services.aliases(who.user).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+    ]);
+    this.blockedBy.set(who.user, blocked);
     // A guest who signed in to this account since they sat here: the seat is theirs, under the account's id.
-    if (seat < 0 && this.rt.services.aliases) {
-      const old = await this.rt.services.aliases(who.user).catch(() => [] as string[]);
-      if (old.length) {
-        const i = this.seats.findIndex((s) => s.kind === 'human' && !!s.user && old.includes(s.user) && !s.kicked);
-        if (i >= 0) {
-          const was = this.seats[i].user!;
-          this.seats[i].user = who.user;
-          if (m.host === was) m.host = who.user;
-          seat = i;
-          this.saveRoom();
-        } else if (old.includes(m.host)) {
-          m.host = who.user;
-          this.saveRoom();
-        }
+    if (seat < 0 && old.length) {
+      const i = this.seats.findIndex((s) => s.kind === 'human' && !!s.user && old.includes(s.user) && !s.kicked);
+      if (i >= 0) {
+        const was = this.seats[i].user!;
+        this.seats[i].user = who.user;
+        if (m.host === was) m.host = who.user;
+        seat = i;
+        this.saveRoom();
+      } else if (old.includes(m.host)) {
+        m.host = who.user;
+        this.saveRoom();
       }
     }
     // A hand-off link: this device takes the seat; the one that made the link stops.
@@ -1914,7 +1924,11 @@ export class Room {
     if (!text) return this.error(ws, 'chat', 'That can’t be said here.');
     this.addLine({ from: seat, text: text.slice(0, CHAT_MAX) });
     // (Every listener's blocks, for those who joined before the room last slept.)
-    for (const x of this.live()) if (!this.blockedBy.has(x.a.u!)) this.blockedBy.set(x.a.u!, await this.rt.services.blocked(x.a.u!).catch(() => []));
+    const missing = [...new Set(this.live().map((x) => x.a.u!).filter((u) => !this.blockedBy.has(u)))];
+    if (missing.length) {
+      const loaded = await Promise.all(missing.map(async (u) => [u, await this.rt.services.blocked(u).catch(() => [] as string[])] as const));
+      for (const [u, list] of loaded) this.blockedBy.set(u, list);
+    }
     this.talk?.hear(seat, text, undefined);
     this.takeTalk();
   }
@@ -2450,9 +2464,9 @@ export class Room {
   private strip(here: { ws: RoomSocket; a: Attachment }[]) {
     for (const x of here) {
       if (!x.a.k) continue;
-      delete x.a.k;
+      const { k: _k, ...rest } = x.a;
       try {
-        this.setAtt(x.ws, x.a);
+        this.setAtt(x.ws, rest);
       } catch {
         // (A socket closing as we write: its close comes next.)
       }

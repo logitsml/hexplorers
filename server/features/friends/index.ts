@@ -24,6 +24,7 @@ const HERE_LOOKS = 12;
 export const FRIENDS_SCHEMA = [
   // A friendship is two rows, one each way, so either side lists theirs with one index.
   'CREATE TABLE IF NOT EXISTS friends(user TEXT NOT NULL, friend TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (user, friend))',
+  'CREATE INDEX IF NOT EXISTS friends_friend ON friends(friend)',
   'CREATE TABLE IF NOT EXISTS friend_requests(from_user TEXT NOT NULL, to_user TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (from_user, to_user))',
   'CREATE INDEX IF NOT EXISTS friend_requests_to ON friend_requests(to_user)',
   'CREATE TABLE IF NOT EXISTS presence(user TEXT PRIMARY KEY, room TEXT, at INTEGER NOT NULL)',
@@ -46,17 +47,29 @@ interface Sailor {
   guest: boolean;
 }
 
-/** How people are shown in lists: an account by its handle and face, a guest by its name. */
+/** How people are shown in lists: an account by its handle and face, a guest by its name (batched to avoid N+1 reads). */
 async function sailors(db: ServiceDb, users: string[]): Promise<Map<string, Sailor>> {
   const out = new Map<string, Sailor>();
-  for (const user of new Set(users)) {
-    const u = await db.first<{ handle: string; name: string; avatar: number; color: string; settings: string }>('SELECT handle, name, avatar, color, settings FROM users WHERE id = ?', user);
-    if (u) {
-      out.set(user, { user, handle: u.handle, name: readSettings(u.settings).ageBand === 'u13' ? u.handle : u.name, avatar: u.avatar, color: u.color, guest: false });
-      continue;
+  const uniq = [...new Set(users)];
+  if (!uniq.length) return out;
+  // Batch in chunks of 80 to stay comfortably under D1's bound-parameter cap.
+  const CHUNK = 80;
+  for (let i = 0; i < uniq.length; i += CHUNK) {
+    const batch = uniq.slice(i, i + CHUNK);
+    const qs = batch.map(() => '?').join(',');
+    const rows = await db.all<{ id: string; handle: string; name: string; avatar: number; color: string; settings: string }>(
+      `SELECT id, handle, name, avatar, color, settings FROM users WHERE id IN (${qs})`,
+      ...batch,
+    );
+    for (const u of rows) {
+      out.set(u.id, { user: u.id, handle: u.handle, name: readSettings(u.settings).ageBand === 'u13' ? u.handle : u.name, avatar: u.avatar, color: u.color, guest: false });
     }
-    const g = await db.first<{ name: string }>('SELECT name FROM guests WHERE user = ?', user);
-    if (g) out.set(user, { user, name: g.name, guest: true });
+    const missing = batch.filter((id) => !out.has(id));
+    if (missing.length) {
+      const mqs = missing.map(() => '?').join(',');
+      const guests = await db.all<{ user: string; name: string }>(`SELECT user, name FROM guests WHERE user IN (${mqs})`, ...missing);
+      for (const g of guests) out.set(g.user, { user: g.user, name: g.name, guest: true });
+    }
   }
   return out;
 }
@@ -100,22 +113,41 @@ const list: Handler = async (req, _p, ctx) => {
   const a = await account(req, ctx);
   if (a.error) return a.error;
   const me = a.id.user;
-  const friends = await ctx.db.all<{ friend: string; since: number; last_seen: number | null; room: string | null; at: number | null }>(
-    'SELECT f.friend AS friend, f.since AS since, u.last_seen AS last_seen, p.room AS room, p.at AS at FROM friends f LEFT JOIN users u ON u.id = f.friend LEFT JOIN presence p ON p.user = f.friend WHERE f.user = ? ORDER BY u.last_seen DESC',
-    me,
-  );
-  const incoming = await ctx.db.all<{ from_user: string; at: number }>('SELECT from_user, at FROM friend_requests WHERE to_user = ? ORDER BY at DESC', me);
-  const outgoing = await ctx.db.all<{ to_user: string; at: number }>('SELECT to_user, at FROM friend_requests WHERE from_user = ? ORDER BY at DESC', me);
-  const blocked = new Set((await ctx.db.all<{ blocked: string }>('SELECT blocked FROM blocks WHERE user = ?', me)).map((r) => r.blocked));
+  const [friends, incoming, outgoing, blockedRows, recentAll] = await Promise.all([
+    ctx.db.all<{ friend: string; since: number; last_seen: number | null; room: string | null; at: number | null }>(
+      'SELECT f.friend AS friend, f.since AS since, u.last_seen AS last_seen, p.room AS room, p.at AS at FROM friends f LEFT JOIN users u ON u.id = f.friend LEFT JOIN presence p ON p.user = f.friend WHERE f.user = ? ORDER BY u.last_seen DESC',
+      me,
+    ),
+    ctx.db.all<{ from_user: string; at: number }>('SELECT from_user, at FROM friend_requests WHERE to_user = ? ORDER BY at DESC', me),
+    ctx.db.all<{ to_user: string; at: number }>('SELECT to_user, at FROM friend_requests WHERE from_user = ? ORDER BY at DESC', me),
+    ctx.db.all<{ blocked: string }>('SELECT blocked FROM blocks WHERE user = ?', me),
+    recentSailors(ctx.db, me),
+  ]);
+  const blocked = new Set(blockedRows.map((r) => r.blocked));
   const known = new Set([me, ...friends.map((f) => f.friend), ...outgoing.map((o) => o.to_user), ...incoming.map((i) => i.from_user)]);
-  const recent = (await recentSailors(ctx.db, me)).filter((r) => !known.has(r.user) && !blocked.has(r.user));
+  const recent = recentAll.filter((r) => !known.has(r.user) && !blocked.has(r.user));
   const faces = await sailors(ctx.db, [...friends.map((f) => f.friend), ...incoming.map((i) => i.from_user), ...outgoing.map((o) => o.to_user), ...recent.map((r) => r.user)]);
-  let looks = 0;
+  // Deduplicate room lookups across friends and fetch their cards in parallel (capped at HERE_LOOKS).
+  const now = ctx.now();
+  const roomCodes: string[] = [];
+  const roomSeen = new Set<string>();
+  for (const f of friends) {
+    if (!faces.has(f.friend) || !f.room || now - (f.at ?? 0) > HERE_MS || !ROOM_CODE_RE.test(f.room)) continue;
+    if (!roomSeen.has(f.room) && roomCodes.length < HERE_LOOKS) {
+      roomSeen.add(f.room);
+      roomCodes.push(f.room);
+    }
+  }
+  const roomPhases = new Map<string, 'harbour' | 'playing' | null>();
+  if (roomCodes.length) {
+    const resolved = await Promise.all(roomCodes.map(async (code) => [code, await whereIs(ctx, code, now)] as const));
+    for (const [code, phase] of resolved) roomPhases.set(code, phase);
+  }
   const shown = [];
   for (const f of friends) {
     const s = faces.get(f.friend);
     if (!s) continue;
-    const where = looks < HERE_LOOKS && f.room ? (looks++, await whereIs(ctx, f.room, f.at ?? 0)) : null;
+    const where = f.room && now - (f.at ?? 0) <= HERE_MS ? (roomPhases.get(f.room) ?? null) : null;
     shown.push({ ...s, since: f.since, lastSeen: f.last_seen, ...(where && { where }) });
   }
   return json(200, {

@@ -94,8 +94,10 @@ export interface Standing {
 
 /** A person's standing: their tier and rating (once they have a rated game), and Fair winds (once known). */
 export async function standingOf(db: ServiceDb, user: string): Promise<Standing> {
-  const r = await db.first<RatingRow>('SELECT mu, sigma, games, display FROM ratings WHERE user = ?', user);
-  const recent = await db.all<{ through: number }>('SELECT through FROM ratings_games WHERE user = ? ORDER BY at DESC LIMIT ?', user, FAIR_WINDS_GAMES);
+  const [r, recent] = await Promise.all([
+    db.first<RatingRow>('SELECT mu, sigma, games, display FROM ratings WHERE user = ?', user),
+    db.all<{ through: number }>('SELECT through FROM ratings_games WHERE user = ? ORDER BY at DESC LIMIT ?', user, FAIR_WINDS_GAMES),
+  ]);
   const out: Standing = { games: r?.games ?? 0, provisional: !r || r.games < PLACEMENT_GAMES, voyages: recent.length, squall: false };
   if (r && r.games > 0) {
     const rating: Rating = { mu: r.mu, sigma: r.sigma };

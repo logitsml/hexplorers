@@ -129,6 +129,21 @@ export class RoomStore {
       .map((r) => ({ id: r.id, body: JSON.parse(r.body) as JournalBody<Open>, bytes: r.body.length }));
   }
 
+  /**
+   * The journal's newest chunks back to the latest checkpoint (in id order), so waking a long
+   * game does not parse every sealed chunk before its newest checkpoint.
+   */
+  recentChunks<Open = unknown>(): { id: number; body: JournalBody<Open>; bytes: number }[] {
+    if (!this.hasChunks()) return [];
+    const out: { id: number; body: JournalBody<Open>; bytes: number }[] = [];
+    for (const r of this.sql.exec<{ id: number; body: string }>('SELECT id, body FROM chunks ORDER BY id DESC')) {
+      const body = JSON.parse(r.body) as JournalBody<Open>;
+      out.push({ id: r.id, body, bytes: r.body.length });
+      if (body.ck) break;
+    }
+    return out.reverse();
+  }
+
   private hasChunks(): boolean {
     return this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chunks'").toArray().length > 0;
   }

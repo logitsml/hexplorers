@@ -35,6 +35,7 @@ export const ACCOUNT_SCHEMA = [
   'CREATE TABLE IF NOT EXISTS email_pending(hash TEXT PRIMARY KEY, nonce TEXT NOT NULL, exp INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, address TEXT)',
   // Challenges, flow states and magic-link nonces once used (each until it would have expired anyway).
   'CREATE TABLE IF NOT EXISTS auth_used(id TEXT PRIMARY KEY, exp INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS auth_used_exp ON auth_used(exp)',
   // A row per person per finished game (guests too, so an upgrade keeps them): the record and "recent sailors".
   'CREATE TABLE IF NOT EXISTS plays(user TEXT NOT NULL, replay TEXT NOT NULL, seat INTEGER NOT NULL, points INTEGER NOT NULL, won INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, replay))',
   'CREATE INDEX IF NOT EXISTS plays_replay ON plays(replay)',

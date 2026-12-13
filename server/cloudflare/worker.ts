@@ -7,7 +7,7 @@
 import { handleApi, roomSocket } from '../http/router';
 import { META_PAGE, renderPage } from '../features/og';
 import site from '../../src/worker';
-import { workerServices } from './adapter';
+import { serverEnv, workerServices } from './adapter';
 import type { CfExecutionContext, WorkerEnv } from './types';
 
 export { RoomDO } from './room-do';
@@ -44,7 +44,8 @@ export default {
       headers.set('cache-control', 'no-cache');
       return new Response(html, { status: 200, headers });
     }
-    const { services, db, blobs, rooms, env: senv } = await workerServices(env);
+    // Route WebSocket room upgrades straight to their Durable Object without waiting on D1 services.
+    const senv = serverEnv(env);
     const sock = roomSocket(req, senv);
     if (sock instanceof Response) return sock;
     if (sock) {
@@ -53,6 +54,7 @@ export default {
       headers.set('x-room-code', sock.code);
       return env.ROOMS.get(env.ROOMS.idFromName(sock.code)).fetch(new Request(req, { headers }));
     }
+    const { services, db, blobs, rooms } = await workerServices(env);
     const ip = req.headers.get('cf-connecting-ip') ?? undefined;
     const r = await handleApi(req, { env: senv, db, blobs, services, rooms, now: () => Date.now(), random: (n) => crypto.getRandomValues(new Uint8Array(n)), ip });
     return r ?? new Response('{"error":"No such route."}', { status: 404, headers: { 'content-type': 'application/json' } });
