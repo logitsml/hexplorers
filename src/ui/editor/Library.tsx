@@ -120,7 +120,7 @@ export function Library({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <h3>Your maps</h3>
-        {unreadableMaps() > 0 && <p className="ed-note">{unreadableMaps() === 1 ? 'One saved map can’t be read by this version' : `${unreadableMaps()} saved maps can’t be read by this version`}. {unreadableMaps() === 1 ? 'It is' : 'They are'} still kept, not deleted.</p>}
+        {unreadableMaps() > 0 && <p className="ed-lib-note">{unreadableMaps() === 1 ? 'One saved map can’t be read by this version' : `${unreadableMaps()} saved maps can’t be read by this version`}. {unreadableMaps() === 1 ? 'It is' : 'They are'} still kept, not deleted.</p>}
         {maps.length === 0 ? (
           <div className="ed-empty">
             <p>Maps you save appear here, and on the set-up page under Island.</p>

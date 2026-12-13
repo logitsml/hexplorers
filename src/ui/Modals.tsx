@@ -201,15 +201,19 @@ function VictimRow({ id }: { id: PlayerId }) {
           Holds {held} card{held === 1 ? '' : 's'}
         </div>
       </div>
-      {random && (
-        <button className="btn gold small" onClick={() => !session.act({ type: 'steal', victim: id }) && close()}>
-          Rob
-        </button>
-      )}
-      {oil && (
-        <button className="btn ghost small" onClick={() => !session.act({ type: 'steal', victim: id, oil: true }) && close()}>
-          Take oil
-        </button>
+      {(random || oil) && (
+        <div className="response-actions">
+          {random && (
+            <button className="btn gold small" onClick={() => !session.act({ type: 'steal', victim: id }) && close()}>
+              Rob
+            </button>
+          )}
+          {oil && (
+            <button className="btn ghost small" onClick={() => !session.act({ type: 'steal', victim: id, oil: true }) && close()}>
+              Take oil
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

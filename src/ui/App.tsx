@@ -627,6 +627,8 @@ function MenuPage({ id, grown, title, icon, onBack, back: backTo = 'Menu', child
   const back = useRef<HTMLButtonElement>(null);
   const compact = useCompact();
   const glass = useUI((s) => s.settings.look === 'glass');
+  // Floating tablet cards stay rounded inside the compact HUD; only full-bleed phone sheets square off.
+  const fullBleed = compact && (typeof window === 'undefined' || !window.matchMedia('(pointer: coarse) and (min-width: 560px) and (max-width: 960px) and (min-height: 501px) and (max-height: 960px)').matches);
   // (Focus lands on the way back once, as the page opens: not again each time the way changes,
   // as it does between Multiplayer's steps, where the step itself says where focus goes.)
   const latest = useRef(onBack);
@@ -642,7 +644,7 @@ function MenuPage({ id, grown, title, icon, onBack, back: backTo = 'Menu', child
       layoutId={`card-${id}`}
       layoutDependency="page"
       transition={MORPH}
-      style={{ borderRadius: compact ? 0 : glass ? 24 : 14 }}
+      style={{ borderRadius: fullBleed ? 0 : glass ? 24 : 14 }}
       className={`title-card parchment menu-page ${className}`}
       aria-label={title}
       // From one page to another there is no card to grow from: it slides in, the other out.
@@ -1158,7 +1160,7 @@ function TitleScreen() {
                       <span className="summary-value">{variants.length ? variants.join(' · ') : 'Standard rules'}</span>
                       <LineIcon name="chevronDown" size={16} />
                     </summary>
-                    <div className="options-body" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                    <div className="options-body" style={{ gridTemplateColumns: almanac ? '1fr 1fr' : '1fr' }}>
                       {variantFields}
                     </div>
                   </details>

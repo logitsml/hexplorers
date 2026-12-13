@@ -411,10 +411,18 @@ export function PlaceConfirm() {
     let raf = 0;
     // Its size is measured when it changes, not read every frame (a read there would make the
     // browser lay the page out again in the middle of each frame), and it moves only when the spot does.
-    let w = -1, h = 0, place = '';
+    let w = -1, h = 0, zoom = 1, safeTop = 8, safeL = 8, safeR = 8, place = '';
     const measure = () => {
       const el = ref.current;
-      if (el) (w = el.offsetWidth), (h = el.offsetHeight);
+      if (el) {
+        w = el.offsetWidth;
+        h = el.offsetHeight;
+      }
+      const root = getComputedStyle(document.documentElement);
+      zoom = parseFloat(root.getPropertyValue('--ui-scale')) || 1;
+      safeTop = Math.max(8, parseFloat(root.getPropertyValue('--top')) || 8);
+      safeL = Math.max(8, parseFloat(root.getPropertyValue('--left')) || 8);
+      safeR = Math.max(8, parseFloat(root.getPropertyValue('--right')) || 8);
     };
     const ro = new ResizeObserver(measure);
     if (ref.current) ro.observe(ref.current);
@@ -423,9 +431,10 @@ export function PlaceConfirm() {
       const el = ref.current;
       if (at && el) {
         if (w < 0) measure();
-        // Above the spot (clear of the finger), kept inside the window.
-        const x = Math.min(window.innerWidth - w - 8, Math.max(8, at.x - w / 2));
-        const y = Math.max(8, at.y - h - 28);
+        // Above the spot (clear of the finger), kept inside the scaled UI viewport and safe area.
+        const maxW = window.innerWidth / zoom;
+        const x = Math.min(maxW - w - safeR, Math.max(safeL, at.x / zoom - w / 2));
+        const y = Math.max(safeTop, at.y / zoom - h - 28);
         const next = `translate(${x}px, ${y}px)`;
         if (next !== place) el.style.transform = place = next;
       }

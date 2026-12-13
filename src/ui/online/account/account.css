@@ -375,7 +375,7 @@ button.acct-who {
   z-index: var(--z-modal);
   display: grid;
   place-items: center;
-  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   background: rgba(20, 12, 4, 0.55);
   pointer-events: auto;
 }
@@ -557,4 +557,13 @@ button.acct-who {
   gap: 4px;
   min-height: 40px;
   margin: calc(-1 * var(--sp-2)) 0 calc(-1 * var(--sp-2)) calc(-1 * var(--sp-1));
+}
+
+@media (pointer: coarse) {
+  .acct-section details.options > summary,
+  .acct-sheet details.options > summary,
+  .acct-sheet-foot .link-btn,
+  .acct-sheet .sheet-back {
+    min-height: 44px;
+  }
 }

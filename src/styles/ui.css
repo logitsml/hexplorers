@@ -43,7 +43,7 @@
   --glass-solid: rgba(30, 21, 12, 0.8);
   /* The type scale. 11px is the floor: nothing in the HUD is set smaller. */
   --fs-2xs: 11px;
-  --fs-xs: 12px;
+  --fs-xs: 11.5px;
   --fs-sm: 12px;
   --fs-md: 13px;
   --fs-base: 14px;
@@ -1120,8 +1120,8 @@
   top: calc(var(--edge) + 48px + 6px);
   right: var(--edge);
   z-index: var(--z-hud);
-  width: min(420px, calc(100vw - 2 * var(--edge)));
-  max-height: max(200px, min(440px, calc(100dvh - 2 * var(--edge) - 54px - var(--gap) - var(--dock-h, 300px))));
+  width: min(420px, calc(100vw / var(--ui-scale, 1) - 2 * var(--edge)));
+  max-height: max(200px, min(440px, calc(100dvh / var(--ui-scale, 1) - 2 * var(--edge) - 54px - var(--gap) - var(--dock-h, 300px))));
   display: flex;
   flex-direction: column;
   padding: var(--sp-3);
@@ -1787,7 +1787,8 @@ body:has(.modal-backdrop) .quality-toast {
 
 .actions {
   position: relative;
-  padding: var(--sp-3);
+  padding: 10px;
+  border-radius: calc(var(--r-md) + 10px);
   display: grid;
   /* (One column the panel's width: at its narrowest a button's label and key give way inside it,
      rather than widen the column past the glass.) */
@@ -2105,7 +2106,7 @@ body:has(.modal-backdrop) .quality-toast {
 }
 
 .logpanel.open {
-  max-height: clamp(96px, calc(100dvh - 520px), 260px);
+  max-height: clamp(96px, calc(100dvh / var(--ui-scale, 1) - 520px), 260px);
 }
 
 .log-toggle {
@@ -2695,6 +2696,13 @@ body:has(.modal-backdrop) .quality-toast {
   height: 34px;
 }
 
+.response-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 /* ------------------------------------------------------------- trading colours */
 
 /* One code for every trade: cards going out warm, cards coming in green; a counter-offer gold. */
@@ -2781,6 +2789,7 @@ body:has(.modal-backdrop) .quality-toast {
 }
 
 .deal-label {
+  position: relative;
   font-family: var(--font-display);
   font-weight: 650;
   font-size: 14px;
@@ -3015,7 +3024,11 @@ body:has(.modal-backdrop) .quality-toast {
 }
 
 /* An expansion page's way to the Supply tab (ui/modules/ToSupply.tsx). */
-.ot-burn .to-supply,
+.ot-burn .to-supply {
+  justify-self: stretch;
+  justify-content: center;
+}
+
 .fn-supply .to-supply {
   justify-self: start;
 }
@@ -3625,7 +3638,7 @@ body:has(.modal-backdrop) .quality-toast {
   padding-bottom: 0;
   /* (A page taller than a short window, a laptop's 720 px, scrolls in its card rather than
      running off the top and bottom of the screen.) */
-  max-height: calc(100dvh - 24px);
+  max-height: calc((100dvh - 24px) / var(--ui-scale, 1));
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -4579,7 +4592,7 @@ body:has(.modal-backdrop) .quality-toast {
   }
 
   .bank {
-    padding: 12px 6px 4px;
+    padding: 10px 6px 4px;
   }
 
   .bank .income-note {
@@ -4591,29 +4604,68 @@ body:has(.modal-backdrop) .quality-toast {
   }
 
   .bank-stack img {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
   }
 
   .bank:is(.with-extras, .with-income) {
-    row-gap: 4px;
+    row-gap: 3px;
   }
 
   .bank-extra {
-    padding-top: 4px;
+    padding-top: 3px;
   }
 
   .actions {
-    padding: 10px;
-    gap: 8px;
+    padding: 8px;
+    gap: 6px;
   }
 
   .actions .roll-btn {
-    padding-block: 6px;
+    padding-block: 5px;
   }
 
   .actions .end-row .btn {
-    padding-block: 7px;
+    padding-block: 6px;
+  }
+
+  /* When four players share a short desktop column with the expansion ledger, tighten their rows
+     and keep the folded ledger strip from shrinking beneath the 3D/2D switch. */
+  .players:has(> .ledger) {
+    gap: 4px;
+  }
+
+  .players:has(> .ledger) .player-panel {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    padding: 4px 8px 4px 6px;
+    row-gap: 2px;
+  }
+
+  .players:has(> .ledger) .player-panel .avatar {
+    width: 30px;
+    height: 30px;
+  }
+
+  .players:has(> .ledger) .player-panel .pname {
+    font-size: 13.5px;
+  }
+
+  .players:has(> .ledger) .player-panel .vp {
+    font-size: 17px;
+  }
+
+  .players:has(> .ledger) > .ledger.closed {
+    flex-shrink: 0;
+    padding: 4px 6px;
+  }
+
+  .players:has(> .ledger) .ledger-tabs button {
+    padding: 3px 2px;
+    font-size: var(--fs-2xs);
+  }
+
+  .players:has(> .ledger) > .view-toggle {
+    height: 32px;
   }
 }
 
@@ -4631,7 +4683,7 @@ body:has(.modal-backdrop) .quality-toast {
   }
 
   .logpanel.open {
-    max-height: min(260px, calc(100dvh - 2 * var(--edge) - 140px));
+    max-height: min(260px, calc(100dvh / var(--ui-scale, 1) - 2 * var(--edge) - 140px));
   }
 
   .topright:has(.logpanel.open) {
@@ -4822,6 +4874,12 @@ kbd {
   text-align: left;
 }
 
+@media (min-width: 641px) and (min-height: 620px) {
+  .settings {
+    min-height: min(480px, calc(100dvh / var(--ui-scale, 1) - 170px));
+  }
+}
+
 /* A tab's page (see TabPanel): laid out as the panel itself would be. */
 .settings > .tab-page {
   display: grid;
@@ -4963,8 +5021,8 @@ kbd {
 .subgroup {
   display: grid;
   gap: 12px;
-  padding: 12px;
-  border-radius: 12px;
+  padding: 10px;
+  border-radius: calc(var(--r-md) + 10px);
   background: rgb(var(--wash) / 0.07);
 }
 
@@ -5302,6 +5360,13 @@ kbd {
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     gap: 6px;
+  }
+
+  /* (With labels hidden as tooltips in a short window, four narrow tiles fit in one row, keeping
+     All Hands' eight builds in two compact rows instead of three.) */
+  .actions .row.builds.many {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
   }
 
   /* (The third of three builds doesn't take a row of its own.) */
@@ -6034,6 +6099,7 @@ kbd {
   flex-direction: column;
   gap: 8px;
   padding: 8px;
+  border-radius: calc(var(--r-md) + 8px);
 }
 
 .cdock-float {
@@ -6071,6 +6137,8 @@ kbd {
   overflow-x: auto;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
+  mask-image: linear-gradient(90deg, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+  padding-inline: 2px;
 }
 
 .hand-chips::-webkit-scrollbar {
@@ -6230,6 +6298,7 @@ kbd {
   bottom: calc(100% + 8px);
   z-index: 5;
   padding: var(--sp-2);
+  border-radius: calc(var(--r-md) + 8px);
 }
 
 /* (What floats over the dock's corners, the 3D switch and the like, stands where the sheet opens:
@@ -6845,7 +6914,7 @@ kbd {
   }
 
   .chip-btn {
-    min-height: 40px;
+    min-height: 44px;
   }
 
   .icon-btn.small::before {
@@ -6862,10 +6931,11 @@ kbd {
     top: calc(var(--top) + 2px);
   }
 
+  /* (Keep 4px breathing room between adjacent chips' hit areas across the 6px gap.) */
   .pchip::after {
     content: '';
     position: absolute;
-    inset: -2px -3px;
+    inset: -2px -1px;
     border-radius: inherit;
   }
 
@@ -6924,7 +6994,7 @@ kbd {
 
   .modal {
     width: 100% !important;
-    max-height: calc(100dvh - var(--top) - 16px);
+    max-height: calc((100dvh - var(--top) - 16px) / var(--ui-scale, 1));
     border-radius: 18px 18px 0 0;
     /* (Clear of a notch or a Dynamic Island at the side, a phone or a foldable on its side.) */
     padding: 18px max(16px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
@@ -7006,6 +7076,11 @@ kbd {
 
   .settings .seg {
     flex-wrap: wrap;
+  }
+
+  .settings .seg:has(> :nth-child(6)) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .settings .seg button {
@@ -7091,8 +7166,15 @@ kbd {
   }
 
   .deal-swap {
-    width: 34px;
-    height: 34px;
+    position: relative;
+    width: 36px;
+    height: 36px;
+  }
+
+  .deal-swap::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
   }
 
   .palette-tiles {
@@ -7163,7 +7245,7 @@ kbd {
 
   .title-card {
     width: 100%;
-    height: 100dvh;
+    height: calc(100dvh / var(--ui-scale, 1));
     /* (The whole screen: a page's own cap, 24px short of it for a laptop's window, left a strip of
        sea over its square top.) */
     max-height: none;
@@ -7280,9 +7362,9 @@ kbd {
 /* The title's pages (the set-up page, the map list) as a card where the menu stands, as on a
      desktop, rather than a sheet over the whole screen: still scrolling inside, Set sail in reach. */
   .title-card {
-    width: min(560px, calc(100vw - 32px));
+    width: min(560px, calc(100vw / var(--ui-scale, 1) - 32px));
     height: auto;
-    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc((100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / var(--ui-scale, 1));
     border-radius: var(--radius);
     padding: 20px 22px 0;
   }
@@ -7694,6 +7776,30 @@ kbd {
 @media (pointer: coarse) {
   .hchip.cards {
     min-width: 44px;
+  }
+
+  /* Every touch button reaches at least 44px: compact labels expand via a hit pseudo-element. */
+  button.deal-label::after {
+    content: '';
+    position: absolute;
+    inset: -11px -8px;
+  }
+
+  .deal-swap {
+    position: relative;
+  }
+
+  .deal-swap::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+  }
+
+  .chip-btn,
+  .deal-chip,
+  .points-reset,
+  .bind-key {
+    min-height: 44px;
   }
 
   .settings input[type='range'] {
@@ -9112,7 +9218,7 @@ line.flat-hit {
   bottom: 4px;
   left: 4px;
   width: calc(50% - 4px);
-  border-radius: 9px;
+  border-radius: 8px;
   background: #fffaf0;
   box-shadow: var(--shadow-sm);
   transition: translate 0.35s var(--ease-out);
@@ -9552,7 +9658,8 @@ line.flat-hit {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-  padding: 8px 10px 10px;
+  padding: 10px;
+  border-radius: calc(var(--r-md) + 10px);
 }
 
 .ledger.closed {
@@ -10584,7 +10691,7 @@ svg.gb-key {
   align-items: center;
   gap: 3px;
   padding: 4px 5px;
-  border-radius: var(--r-sm);
+  border-radius: calc(var(--r-xs) + 4px);
   background: var(--surface);
   border: 1px solid var(--line-soft);
 }
@@ -10596,6 +10703,7 @@ svg.gb-key {
 }
 
 .ca-amount .icon-btn {
+  border-radius: var(--r-xs);
   font-size: var(--fs-xl);
   font-weight: 700;
   line-height: 1;
@@ -10818,7 +10926,7 @@ svg.gb-key {
   display: grid;
   gap: 8px;
   width: max-content;
-  max-width: min(264px, calc(100vw - 2 * var(--left)));
+  max-width: min(264px, calc(100vw / var(--ui-scale, 1) - 2 * var(--left)));
   margin: 0;
   padding: 8px 10px 10px;
   font-size: var(--fs-md);
@@ -10890,6 +10998,7 @@ svg.gb-key {
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
+    mask-image: linear-gradient(90deg, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
   }
 
   .ledger-tabs::-webkit-scrollbar {
@@ -11513,10 +11622,11 @@ svg.gb-key {
   white-space: normal;
 }
 .module-choice .module-cancel {
-  width: auto;
+  width: 100%;
   min-width: 60px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--sp-1);
 }
 .pickbar {

@@ -35,11 +35,19 @@
   padding: 4px 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
-  background: #fffbf2;
+  background: var(--surface);
   font: inherit;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  .note-quiet select {
+    min-height: 44px;
+    /* 16px prevents iOS Safari from auto-zooming the viewport on focus. */
+    font-size: 16px;
+  }
 }
 
 .note-test {

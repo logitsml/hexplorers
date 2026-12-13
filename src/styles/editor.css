@@ -11,13 +11,15 @@
   /* How long the flat map takes to dissolve into the island, or gather over it. */
   --ed-melt: 0.42s;
   --ed-gap: 10px;
-  /* The side edges, clear of a notch or the home bar on a phone on its side. */
+  /* The edges, clear of a notch, Dynamic Island or the home bar on a phone. */
   --ed-l: max(var(--ed-gap), env(safe-area-inset-left));
   --ed-r: max(var(--ed-gap), env(safe-area-inset-right));
+  --ed-t: max(var(--ed-gap), env(safe-area-inset-top));
+  --ed-b: max(var(--ed-gap), env(safe-area-inset-bottom));
   --ed-top-h: 52px;
   --ed-dock-w: 268px;
   --ed-check-w: 300px;
-  --ed-board-top: calc(var(--ed-top-h) + var(--ed-gap) * 2);
+  --ed-board-top: calc(var(--ed-t) + var(--ed-top-h) + var(--ed-gap));
   --ed-board-left: calc(var(--ed-dock-w) + var(--ed-gap) + var(--ed-l));
   --ed-board-right: var(--ed-r);
   --ed-board-bottom: 0px;
@@ -65,14 +67,15 @@
 
 .ed-top {
   position: absolute;
-  top: var(--ed-gap);
+  top: var(--ed-t);
   left: var(--ed-l);
   right: var(--ed-r);
   height: var(--ed-top-h);
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  /* (Concentric: the bar's 14px corners round its 38px buttons' 8px, 7px in.) */
+  border-radius: calc(var(--r-md) + 6px);
+  /* (Concentric: the bar's corners round its buttons' corners, 7px in.) */
   padding: 0 7px;
   z-index: 3;
 }
@@ -255,6 +258,7 @@
   min-width: 200px;
   padding: 6px;
   gap: 2px;
+  border-radius: calc(var(--r-sm) + 6px);
   z-index: 4;
   transform-origin: top right;
 }
@@ -334,7 +338,7 @@
   display: flex;
   gap: 2px;
   padding: 3px;
-  border-radius: 11px;
+  border-radius: calc(var(--r-sm) + 3px);
 }
 
 .ed-pair .ed-icon-btn {
@@ -361,7 +365,7 @@
   position: absolute;
   top: var(--ed-board-top);
   left: var(--ed-l);
-  bottom: var(--ed-gap);
+  bottom: var(--ed-b);
   width: var(--ed-dock-w);
   display: flex;
   flex-direction: column;
@@ -742,7 +746,7 @@
   position: absolute;
   top: var(--ed-board-top);
   right: var(--ed-r);
-  bottom: var(--ed-gap);
+  bottom: var(--ed-b);
   width: var(--ed-check-w);
   z-index: 2;
 }
@@ -1210,12 +1214,12 @@
 /* Zoom: one column of three in the board's lower right, on the same surface as the history's pair. */
 .ed-zoom {
   position: absolute;
-  right: 10px;
-  bottom: 12px;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
   display: grid;
   gap: 2px;
   padding: 3px;
-  border-radius: 11px;
+  border-radius: calc(var(--r-sm) + 3px);
 }
 
 .ed-zoom button {
@@ -1464,6 +1468,18 @@ button.ed-card:active {
   margin-top: var(--sp-1);
 }
 
+/* Inline warning inside the Library dialog (in flow, rather than the board's floating .ed-note). */
+.ed-lib-note {
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
 /* No maps kept yet: what goes here, and keeping this one the first. */
 .ed-empty {
   display: grid;
@@ -1489,7 +1505,7 @@ button.ed-card:active {
     --ed-top-h: 48px;
     /* (Room for two rows of tools and the brush, or the row's buttons, under the tabs.) */
     --ed-dock-h: 256px;
-    --ed-board-top: calc(var(--ed-top-h) + var(--ed-gap));
+    --ed-board-top: calc(var(--ed-t) + var(--ed-top-h) + var(--ed-gap));
     --ed-board-left: 0px;
     --ed-board-right: 0px;
     --ed-board-bottom: var(--ed-dock-h);
@@ -1545,7 +1561,7 @@ button.ed-card:active {
     width: auto;
     height: var(--ed-dock-h);
     flex-direction: column-reverse;
-    border-radius: 18px 18px 0 0;
+    border-radius: calc(var(--r-md) + 8px) calc(var(--r-md) + 8px) 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
   /* (Each tab at least as wide as its name, so Expansions and Isles & fog keep to one line.) */
@@ -1743,7 +1759,7 @@ button.ed-card:active {
 @media (max-width: 760px) and (max-height: 520px) and (orientation: landscape) {
   .map-editor {
     --ed-dock-h: 0px;
-    --ed-board-top: calc(var(--ed-top-h) + var(--ed-gap) * 2);
+    --ed-board-top: calc(var(--ed-t) + var(--ed-top-h) + var(--ed-gap));
     --ed-board-left: calc(var(--ed-dock-w) + var(--ed-gap) + var(--ed-l));
     --ed-board-bottom: 0px;
   }
@@ -1751,7 +1767,7 @@ button.ed-card:active {
     top: var(--ed-board-top);
     left: var(--ed-l);
     right: auto;
-    bottom: var(--ed-gap);
+    bottom: var(--ed-b);
     width: var(--ed-dock-w);
     height: auto;
     flex-direction: column;
@@ -1795,6 +1811,8 @@ button.ed-card:active {
   .ed-switch,
   .ed-library header .btn,
   .ed-card-actions .ed-link,
+  .ed-link,
+  .seg.ed-mini button,
   .ed-fix {
     min-height: 44px;
   }
@@ -1816,6 +1834,7 @@ button.ed-card:active {
   .ed-zoom button,
   .ed-sheet-close,
   .ed-size .stepper button,
+  .ed-bag .stepper button,
   .ed-check .stepper button {
     width: 44px;
     height: 44px;
