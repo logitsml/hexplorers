@@ -4,7 +4,8 @@
 import * as THREE from 'three/webgpu';
 import { keepNormals } from '../util/mrt';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { vec3, vec4, uniform, sin, time, float, attribute, mix } from 'three/tsl';
+import { abs, attribute, dot, float, mix, normalGeometry, normalView, normalize, positionView, pow, sin, smoothstep, time, uniform, vec3, vec4 } from 'three/tsl';
+import { vertexAlbedo } from './materials';
 import { hexBlocked, isLand, longestRoadEdges, numbersOf, type Board, type GameState, type PlayerColor, type PlayerId } from '../../engine';
 import { barren, landHexes, lookOf } from './looks';
 import type { ModuleMarks, MarksMode } from './marks';
@@ -197,18 +198,28 @@ function addPhase(g: THREE.BufferGeometry, n: number) {
 function viewParts(): ViewParts {
   if (parts) return parts;
   const markerTime = uniform(0);
-  const ghostMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, transparent: true, depthWrite: false, roughness: 0.6 });
-  ghostMat.opacityNode = sin(time.mul(5)).mul(0.1).add(0.78);
-  ghostMat.emissiveNode = vec3(0.35, 0.28, 0.12).mul(sin(time.mul(5)).mul(0.5).add(1));
+  // Placement ghost: uses vertexAlbedo so its colour matches real pieces, writes depth on front
+  // faces to prevent internal self-overdraw, and carries a subtle golden rim Fresnel.
+  const ghostMat = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: true, side: THREE.FrontSide, roughness: 0.55 });
+  ghostMat.colorNode = vec4(vertexAlbedo(), 1);
+  const ghostPulse = sin(time.mul(5)).mul(0.5).add(0.5);
+  const ghostRim = pow(abs(dot(normalView, normalize(positionView).negate())).oneMinus(), 2.2);
+  ghostMat.opacityNode = ghostPulse.mul(0.14).add(0.72);
+  ghostMat.emissiveNode = vec3(0.42, 0.32, 0.14).mul(ghostPulse.mul(0.45).add(0.75)).mul(ghostRim.mul(1.15).add(0.4));
   keepNormals(ghostMat);
-  // Placement markers (instanced, pulsing gold).
+  // Placement markers (instanced, pulsing gold with a dark walnut rim so spots read crisply over
+  // bright wheat fields, desert sand and sunlit water alike).
   const markerMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   const pulse = sin(markerTime.mul(4).add(attribute<'float'>('aPhase', 'float'))).mul(0.5).add(0.5);
-  markerMat.colorNode = vec4(mix(vec3(1.0, 0.78, 0.32), vec3(1.0, 0.95, 0.75), pulse), float(1));
-  markerMat.opacityNode = pulse.mul(0.35).add(0.55);
+  const gold = mix(vec3(1.0, 0.78, 0.3), vec3(1.0, 0.96, 0.76), pulse);
+  const rim = smoothstep(0.62, 0.18, abs(normalGeometry.y));
+  markerMat.colorNode = vec4(mix(gold, vec3(0.2, 0.12, 0.05), rim.mul(0.88)), float(1));
+  markerMat.opacityNode = mix(pulse.mul(0.32).add(0.6), float(0.92), rim);
   keepNormals(markerMat);
-  const ring = new THREE.RingGeometry(0.11, 0.15, 48);
+  // Bevelled flat torus ring so normalGeometry.y falls smoothly to 0 along both inner and outer rims.
+  const ring = new THREE.TorusGeometry(0.13, 0.022, 8, 36);
   ring.rotateX(-Math.PI / 2);
+  ring.scale(1, 0.35, 1);
   addPhase(ring, 64);
   const bar = new THREE.CapsuleGeometry(0.03, ROAD_LENGTH * 0.8, 4, 12);
   bar.rotateZ(Math.PI / 2);
@@ -1705,7 +1716,8 @@ export class BoardView {
     if (kind === 'edge') {
       ids.slice(0, 80).forEach((e, i) => {
         const f = roadFrame(this.board, e);
-        const y = this.groundY(f.x, f.z) + 0.03;
+        // Sea edges (ships) sit on the water surface rather than sampling the nearest land rim.
+        const y = (this.board.edges[e].land ? this.groundY(f.x, f.z) : SEA_LEVEL) + 0.03;
         m.compose(new THREE.Vector3(f.x, y, f.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -f.angle), new THREE.Vector3(1, 1, 1));
         this.edgeMarkers.setMatrixAt(i, m);
       });
@@ -1747,7 +1759,7 @@ export class BoardView {
   }
 
   /** Translucent preview of a piece at a spot (or hide with null). */
-  showGhost(kind: 'settlement' | 'city' | 'road' | null, id = -1, owner: PlayerId = 0) {
+  showGhost(kind: 'settlement' | 'city' | 'road' | 'ship' | 'bridge' | 'wall' | 'foundry' | 'seat' | null, id = -1, owner: PlayerId = 0) {
     const key = kind ? `${kind}:${id}:${owner}` : '';
     if (key === this.ghostKey) return;
     this.ghostKey = key;
@@ -1757,11 +1769,46 @@ export class BoardView {
       this.ghost = null;
     }
     if (!kind) return;
-    const mesh = new THREE.Mesh(this.geo(kind, this.colors[owner]), this.ghostMat);
+    const color = this.colors[owner];
+    let geometry: THREE.BufferGeometry | null = null;
+    if (kind === 'settlement' || kind === 'city' || kind === 'road') {
+      geometry = this.geo(kind, color, kind === 'road' ? -1 : owner);
+    } else if (this.world.ext) {
+      const gKey = `ghost:${kind}:${color}`;
+      geometry = this.geos.get(gKey) ?? null;
+      if (!geometry) {
+        if (kind === 'ship') geometry = this.world.ext.makeShip(color);
+        else if (kind === 'bridge') geometry = this.world.ext.makeBridge(color);
+        else if (kind === 'wall') geometry = this.world.ext.makeWall(color, [0]);
+        else if (kind === 'foundry') geometry = this.world.ext.makeFoundry();
+        else if (kind === 'seat') geometry = this.world.ext.makeSeat(color, 'commerce');
+        if (geometry) this.geos.set(gKey, geometry);
+      }
+    }
+    if (!geometry) return;
+    const mesh = new THREE.Mesh(geometry, this.ghostMat);
     if (kind === 'road') {
       const f = roadFrame(this.board, id);
       mesh.position.set(f.x, this.groundY(f.x, f.z) + 0.004, f.z);
       mesh.rotation.y = -f.angle;
+    } else if (kind === 'ship') {
+      const f = edgeFrame(this.board, id);
+      mesh.position.set(f.x, SEA_LEVEL + 0.01, f.z);
+      mesh.rotation.y = -f.angle;
+      mesh.scale.setScalar(MARKS_SCALE * 1.5);
+    } else if (kind === 'bridge') {
+      const f = edgeFrame(this.board, id);
+      const y = Math.max(this.groundY(f.ax * 0.7 + f.bx * 0.3, f.az * 0.7 + f.bz * 0.3), this.groundY(f.ax * 0.3 + f.bx * 0.7, f.az * 0.3 + f.bz * 0.7));
+      mesh.position.set(f.x, y, f.z);
+      mesh.rotation.y = -f.angle;
+      mesh.scale.setScalar(MARKS_SCALE);
+    } else if (kind === 'wall' || kind === 'foundry' || kind === 'seat') {
+      const p = this.vertexPos(id);
+      const turn = Math.atan2(p.x, p.z) + ((id * 37) % 7) * 0.12 - 0.36;
+      const offset = kind === 'foundry' ? 0.24 : kind === 'seat' ? 0.2 : 0;
+      mesh.position.set(p.x + Math.sin(turn) * offset, p.y, p.z + Math.cos(turn) * offset);
+      mesh.rotation.y = turn;
+      mesh.scale.setScalar(kind === 'foundry' ? MARKS_SCALE * 1.15 : MARKS_SCALE);
     } else {
       const p = this.vertexPos(id);
       mesh.position.copy(p);

@@ -343,12 +343,12 @@ function markShape(seat: number): THREE.Shape {
 const MARK_INK = new THREE.Color('#f4ead6');
 
 /** A round plaque of dark timber at (x, y, z) facing +z, with the seat's mark on it in `ink`. */
-function seatPlaque(add: (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color) => void, seat: number, x: number, y: number, z: number, size: number, plank: THREE.Color, ink: THREE.Color) {
+function seatPlaque(add: (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color) => void, seat: number, x: number, y: number, z: number, size: number, plank: THREE.Color, ink: THREE.Color, dir: 1 | -1 = 1) {
   add(new THREE.CylinderGeometry(size * 0.62, size * 0.62, 0.003, 18), compose(x, y, z, Math.PI / 2, 0, 0), plank);
   // Raised a little off the plaque's face, so the two never fight for the same depth.
   const g = new THREE.ExtrudeGeometry(markShape(seat), { depth: 1, bevelEnabled: false, curveSegments: 16 });
   g.scale(size, size, 0.0009);
-  add(g, compose(x, y, z + 0.0015), ink);
+  add(g, compose(x, y, z + dir * 0.0015, 0, dir < 0 ? Math.PI : 0, 0), ink);
 }
 
 export function makeSettlement(color: PlayerColor, seat = -1): THREE.BufferGeometry {
@@ -389,7 +389,11 @@ export function makeSettlement(color: PlayerColor, seat = -1): THREE.BufferGeome
   const mk = new Marks(b);
   const rnd = seeded(7);
   const front = D / 2 + 0.002;
-  if (seat >= 0) seatPlaque(add, seat, 0, 0.016 + H + 0.017, front - 0.001, 0.024, C('#3a2717'), MARK_INK);
+  if (seat >= 0) {
+    // Both gables carry the seat's emblem so a house reads clearly from every orbit angle.
+    seatPlaque(add, seat, 0, 0.016 + H + 0.017, front - 0.001, 0.024, C('#3a2717'), MARK_INK, 1);
+    seatPlaque(add, seat, 0, 0.016 + H + 0.017, -(front - 0.001), 0.024, C('#3a2717'), MARK_INK, -1);
+  }
   // Plank door with a little gabled canopy and a stone step.
   add(box(0.024, 0.038, 0.006, 0.002), compose(W * 0.18, 0.016 + 0.019, front), C('#3b2616'));
   add(box(0.003, 0.034, 0.007, 0.001), compose(W * 0.18, 0.016 + 0.019, front + 0.001), C('#2a1a0e'));
@@ -759,8 +763,8 @@ export function roadMaterial(night: FloatUniform): THREE.MeshStandardNodeMateria
     // (Vertex colours are stored as square roots of what they render as: see vertexAlbedo.)
     return vec4(c.mul(c).mul(surfaceShade(surface, positionGeometry, normalGeometry, worldScale)), 1);
   })();
-  // Raised, rounded stones: a dome inside each, sunk at the joints.
-  m.normalNode = bumpedNormal(stone.sqrt().mul(0.0028).add(h2.mul(0.0005)).mul(fade), 1);
+  // Raised, rounded stones: a dome inside each, sunk at the joints (clamped non-negative before sqrt).
+  m.normalNode = bumpedNormal(stone.max(0).sqrt().mul(0.0028).add(h2.mul(0.0005)).mul(fade), 1);
   m.roughnessNode = mix(float(0.66), float(0.5), stone.mul(fade));
   // The longest route (its holder's route that wins the award) shimmers faintly gold, a slow glint
   // running along it, so the award's road can be told on the board (`aGlow` per instance, 0..1).
@@ -835,8 +839,10 @@ export function makeRobber(): THREE.BufferGeometry {
   }
   body.computeVertexNormals();
   const b = new MeshBuilder();
-  const cloak = C('#3a3d44');
-  const deep = C('#1d1f24');
+  // Lifted pewter tones (vertexAlbedo squares vertex colour, so darker hexes collapse to pure black
+  // and lose the sculpted cloak folds and patina sheen).
+  const cloak = C('#5a5e68');
+  const deep = C('#323640');
   b.addGeometry(body, new THREE.Matrix4(), (x, y, z, o) => {
     const a = Math.atan2(z, x);
     const crease = Math.sin(a * 7 + Math.sin(a * 3) * 0.8);

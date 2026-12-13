@@ -213,6 +213,14 @@ function emblemAtlas() {
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
     const a = (atlas = { canvas, texture: t, icons: 0, font: document.fonts?.check?.(`700 32px ${FONT}`) ?? true });
+    if (!a.font && typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (a.font || !document.fonts?.check?.(`700 32px ${FONT}`)) return;
+        a.font = true;
+        drawRibbons(a.canvas.getContext('2d')!);
+        a.texture.needsUpdate = true;
+      });
+    }
     PORT_TYPES.forEach((type, i) =>
       loadIcon(type === 'any' ? 'trade' : type)
         .then((img) => {

@@ -362,6 +362,33 @@ export class Stage {
   }
 
   /** Light direction (elevation/azimuth in degrees, azimuth clockwise from north). The sky can use a different (true) sun elevation. */
+  /** The shadow frustum's centre on the sea plane (follows the framed island). */
+  private shadowCentre = new THREE.Vector3(0, 0, 0);
+  private shadowSpan = 7.5;
+
+  /**
+   * Frame the sun's shadow camera around the current island or archipelago (classic maps stay at
+   * ±7.5 for full texel crispness; wider archipelagos and custom maps expand up to ±26 so outer
+   * islands and fleets keep real shadows, with normalBias scaled to match texel width).
+   */
+  frameShadow(cx: number, cz: number, radius: number) {
+    const span = Math.max(7.5, Math.min(26, radius + 1.8));
+    this.shadowCentre.set(cx, 0, cz);
+    this.shadowSpan = span;
+    const sc = this.sun.shadow.camera;
+    sc.left = -span;
+    sc.right = span;
+    sc.top = span;
+    sc.bottom = -span;
+    sc.near = 1;
+    sc.far = Math.max(40, 22 + span * 1.6);
+    sc.updateProjectionMatrix();
+    this.sun.shadow.normalBias = 0.02 * (span / 7.5);
+    this.sun.target.position.copy(this.shadowCentre);
+    this.sun.position.copy(this.shadowCentre).addScaledVector(this.sunDir, Math.max(18, span * 2.2));
+    this.sun.target.updateMatrixWorld();
+  }
+
   setSun(elevation: number, azimuth: number, skyElevation = elevation, skyAzimuth = azimuth) {
     const dir = (e: number, a: number, out: THREE.Vector3) => {
       const el = THREE.MathUtils.degToRad(e);
@@ -369,8 +396,8 @@ export class Stage {
       return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
     };
     dir(elevation, azimuth, this.sunDir);
-    this.sun.position.copy(this.sunDir).multiplyScalar(18);
-    this.sun.target.position.set(0, 0, 0);
+    this.sun.target.position.copy(this.shadowCentre);
+    this.sun.position.copy(this.shadowCentre).addScaledVector(this.sunDir, Math.max(18, this.shadowSpan * 2.2));
     if (this.sky) dir(skyElevation, skyAzimuth, this.sky.sunPosition.value).multiplyScalar(400);
   }
 

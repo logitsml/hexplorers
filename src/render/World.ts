@@ -711,6 +711,8 @@ export class World {
       }
     }
     this.islandBox = { ...box, cx, cz };
+    // Keep the sun's shadow frustum covering outer islands and fleets on larger maps.
+    this.stage.frameShadow(cx, cz, this.islandRadius);
     // (Aimed at the middle of the land: the classic island's harbours lean east, and its home view
     // looks at its middle.)
     setBoardFrame(cx, cz, Math.max(...land.map((h) => Math.hypot(h.x - cx, h.z - cz))) + 1.15, points);

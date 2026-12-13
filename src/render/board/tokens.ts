@@ -35,11 +35,19 @@ function drawFace(ctx: CanvasRenderingContext2D, n: number, x0: number, y0: numb
   g.addColorStop(1, '#d9bc80');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-  ctx.strokeStyle = 'rgba(120, 90, 40, 0.35)';
+  ctx.strokeStyle = red ? 'rgba(176, 36, 26, 0.48)' : 'rgba(120, 90, 40, 0.35)';
   ctx.lineWidth = size * 0.012;
   ctx.beginPath();
   ctx.arc(size / 2, size / 2, size * 0.43, 0, Math.PI * 2);
   ctx.stroke();
+  if (red) {
+    // High-odds 6 and 8 tokens carry a fine inlaid crimson inner hairline.
+    ctx.strokeStyle = 'rgba(176, 36, 26, 0.28)';
+    ctx.lineWidth = size * 0.006;
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   const ink = red ? '#b0241a' : '#2a1d12';
   ctx.fillStyle = ink;
   ctx.textAlign = 'center';
@@ -123,7 +131,7 @@ function tokenParts(): TokenParts {
   // and how strongly it glows.
   const cell = attribute<'vec2'>('aCell', 'vec2');
   const highlight = attribute<'float'>('aGlow', 'float');
-  const faceMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0 });
+  const faceMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   // (The canvas is flipped: its first row is the texture's top.)
   const tex = texture(atlas, vec2(uv().x.add(cell.x).div(COLS), uv().y.add(float(ROWS - 1).sub(cell.y)).div(ROWS)));
   faceMaterial.colorNode = Fn(() => vec4(tex.rgb, 1))();
@@ -135,7 +143,7 @@ function tokenParts(): TokenParts {
   const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#d8b77a', roughness: 0.5, metalness: 0 });
   const rim = new THREE.Color('#d8b77a');
   rimMaterial.emissiveNode = brightLift(vec3(rim.r, rim.g, rim.b));
-  return (shared = {
+  shared = {
     geometry: new THREE.LatheGeometry(pts, 64),
     faceGeometry: new THREE.CircleGeometry(TOKEN_RADIUS - 0.014, 64),
     rimMaterial,
@@ -143,7 +151,16 @@ function tokenParts(): TokenParts {
     canvas,
     atlas,
     font: fontReady(),
-  });
+  };
+  if (!shared.font && typeof document !== 'undefined' && document.fonts?.ready) {
+    void document.fonts.ready.then(() => {
+      if (!shared || shared.font || !fontReady()) return;
+      shared.font = true;
+      drawAtlas(shared.canvas.getContext('2d')!);
+      shared.atlas.needsUpdate = true;
+    });
+  }
+  return shared;
 }
 
 /**
@@ -267,7 +284,7 @@ export class TokenFactory {
     face.userData.cell = cell;
     face.userData.highlight = highlight;
     face.rotation.x = -Math.PI / 2;
-    face.position.y = THICK + 0.0035;
+    face.position.y = THICK + 0.005;
     group.add(face);
     this.stands.push({ body, face });
     this.reserve(this.stands.length);

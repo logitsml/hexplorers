@@ -449,12 +449,17 @@ export class Ocean {
       })();
       /** Screen-space shift for the refraction behind the surface. */
       let refractShift: Node<'vec2'> = detail.mul(0.012);
-      /** Whitecaps on breaking crests (FFT sea only). */
-      let whitecap: Node<'float'> = float(0);
+      /** Whitecaps on breaking crests (FFT sea, or fine crest foam on WebGL2 in stormy chop > 1.12). */
+      let whitecap: Node<'float'> = !fft && !low
+        ? smoothstep(0.065, 0.14, waveN.disp.y)
+            .mul(smoothstep(1.12, 1.35, chop))
+            .mul(smoothstep(0.42, 0.78, mx_noise_float(vec3(positionWorld.xz.mul(5.5), time.mul(0.35))).mul(0.5).add(0.5)))
+            .mul(0.45)
+        : float(0);
       /** Surface slope that ripples the mirror reflection (smoother than the shading normal). */
-      let mirrorSlope: Node<'vec2'> = worldNormal.xz;
+      let mirrorSlope: Node<'vec2'> = vec2(waveN.dx.negate(), waveN.dz.negate()).add(detail.mul(0.08));
       /** The longest waves' normal alone: the swell, without the ripples or the gusts' patches. */
-      let swellNormal: Node<'vec3'> = worldNormal;
+      let swellNormal: Node<'vec3'> = normalize(vec3(waveN.dx.negate(), 1, waveN.dz.negate()));
 
       if (fft) {
         // Fragments: slopes and the surface Jacobian summed over the cascades. Wind gusts
@@ -786,7 +791,9 @@ export class Ocean {
           // With the mirror: a mirror of the scene (island, cliffs, boats, piers, badges, sky)
           // rendered from below the sea plane, rippled by the wave normals and blended in by
           // Fresnel, with a floor so the cliffs still mirror near the shore from the game's steep view.
-          const rippled = mirror.uvNode!.add(mirrorSlope.mul(0.055));
+          // Clamp the rippled reflection UV inside the render target so waves near viewport edges
+          // never pull out-of-frame border streaks.
+          const rippled = mirror.uvNode!.add(mirrorSlope.mul(0.055)).clamp(0.002, 0.998);
           mirror.uvNode = rippled;
           const mirrorDepth = mirror.getDepthNode();
           mirrorDepth.uvNode = rippled;
@@ -930,7 +937,8 @@ export class Ocean {
         const w1 = mx_worley_noise_float(vec3(p.mul(3.2), time.mul(0.6)));
         const w2 = mx_worley_noise_float(vec3(p.mul(4.7).add(3.1), time.mul(0.75)));
         const caustic = pow(abs(w1.sub(w2)).oneMinus(), 9).mul(0.22);
-        out.assign(vec3(1.0, 0.97, 0.85).mul(caustic).mul(near).mul(this.daylight));
+        // Caustics dim naturally under passing cloud shadows as well as at night.
+        out.assign(vec3(1.0, 0.97, 0.85).mul(caustic).mul(near).mul(this.daylight).mul(shade));
       });
       return out;
     })();

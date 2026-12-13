@@ -96,6 +96,8 @@ export class Weather {
   private disposables: { dispose(): void }[] = [];
   /** Where the rain falls round: the point on the sea the camera looks at. */
   private rainCentre = uniform(new THREE.Vector2());
+  /** 0 by day, 1 at night: darkens rain streaks after sunset so they don't glow pale in the dark. */
+  private nightU = uniform(0);
   private look = new THREE.Vector3();
   private seaPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -SEA_LEVEL);
   private ray = new THREE.Ray();
@@ -129,7 +131,7 @@ export class Weather {
       const right = vec3(toCam.y.negate(), 0, toCam.x);
       return centre.add(right.mul(positionGeometry.x)).add(vec3(slant.x.negate(), 1, slant.y.negate()).mul(positionGeometry.y));
     })();
-    mat.colorNode = vec4(0.82, 0.88, 0.95, 1);
+    mat.colorNode = vec4(mix(vec3(0.82, 0.88, 0.95), vec3(0.32, 0.42, 0.56), this.nightU), 1);
     mat.opacityNode = Fn(() => {
       const along = positionGeometry.y.div(0.24);
       // Streaks right in front of the lens would read as white poles: fade them out up close.
@@ -264,6 +266,8 @@ export class Weather {
     // Wet quickly in rain, dry slowly afterwards (and quickly too when the player clears the sky).
     const wetTarget = this.rain.value > 0.15 ? 1 : 0;
     this.wet.value += (wetTarget - this.wet.value) * Math.min(1, dt * (wetTarget ? 0.2 * this.pace : 0.03 * this.dryPace));
+    this.nightU.value = night;
+    if (night > 0.35 && this.rainbowHold > 0) this.rainbowHold = 0;
     this.rainbowHold = Math.max(0, this.rainbowHold - dt);
     const bowTarget = this.rainbowHold > 4 ? 1 : 0;
     this.rainbow.value += (bowTarget - this.rainbow.value) * Math.min(1, dt * 0.3 * Math.min(2, this.pace));

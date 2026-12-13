@@ -585,9 +585,28 @@ export class BoardInput {
     const it = useUI.getState().interaction;
     const me = this.presenter.me;
     const town = it.kind === 'city' || (it.kind === 'idle' && kind === 'vertex' && id >= 0 && quickBuildAt('vertex', id) === 'city');
-    if (kind === 'vertex' && id >= 0) this.view.showGhost(town ? 'city' : 'settlement', id, me);
-    else if (kind === 'edge' && id >= 0) this.view.showGhost('road', id, me);
-    else this.view.showGhost(null);
+    if (it.kind === 'pick' && id >= 0) {
+      const t = it.actions[0]?.type;
+      const pickGhost =
+        t === 'sea/buildShip' || t === 'sea/moveShip' || t === 'sea/placeFreeShip' || t === 'sea/placeSetupShip'
+          ? 'ship'
+          : t === 'rivers/buildBridge'
+            ? 'bridge'
+            : t === 'garrisons/wall'
+              ? 'wall'
+              : t === 'oil/foundry'
+                ? 'foundry'
+                : t === 'guilds/improve'
+                  ? 'seat'
+                  : null;
+      this.view.showGhost(pickGhost, id, me);
+    } else if (kind === 'vertex' && id >= 0) {
+      this.view.showGhost(town ? 'city' : 'settlement', id, me);
+    } else if (kind === 'edge' && id >= 0) {
+      this.view.showGhost('road', id, me);
+    } else {
+      this.view.showGhost(null);
+    }
     // A spot that would claim a harbour makes its badge pulse in your colour.
     this.view.previewHarbour(kind === 'vertex' && id >= 0 && (it.kind === 'setupSettlement' || it.kind === 'settlement' || (it.kind === 'idle' && !town)) ? id : null, me);
     const next = kind && id >= 0 ? { kind, id } : null;

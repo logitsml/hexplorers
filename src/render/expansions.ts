@@ -10,6 +10,8 @@
 // which the harbours' boats ride).
 
 export { ModuleMarks } from './board/marks';
+export { makeShip } from './board/ships';
+export { makeBridge, makeWall, makeFoundry, makeSeat } from './board/works';
 export { Grounds } from './board/grounds';
 export { busyAt, wetAt } from './board/standing';
 export { FogBank } from './board/fog';

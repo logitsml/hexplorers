@@ -267,7 +267,10 @@ export class TimeOfDay {
     const lightAz = sunUp > 0.5 ? azimuth : MOON_AZIMUTH;
     st.setSun(lightEl, sunUp > 0.02 && sunUp < 0.98 ? azimuth * sunUp + MOON_AZIMUTH * (1 - sunUp) : lightAz, elev, azimuth);
     lerpColor(a.sun, b.sun, u, st.sun.color);
-    st.sun.intensity = L(a.sunI, b.sunI);
+    // Softly dip directional key intensity while shadows hand over from the setting sun to the
+    // moon so twilight shadows fade out and re-emerge rather than sweeping visibly across the island.
+    const crossDip = 1 - 0.72 * 4 * sunUp * (1 - sunUp);
+    st.sun.intensity = L(a.sunI, b.sunI) * crossDip;
     lerpColor(a.hemiSky, b.hemiSky, u, st.hemi.color);
     // (By day the ground bounce is olive: the island is mostly green, ringed by sea.)
     lerpColor(a.hemiGround, b.hemiGround, u, st.hemi.groundColor);
