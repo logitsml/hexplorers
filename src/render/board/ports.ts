@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Board, PortType } from '../../engine';
-import { SEA_LEVEL, edgeFrame, hexSdf, segDist } from './layout';
+import { DETAIL_LAYER, SEA_LEVEL, edgeFrame, hexSdf, segDist } from './layout';
 import { isLand } from '../../engine';
 import type { SeaLift } from './seaLift';
 import { MeshBuilder, compose, smoothSphere } from './geom';
@@ -989,6 +989,8 @@ export class Harbours {
       const mesh = (this.badgeMesh = instancedMesh(geo, this.parts.badgeMat, n));
       mesh.frustumCulled = false;
       mesh.castShadow = mesh.receiveShadow = false;
+      // Floating UI badges shouldn't reflect upside-down in the sea mirror (the piers and boats still do).
+      mesh.layers.set(DETAIL_LAYER);
       mesh.name = 'badges';
       this.group.add(mesh);
       this.disposables.push(geo, mesh);

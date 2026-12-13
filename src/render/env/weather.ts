@@ -120,8 +120,8 @@ export class Weather {
 
   constructor(private stage: Stage) {
     // ---- rain streaks: thin camera-facing quads; position, speed, gusts and far Ultra curtains on the GPU.
-    const geo = new THREE.PlaneGeometry(0.009, 0.24);
-    geo.translate(0, 0.12, 0);
+    const geo = new THREE.PlaneGeometry(0.0075, 0.22);
+    geo.translate(0, 0.11, 0);
     // 2400 foreground drops inside AREA, plus 1200 wider misty curtain streaks (w = 1) shown on Ultra.
     const seeds = new Float32Array(ULTRA_DROPS * 4);
     for (let i = 0; i < ULTRA_DROPS; i++) {
@@ -145,30 +145,31 @@ export class Weather {
       const area = mix(float(AREA), float(AREA * 2.15), isFar);
       const x = mod(seed.x.sub(around.x).add(area), area.mul(2)).sub(area).add(around.x);
       const z = mod(seed.z.sub(around.y).add(area), area.mul(2)).sub(area).add(around.y);
-      const slant = windDir.mul(windStrength.mul(0.095).add(0.03));
+      const slant = windDir.mul(windStrength.mul(0.14).add(0.04));
       const centre = vec3(x.add(fallen.mul(slant.x)), y, z.add(fallen.mul(slant.y)));
       const toCam = normalize(vec2(cameraPosition.x.sub(centre.x), cameraPosition.z.sub(centre.z)));
       const right = vec3(toCam.y.negate(), 0, toCam.x);
-      const widthScale = mix(float(1.0), float(2.5), isFar);
-      const lenScale = mix(float(1.0).add(this.stormU.mul(0.45)), float(1.85), isFar);
+      const widthScale = mix(float(1.0), float(1.4), isFar);
+      const lenScale = mix(float(1.0).add(this.stormU.mul(0.28)), float(1.35), isFar);
       return centre
         .add(right.mul(positionGeometry.x.mul(widthScale)))
         .add(vec3(slant.x.negate(), 1, slant.y.negate()).mul(positionGeometry.y.mul(lenScale)));
     })();
     mat.colorNode = Fn(() => {
       const base = mix(vec3(0.82, 0.88, 0.95), vec3(0.32, 0.42, 0.56), this.nightU);
-      const sunlit = mix(base, vec3(1.0, 0.93, 0.78), this.sunBackU.mul(0.55));
-      // Rain sheets ignite silver-blue during lightning flashes.
-      return vec4(sunlit.add(vec3(0.75, 0.84, 1.0).mul(this.flashU).mul(1.6)), 1);
+      const sunlit = mix(base, vec3(1.0, 0.93, 0.78), this.sunBackU.mul(0.45));
+      // Rain sheets catch a cool silver-blue glint during lightning flashes without blowing out white.
+      return vec4(sunlit.add(vec3(0.55, 0.68, 0.95).mul(this.flashU).mul(0.7)), 1);
     })();
     mat.opacityNode = Fn(() => {
-      const along = positionGeometry.y.div(0.24);
+      const along = positionGeometry.y.div(0.22);
       const dist = positionWorld.sub(cameraPosition).length();
-      // Foreground streaks fade up close; far misty curtains live beyond the main rain box.
-      const near = mix(smoothstep(0.6, 2.5, dist), smoothstep(6.5, 13.5, dist), isFar);
+      // Fade foreground streaks well before the near plane so none swell into thick foreground bars,
+      // and keep the misty Ultra far curtains genuinely in the distance behind the island.
+      const near = mix(smoothstep(2.0, 5.2, dist), smoothstep(17.0, 27.0, dist), isFar);
       // Travelling downwind squall waves modulate rain density like real gusting sheets.
       const gustWave = sin(dot(positionWorld.xz, windDir).mul(0.42).sub(windTravel.mul(0.58))).mul(0.28).add(0.76);
-      const sheetAlpha = mix(float(0.55), float(0.26), isFar);
+      const sheetAlpha = mix(float(0.42), float(0.16), isFar);
       return rain.mul(sheetAlpha).mul(gustWave).mul(smoothstep(0, 0.4, along)).mul(smoothstep(1, 0.6, along)).mul(near);
     })();
     mat.forceSinglePass = true;
