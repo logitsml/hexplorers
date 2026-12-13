@@ -394,6 +394,14 @@ export class BoardView {
     // (Its boats are batched, out of the bundle that holds the harbours: see Harbours.attach.)
     this.harbours.attach(this.group, world.stage, !!(world.stage.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend);
     this.harbours.lift = seaLiftOf(world);
+    this.harbours.onSailWake = (x, z) => {
+      world.wildlife?.addRipple(x, z, 0.24, 1.3);
+      world.particles.spray.emit({
+        x: x + (Math.random() - 0.5) * 0.08, y: SEA_LEVEL + 0.02, z: z + (Math.random() - 0.5) * 0.08,
+        vx: (Math.random() - 0.5) * 0.14, vy: 0.09 + Math.random() * 0.08, vz: (Math.random() - 0.5) * 0.14,
+        life: 0.55, size: 0.011, color: '#eef7fb', alpha: 0.8, gravity: 1.5, drag: 0.4,
+      });
+    };
     if (state.longestRoadHolder !== null) this.longest = new Set(longestRoadEdges(state, state.longestRoadHolder).filter((e) => state.routes[e]?.kind === 'road'));
     this.travellers = new Travellers(
       this.board,
@@ -1874,8 +1882,10 @@ export class BoardView {
         this.anim.tween({ duration: 0.7, easing: ease.linear, update: rise, done: () => rise(0) });
         this.anim.tween({ delay: 1.6, duration: 0.9, update: glow });
       });
-      if (blocked) this.smokePuff(this.blockerSpot(hex.id), 10);
-      else if (!isLand(hex.terrain)) this.grounds?.flurry(hex.id);
+      if (blocked) {
+        this.smokePuff(this.blockerSpot(hex.id), 10);
+        if (hex.id === this.robberHex) this.crowFlock.startle();
+      } else if (!isLand(hex.terrain)) this.grounds?.flurry(hex.id);
     }
   }
 

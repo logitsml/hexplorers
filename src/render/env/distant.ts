@@ -5,11 +5,11 @@
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import { keepNormals } from '../util/mrt';
-import { Fn, uniform, vec3, vec4, float, smoothstep, positionLocal, positionWorld, positionGeometry, normalGeometry, attribute, vertexColor, cameraPosition } from 'three/tsl';
+import { Fn, uniform, vec3, vec4, float, sin, smoothstep, positionLocal, positionWorld, positionGeometry, normalGeometry, attribute, vertexColor, cameraPosition } from 'three/tsl';
 import { Noise, Rand } from '../util/noise';
 import { MeshBuilder, compose, displace, smoothSphere } from '../board/geom';
 import { SEA_LEVEL } from '../board/layout';
-import { WIND, windStrength } from './wind';
+import { WIND, windStrength, windTravel } from './wind';
 import { landMaterial, rangeMaterial } from './landmass';
 import { planScenery, type SceneryPlan } from './distantShapes';
 import { detailNormals } from './oceanDetail';
@@ -124,6 +124,42 @@ function makeShip(): { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry }
   return { hull: hullGeo, sails: s.build(true) };
 }
 
+/** Sculpted breaching whale (nose toward +x): sleek slate back, pale belly, flippers and forked flukes. */
+function makeWhale(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const back = C('#27333f'), flank = C('#3a4856'), belly = C('#687784');
+  const body = smoothSphere(1, 3);
+  const bp = body.getAttribute('position');
+  for (let i = 0; i < bp.count; i++) {
+    const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
+    // Fuller head forward, tapering smoothly into a slender tail peduncle behind.
+    const taper = x < 0 ? 1 - (-x) * 0.68 : 1 - x * 0.22;
+    const arch = Math.sin(((x + 1) * 0.5) * Math.PI) * 0.14;
+    bp.setXYZ(i, x * 2.35, y * 0.58 * taper + arch, z * 0.82 * taper);
+  }
+  body.computeVertexNormals();
+  b.addGeometry(body, new THREE.Matrix4(), (_x, y, _z, o) => o.copy(y > 0.12 ? back : y > -0.15 ? flank : belly));
+  body.dispose();
+  // Small curved dorsal fin.
+  const dorsal = new THREE.ConeGeometry(0.14, 0.34, 6);
+  dorsal.scale(1.6, 1, 0.32);
+  b.addGeometry(dorsal, compose(-0.55, 0.44, 0, 0, 0, 0.42), back);
+  dorsal.dispose();
+  // Pectoral flippers swept gently back.
+  for (const s of [-1, 1]) {
+    const fin = smoothSphere(0.32, 1);
+    fin.scale(1.5, 0.14, 0.65);
+    b.addGeometry(fin, compose(0.55, -0.1, s * 0.82, s * 0.28, -s * 0.45, -0.18), back);
+    fin.dispose();
+    // Forked tail flukes sweeping back and outward at the peduncle tip.
+    const fluke = smoothSphere(0.45, 2);
+    fluke.scale(0.85, 0.1, 1.45);
+    b.addGeometry(fluke, compose(-2.55, 0.04, s * 0.48, 0, s * 0.48, 0.08), back);
+    fluke.dispose();
+  }
+  return b.build(false);
+}
+
 export class DistantScenery {
   group = new THREE.Group();
   /** `r`: how far out it sails now; `base`, its own course's; `berth`, the course clear of the land (see keepClear). */
@@ -135,7 +171,7 @@ export class DistantScenery {
   private beamPivot = new THREE.Object3D();
   private lampMat: THREE.MeshBasicNodeMaterial;
   beamStrength = uniform(0.15);
-  private whale: { obj: THREE.Mesh; t: number; next: number; x: number; z: number; heading: number; blown: boolean };
+  private whale: { obj: THREE.Mesh; t: number; next: number; x: number; z: number; heading: number; blown: boolean; slapped: boolean };
   private disposables: { dispose(): void }[] = [];
   lighthousePos = new THREE.Vector3(-17, SEA_LEVEL + 0.05, -13);
   /** The land and the ships, filled in once their shapes are built (see fill). */
@@ -242,19 +278,25 @@ export class DistantScenery {
     // (The sails stand in the y–z plane, so their panels run across z.)
     const sp = positionGeometry.mul(0.4);
     sailMat.colorNode = vec4(vertexColor().rgb.mul(surfaceShade(float(SURFACE.canvas), vec3(sp.z, sp.y, sp.x), normalGeometry, worldScale.div(0.4))), 1);
+    // Gentle billowing swell in the tall ship's canvas with wind gusts.
+    sailMat.positionNode = Fn(() => {
+      const p = positionLocal.toVar();
+      const gust = sin(windTravel.mul(1.8).add(positionWorld.x.mul(0.35)).add(p.y.mul(2.4))).mul(0.5).add(0.5);
+      p.x.addAssign(gust.mul(0.055).mul(windStrength));
+      return p;
+    })();
     this.disposables.push(shipMat, sailMat);
     this.shipParts = { hull: ship.hull, sails: ship.sails, shipMat, sailMat };
     this.group.add(this.fleet);
 
-    // Whale back (a smooth dark hump) that surfaces now and then.
-    const whaleGeo = smoothSphere(1, 3);
-    whaleGeo.scale(2.2, 0.55, 0.8);
-    const whaleMat = new THREE.MeshStandardNodeMaterial({ color: '#2f3a44', roughness: 0.35 });
+    // Breaching whale (sculpted sleek back, flippers and forked tail flukes) that surfaces now and then.
+    const whaleGeo = makeWhale();
+    const whaleMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.24, metalness: 0.04 });
     this.disposables.push(whaleGeo, whaleMat);
     const whale = new THREE.Mesh(whaleGeo, whaleMat);
     whale.visible = false;
     this.group.add(whale);
-    this.whale = { obj: whale, t: -1, next: 14, x: 0, z: 0, heading: 0, blown: false };
+    this.whale = { obj: whale, t: -1, next: 14, x: 0, z: 0, heading: 0, blown: false, slapped: false };
   }
 
   /** Add the land and set the ships sailing, from the scenery's plan (see loadScenery). */
@@ -352,20 +394,27 @@ export class DistantScenery {
       else {
         w.t = 0;
         w.blown = false;
+        w.slapped = false;
       }
     }
     // (Placed below before it's shown: shown first, it would be drawn for a frame where it last was,
     // the first time the middle of the island, afloat on the sea.)
     if (w.t >= 0) {
-      w.t += dt / 7;
+      w.t += dt / 7.5;
       const u = w.t;
       const rise = Math.sin(Math.min(1, u) * Math.PI);
-      w.obj.position.set(w.x + Math.cos(w.heading) * u * 3, SEA_LEVEL - 0.9 + rise * 0.75, w.z + Math.sin(w.heading) * u * 3);
-      w.obj.rotation.y = -w.heading;
+      const cx = Math.cos(w.heading), sz = Math.sin(w.heading);
+      w.obj.position.set(w.x + cx * u * 3.6, SEA_LEVEL - 0.82 + rise * 0.86, w.z + sz * u * 3.6);
+      w.obj.rotation.set(0, -w.heading, Math.cos(Math.min(1, u) * Math.PI) * 0.56, 'YXZ');
       w.obj.visible = true;
-      if (u > 0.35 && !w.blown) {
+      if (u > 0.32 && !w.blown) {
         w.blown = true;
-        waterBurst(this.spray, this.mist, { x: w.obj.position.x, y: SEA_LEVEL + 0.4, z: w.obj.position.z, count: 60, radius: 0.08, up: [1.8, 3.0], out: [0.05, 0.3], size: 0.09 });
+        waterBurst(this.spray, this.mist, { x: w.obj.position.x + cx * 1.1, y: SEA_LEVEL + 0.36, z: w.obj.position.z + sz * 1.1, count: 60, radius: 0.08, up: [1.8, 3.0], out: [0.05, 0.3], size: 0.09 });
+      }
+      // Secondary fluke-slap spray as the tail lifts and dives back under.
+      if (u > 0.78 && !w.slapped) {
+        w.slapped = true;
+        waterBurst(this.spray, this.mist, { x: w.obj.position.x - cx * 2.1, y: SEA_LEVEL + 0.14, z: w.obj.position.z - sz * 2.1, count: 44, radius: 0.25, up: [0.9, 1.8], out: [0.3, 0.85], size: 0.085 });
       }
       if (u >= 1) {
         w.t = -1;

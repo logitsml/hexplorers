@@ -671,7 +671,7 @@ export class World {
       if (gen !== this.boardGen) return;
     }
     if (this.ext && state.ext.oil) this.disasters = new this.ext.Disasters(this, state);
-    this.wildlife = new Wildlife(board, sdf, this.particles.smoke, { x: this.islandCentre.x, z: this.islandCentre.z, radius: this.islandRadius });
+    this.wildlife = new Wildlife(board, sdf, this.particles.spray, { x: this.islandCentre.x, z: this.islandCentre.z, radius: this.islandRadius });
     this.wildlife.riseOf = (hex) => this.effects.riseValues[hex] ?? 0;
     this.boardGroup.add(this.wildlife.group);
     this.paintRiverPlumes();
@@ -974,9 +974,13 @@ export class World {
         for (const m of this.life) m.update(dt, t);
         this.wildlife?.update(dt, t);
         this.fireflies(dt, night);
+        this.pollen(dt, night);
         this.rainMist(dt);
       }
-      if (this.wildlife) this.wildlife.daylight.value = 1 - night;
+      if (this.wildlife) {
+        this.wildlife.daylight.value = 1 - night;
+        this.wildlife.rain = this.weather.rain.value;
+      }
       for (const p of this.pools) p.update(dt);
     }
     for (const fn of this.frameHandlers) fn(dt, t);
@@ -1058,6 +1062,7 @@ export class World {
   }
 
   private fireflyTiles: { set: TileSet; list: TileSet['tiles'] } | null = null;
+  private pollenTimer = 0;
   private rainMistTimer = 0;
 
   /** Soft downwind mist puffs skimming mountain slopes and coastlines in heavy rain. */
@@ -1086,9 +1091,9 @@ export class World {
     });
   }
 
-  /** Fireflies drift over forests and meadows at night. */
+  /** Fireflies drift over forests and meadows at night (sheltered during heavy rain). */
   private fireflies(dt: number, night: number) {
-    if (night < 0.4 || !this.tiles) return;
+    if (night < 0.4 || this.weather.rain.value > 0.45 || !this.tiles) return;
     this.fireflyTimer -= dt;
     if (this.fireflyTimer > 0) return;
     this.fireflyTimer = 0.12 / night;
@@ -1107,15 +1112,48 @@ export class World {
       x: t.hex.x + x,
       y: t.shape.height(x, z) + rise + 0.08 + Math.random() * 0.2,
       z: t.hex.z + z,
-      vx: (Math.random() - 0.5) * 0.06,
+      vx: (Math.random() - 0.5) * 0.06 + WIND.x * 0.015,
       vy: (Math.random() - 0.3) * 0.04,
-      vz: (Math.random() - 0.5) * 0.06,
+      vz: (Math.random() - 0.5) * 0.06 + WIND.y * 0.015,
       life: 2.5 + Math.random() * 2,
       size: 0.022,
       grow: 1,
-      color: '#d9ff7a',
+      color: Math.random() < 0.72 ? '#e6ff85' : '#ffd86a',
       fadeIn: 0.3,
       drag: 0.2,
+    });
+  }
+
+  /** Sunlit pollen and dandelion motes drifting gently over dry daytime meadows and fields. */
+  private pollen(dt: number, night: number) {
+    if (night > 0.25 || this.weather.rain.value > 0.12 || !this.tiles) return;
+    this.pollenTimer -= dt;
+    if (this.pollenTimer > 0) return;
+    this.pollenTimer = 0.36;
+    if (this.fireflyTiles?.set !== this.tiles)
+      this.fireflyTiles = { set: this.tiles, list: this.tiles.tiles.filter((x) => x.shape.terrain === 'forest' || x.shape.terrain === 'pasture' || x.shape.terrain === 'fields') };
+    const tiles = this.fireflyTiles.list;
+    if (!tiles.length) return;
+    const t = tiles[Math.floor(Math.random() * tiles.length)];
+    const rise = this.effects.riseValues[t.hex.id] ?? 0;
+    if (rise < -0.05) return;
+    const a = Math.random() * Math.PI * 2;
+    const r = 0.22 + Math.random() * 0.55;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    this.particles.sparkle.emit({
+      x: t.hex.x + x,
+      y: t.shape.height(x, z) + rise + 0.08 + Math.random() * 0.28,
+      z: t.hex.z + z,
+      vx: WIND.x * 0.065 * windStrength.value + (Math.random() - 0.5) * 0.025,
+      vy: 0.012 + Math.random() * 0.02,
+      vz: WIND.y * 0.065 * windStrength.value + (Math.random() - 0.5) * 0.025,
+      life: 3.2 + Math.random() * 1.8,
+      size: 0.013,
+      grow: 0.85,
+      color: '#fff4cf',
+      alpha: 0.42 * (1 - night * 3.5),
+      fadeIn: 0.35,
+      drag: 0.25,
     });
   }
 

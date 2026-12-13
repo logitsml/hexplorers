@@ -17,6 +17,7 @@ import { onPad } from '../wellSite';
 import type { LifeContext, LifeModule } from './common';
 import { release } from '../release';
 import { instancedMesh } from '../instancing';
+import { WIND } from '../../env/wind';
 
 const C = (h: string) => new THREE.Color(h);
 /** Sheep are modelled at life-like proportions and enlarged to read clearly (and look cuddly) on the board. */
@@ -485,6 +486,11 @@ export class PastureLife implements LifeModule {
       } else if (s.state === 'graze') {
         speed = s.speed * 0.12 * (0.5 + 0.5 * Math.sin((t + s.phase) * 0.6));
         yaw = Math.sin((t + s.phase) * 0.23) * 0.25;
+      } else if (s.state === 'look' && this.ctx.effects.rain.value > 0.4 && this.ctx.effects.night.value <= 0.55) {
+        // Huddled in rain, sheep turn their woolly backs into the wind.
+        const downwind = Math.atan2(WIND.y, WIND.x) + ((s.phase % 1) - 0.5) * 0.55;
+        const diff = Math.atan2(Math.sin(downwind - s.heading), Math.cos(downwind - s.heading));
+        yaw = THREE.MathUtils.clamp(diff * 1.4, -0.7, 0.7);
       }
       // Turning away from an obstacle: a gradual pivot on the spot, shuffling round.
       if (s.turnLeft !== 0) {
@@ -530,31 +536,41 @@ export class PastureLife implements LifeModule {
       const bob = stride * Math.abs(Math.sin(s.gait)) * 0.005;
       if (speed > 0 || Number.isNaN(s.ground)) s.ground = s.tile.shape.height(s.x, s.z);
       const ground = s.ground;
-      const hopY = s.hop > 0 ? Math.sin((1 - s.hop) * Math.PI) * 0.07 : 0;
+      // Occasional playful lamb hops in fair daytime weather.
+      if (s.lamb && s.hop <= 0 && s.state !== 'rest' && this.ctx.effects.night.value < 0.4 && this.ctx.effects.rain.value < 0.3 && s.rnd.next() < dt * 0.05) {
+        s.hop = 0.72;
+      }
+      const hopY = s.hop > 0 ? Math.sin((1 - s.hop) * Math.PI) * 0.065 : 0;
       if (s.hop > 0) s.hop = Math.max(0, s.hop - dt * 2.2);
+      // Align sheep gently to terrain hillside pitch so they never float on slopes.
+      const hx = Math.cos(s.heading) * 0.035, hz = Math.sin(s.heading) * 0.035;
+      const slopePitch = Math.atan2(s.tile.shape.height(s.x + hx, s.z + hz) - s.tile.shape.height(s.x - hx, s.z - hz), 0.07);
       s.root.position.set(s.tile.hex.x + s.x, ground - 0.003 + bob + hopY - s.lie * 0.022 * k * SHEEP_SCALE, s.tile.hex.z + s.z);
-      s.root.rotation.y = -s.heading;
-      s.root.rotation.x = Math.sin(s.gait) * 0.04 * stride;
+      s.root.rotation.set(Math.sin(s.gait) * 0.04 * stride, -s.heading, THREE.MathUtils.clamp(slopePitch, -0.35, 0.35), 'YXZ');
       // The flock wears tracks through the grass where it walks, and flattens it where it lies.
       if (speed > 0.005 || s.lie > 0.5) this.ctx.effects.trail.stamp(s.tile.hex.x + s.x, s.tile.hex.z + s.z, 0.05 * k, dt * (s.lie > 0.5 ? 0.35 : speed * 3));
-      // Head: graze (down, nibbling), look and rest (up, turning), walk (nodding with the step).
-      // The pose is a target the head moves toward, so switching state lifts or lowers it
-      // smoothly instead of snapping.
+      // Head: nibble bursts alternating with brief chewing pauses when grazing; saccadic attentive
+      // glances when looking or resting; steady nodding when walking.
       let pitch: number, lift: number, turn: number;
       if (s.state === 'graze') {
-        pitch = -0.95 + Math.sin((t + s.phase) * 6) * 0.08;
-        lift = 0.064 * k;
+        const chewCycle = Math.sin((t + s.phase) * 0.65);
+        const nibbling = chewCycle > -0.25;
+        pitch = nibbling ? -0.95 + Math.sin((t + s.phase) * 6.5) * 0.08 : -0.38 + Math.sin((t + s.phase) * 4.2) * 0.04;
+        lift = (nibbling ? 0.064 : 0.069) * k;
         turn = Math.sin((t + s.phase) * 0.7) * 0.25;
       } else if (s.state === 'look' || s.state === 'rest') {
         pitch = 0.18 - s.lie * 0.1;
         lift = 0.074 * k;
-        turn = Math.sin((t + s.phase) * (s.state === 'rest' ? 0.4 : 1.3)) * 0.7;
+        // Saccadic step-and-hold glances rather than metronomic sinusoidal head-swaying.
+        const glanceStep = Math.floor((t + s.phase) * (s.state === 'rest' ? 0.25 : 0.65));
+        const glanceHash = Math.sin(glanceStep * 12.9898 + s.phase * 7.1) * 43758.5453;
+        turn = ((glanceHash - Math.floor(glanceHash)) * 2 - 1) * (s.state === 'rest' ? 0.45 : 0.72);
       } else {
         pitch = 0.06 + Math.sin(s.gait * 2) * 0.06;
         lift = 0.071 * k;
         turn = 0;
       }
-      const ease = follow(dt, 7);
+      const ease = follow(dt, s.state === 'look' ? 11 : 7);
       s.head.rotation.z += (pitch - s.head.rotation.z) * ease;
       s.head.position.y += (lift - s.head.position.y) * ease;
       s.head.rotation.y += (turn - s.head.rotation.y) * ease;
@@ -579,7 +595,8 @@ export class PastureLife implements LifeModule {
   private crowded(s: Sheep, x: number, z: number) {
     for (const o of this.sheep) {
       if (o === s || o.tile !== s.tile) continue;
-      if ((o.x - x) ** 2 + (o.z - z) ** 2 < 0.09 ** 2 && (o.x - x) * Math.cos(s.heading) + (o.z - z) * Math.sin(s.heading) < 0) return true;
+      // Positive dot product means the other sheep is ahead of us (blocking our path, not behind).
+      if ((o.x - x) ** 2 + (o.z - z) ** 2 < 0.09 ** 2 && (o.x - x) * Math.cos(s.heading) + (o.z - z) * Math.sin(s.heading) > 0) return true;
     }
     return false;
   }

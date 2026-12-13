@@ -13,13 +13,14 @@ import type { SeaLift } from './seaLift';
 import { MeshBuilder, compose, smoothSphere } from './geom';
 import { headlandReach, type HeadlandSpec } from './headland';
 import { Rand } from '../util/noise';
-import { Fn, attribute, cameraPosition, clamp, dot, float, int, max, normalize, normalWorld, positionLocal, positionGeometry, positionWorld, pow, uniformArray, uniform, vec2, vec3, vec4, mix, smoothstep, vertexColor, mx_noise_float, texture, uv } from 'three/tsl';
+import { Fn, attribute, cameraPosition, clamp, dot, float, int, max, normalize, normalWorld, positionLocal, positionGeometry, positionWorld, pow, sin, uniformArray, uniform, vec2, vec3, vec4, mix, smoothstep, vertexColor, mx_noise_float, texture, uv } from 'three/tsl';
 import type { Animator } from '../util/tween';
 import { ease } from '../util/tween';
 import { release } from './release';
 import { piecesBright } from './pieces';
 import { globalSunDir, globalSunTint, weatherWet } from './materials';
 import { cloudShadeHere } from '../env/clouds';
+import { WIND, windStrength, windTravel } from '../env/wind';
 import { instancedMesh } from './instancing';
 
 const C = (h: string) => new THREE.Color(h);
@@ -626,6 +627,19 @@ function harbourParts(): HarbourParts {
     const back = pow(max(dot(view, sDir.negate().add(normalWorld.mul(0.3)).normalize()), 0), 2.6);
     return sailAlbedo.mul(globalSunTint).mul(back.mul(0.4).add(0.05)).mul(cloudShadeHere);
   })();
+  // Live breeze billowing in the gaff sail belly and crisp flutter in the masthead pennant,
+  // pinned cleanly at the mast luff (x ≈ 0.0525).
+  sailMat.positionNode = Fn(() => {
+    const p = positionLocal.toVar();
+    const aft = max(float(0), float(0.0525).sub(p.x));
+    const loose = smoothstep(0.005, 0.08, aft);
+    const pennant = smoothstep(0.275, 0.286, p.y);
+    const billow = sin(windTravel.mul(2.1).add(positionWorld.x.mul(1.7)).add(positionWorld.z.mul(1.3)).add(p.y.mul(11))).mul(0.5).add(0.5);
+    const flutter = sin(windTravel.mul(7.5).add(aft.mul(75)).add(positionWorld.x.mul(5)));
+    const push = billow.mul(0.011).add(flutter.mul(pennant.mul(0.007).add(0.0018))).mul(loose).mul(windStrength);
+    p.z.addAssign(push);
+    return p;
+  })();
   // A boat sailing in from open water fades in as it comes (and out as it puts out to sea):
   // dissolved a pixel at a time, which the temporal anti-aliasing blends into a fade, so the
   // boats stay opaque, sorted and shadowed like every other piece.
@@ -729,6 +743,8 @@ export class Harbours {
   camera: THREE.Camera | null = null;
   /** Set by the board view: how far a flood lifts the sea (see seaLift.ts), which the moored boats ride. */
   lift: SeaLift | null = null;
+  /** Optional wake/bow-spray hook called while a harbour boat sails out on a trade. */
+  onSailWake: ((x: number, z: number) => void) | null = null;
   /** Each port intersection's flight of stairs (its slot in the shared stair state). */
   private stairOf = new Map<number, number>();
   private night = 0;
@@ -1033,6 +1049,7 @@ export class Harbours {
       }
     });
     if (mesh) mesh.instanceMatrix.needsUpdate = true;
+    const gust = 0.78 + 0.45 * windStrength.value;
     for (const [i, b] of this.boats.entries()) {
       // Sailing in from open water to its mooring during construction.
       const away = b.arrive >= 1 ? 0 : 1 - ease.outCubic(b.arrive);
@@ -1041,12 +1058,22 @@ export class Harbours {
       const turn = b.trip > 0 ? THREE.MathUtils.smoothstep(b.trip, 0.38, 0.54) * Math.PI - THREE.MathUtils.smoothstep(b.trip, 0.9, 1) * Math.PI : 0;
       b.obj.visible = b.arrive > 0;
       this.parts.boatValues[i] = b.arrive >= 1 ? 1 : THREE.MathUtils.smoothstep(b.arrive, 0, 0.3);
-      b.obj.position.x = b.x + b.ox * (5 * away + 1.6 * trip);
-      b.obj.position.z = b.z + b.oz * (5 * away + 1.6 * trip);
-      b.obj.position.y = b.baseY + Math.sin(t * 1.3 + b.phase) * 0.012 + (this.lift?.(b.obj.position.x, b.obj.position.z) ?? 0);
-      b.obj.rotation.z = Math.sin(t * 1.1 + b.phase) * 0.05 * (1 + trip);
-      b.obj.rotation.x = Math.sin(t * 0.9 + b.phase * 1.3) * 0.035;
-      b.obj.rotation.y = b.yaw + turn + Math.sin(t * 0.3 + b.phase) * 0.06;
+      const bx = b.x + b.ox * (5 * away + 1.6 * trip);
+      const bz = b.z + b.oz * (5 * away + 1.6 * trip);
+      // Coherent harbour swell phase linked to world position along the wind axis.
+      const wavePh = t * 1.45 - (bx * WIND.x + bz * WIND.y) * 1.15 + b.phase * 0.25;
+      const yawNow = b.yaw + turn + Math.sin(t * 0.35 + b.phase) * 0.055;
+      const crossWind = Math.sin(yawNow) * WIND.x + Math.cos(yawNow) * WIND.y;
+      const heel = crossWind * 0.06 * windStrength.value * (0.45 + 0.9 * trip);
+      b.obj.position.x = bx;
+      b.obj.position.z = bz;
+      b.obj.position.y = b.baseY + Math.sin(wavePh) * 0.014 * gust + (this.lift?.(bx, bz) ?? 0);
+      b.obj.rotation.z = Math.cos(wavePh) * 0.048 * gust * (1 + trip * 0.6);
+      b.obj.rotation.x = Math.sin(wavePh * 0.8 + b.phase) * 0.04 * gust + heel;
+      b.obj.rotation.y = yawNow;
+      if (b.trip > 0.05 && b.trip < 0.92 && this.onSailWake && Math.random() < dt * 7) {
+        this.onSailWake(bx, bz);
+      }
     }
   }
 

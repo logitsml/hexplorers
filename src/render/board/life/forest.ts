@@ -14,6 +14,8 @@ import { ease } from '../../util/tween';
 import { WIND, WIND_ANGLE, windAt } from '../../env/wind';
 
 
+const _weedPos = new THREE.Vector3();
+
 function makeTumbleweed(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const r = new Rand(9);
@@ -58,7 +60,7 @@ export class ForestLife implements LifeModule {
 
   update(dt: number) {
     const d = this.decor();
-    // Ambient leaves drifting down from broadleaf trees.
+    // Ambient leaves drifting down from broadleaf trees: gusts shake loose small seasonal flurries.
     this.leafTimer -= dt;
     if (d && this.leafTimer <= 0 && d.trees.length) {
       this.leafTimer = 0.35 + Math.random() * 0.5;
@@ -66,21 +68,28 @@ export class ForestLife implements LifeModule {
       const tree = (leafy.length ? leafy : d.trees)[Math.floor(Math.random() * (leafy.length || d.trees.length))];
       // (Not from a tree that is down, or gone for a building.)
       if (!tree.cleared && !tree.felled && (this.ctx.effects.riseValues[tree.hex] ?? 0) > -0.05 && this.ctx.effects.get(tree.hex).y < 0.5) {
-        this.ctx.particles.leaves.emit({
-          x: tree.x + (Math.random() - 0.5) * 0.12,
-          y: tree.y + 0.28 * tree.scale,
-          z: tree.z + (Math.random() - 0.5) * 0.12,
-          vx: (Math.random() - 0.5) * 0.04,
-          vy: -0.05,
-          vz: (Math.random() - 0.5) * 0.04,
-          life: 4 + Math.random() * 2,
-          size: 0.018,
-          color: Math.random() < 0.5 ? '#8fbf45' : '#d9b84a',
-          spin: 3 + Math.random() * 3,
-          drag: 0.4,
-          gravity: 0.01,
-          fadeIn: 0.1,
-        });
+        const w = windAt(tree.x, tree.z);
+        const flurry = w > 1.05 ? 2 + Math.floor(Math.random() * 3) : 1;
+        const autumn = Math.min(1, Math.max(0, this.ctx.effects.season.value));
+        for (let k = 0; k < flurry; k++) {
+          const goldChance = 0.35 + autumn * 0.5;
+          const col = Math.random() < goldChance ? (Math.random() < autumn * 0.45 ? '#cf7e36' : '#d9b84a') : '#8fbf45';
+          this.ctx.particles.leaves.emit({
+            x: tree.x + (Math.random() - 0.5) * 0.14,
+            y: tree.y + (0.24 + Math.random() * 0.08) * tree.scale,
+            z: tree.z + (Math.random() - 0.5) * 0.14,
+            vx: WIND.x * 0.055 * w + (Math.random() - 0.5) * 0.04,
+            vy: -0.045 - Math.random() * 0.015,
+            vz: WIND.y * 0.055 * w + (Math.random() - 0.5) * 0.04,
+            life: 4 + Math.random() * 2,
+            size: 0.017 + Math.random() * 0.004,
+            color: col,
+            spin: 3 + Math.random() * 3,
+            drag: 0.4,
+            gravity: 0.01,
+            fadeIn: 0.1,
+          });
+        }
       }
     }
     // Desert: wisps of sand and a tumbleweed now and then.
@@ -120,7 +129,7 @@ export class ForestLife implements LifeModule {
             w.mesh.visible = true;
           }
         } else {
-          const p = w.from.clone().lerp(w.to, w.t);
+          const p = _weedPos.lerpVectors(w.from, w.to, w.t);
           w.t += dt * 0.12 * windAt(p.x, p.z) * 1.3;
           const lx = p.x - this.desert.hex.x, lz = p.z - this.desert.hex.z;
           const bounce = Math.abs(Math.sin(w.t * 30)) * 0.02;

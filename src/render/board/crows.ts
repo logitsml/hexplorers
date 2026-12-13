@@ -5,8 +5,9 @@
 import * as THREE from 'three/webgpu';
 import { MeshBuilder, compose, smoothSphere } from './geom';
 import { DETAIL_LAYER } from './layout';
-import { follow } from '../util/angle';
+import { easeAngle, follow } from '../util/angle';
 import { instancedMesh } from './instancing';
+import { WIND, windStrength } from '../env/wind';
 
 const COUNT = 5;
 const C = (h: string) => new THREE.Color(h);
@@ -60,7 +61,17 @@ interface Crow {
   /** Seconds of flapping left, then of gliding. */
   flap: number;
   glide: number;
+  /** Continuous integrated wingbeat phase (no snap on glide->flap transitions). */
+  beat: number;
+  amp: number;
   wing: number;
+  px: number;
+  py: number;
+  pz: number;
+  yaw: number;
+  pitch: number;
+  bank: number;
+  inited: boolean;
 }
 
 const _m = new THREE.Matrix4();
@@ -83,6 +94,8 @@ export class Crows {
   private presence = 0;
   /** The way they come in from (and go off to). */
   private from = new THREE.Vector3(1, 0, 0);
+  /** Brief excited burst when the robber blocks a roll. */
+  private alarm = 0;
 
   constructor() {
     const p = parts();
@@ -104,7 +117,16 @@ export class Crows {
         phase: Math.random() * 6,
         flap: Math.random() * 1.5,
         glide: 0,
+        beat: Math.random() * 6,
+        amp: 0.5,
         wing: 0,
+        px: 0,
+        py: 0,
+        pz: 0,
+        yaw: 0,
+        pitch: 0,
+        bank: 0,
+        inited: false,
       });
     }
   }
@@ -139,13 +161,21 @@ export class Crows {
       this.centre.copy(at);
       const a = Math.random() * Math.PI * 2;
       this.from.set(Math.cos(a), 0, Math.sin(a));
+      for (const c of this.crows) c.inited = false;
     }
     this.target.copy(at);
     this.wanted = true;
   }
 
+  /** Startle the murder (when the robber blocks a roll): quick flapping climb before resettling. */
+  startle() {
+    this.alarm = 1;
+    for (const c of this.crows) c.flap = Math.max(c.flap, 1.2 + Math.random() * 0.9);
+  }
+
   update(dt: number, t: number) {
     this.presence = this.wanted ? Math.min(1, this.presence + dt / 2.2) : Math.max(0, this.presence - dt / 1.8);
+    this.alarm = Math.max(0, this.alarm - dt * 0.55);
     const shown = this.presence > 0.001;
     this.bodies.count = shown ? COUNT : 0;
     this.wings.count = shown ? COUNT * 2 : 0;
@@ -153,32 +183,60 @@ export class Crows {
     this.centre.lerp(this.target, follow(dt, 0.9));
     // Eased in and out: far off and high up, then round the hex.
     const k = this.presence * this.presence * (3 - 2 * this.presence);
+    const windOffX = WIND.x * Math.sin(t * 0.35) * 0.06 * windStrength.value;
+    const windOffZ = WIND.y * Math.sin(t * 0.35) * 0.06 * windStrength.value;
     this.crows.forEach((c, i) => {
-      c.angle += c.speed * dt / Math.max(0.2, c.radius) * 0.35;
+      const surge = 1 + this.alarm * 0.7;
+      c.angle += ((c.speed * surge * dt) / Math.max(0.2, c.radius)) * 0.35;
       if (c.flap > 0) {
         c.flap -= dt;
-        if (c.flap <= 0) c.glide = 1.2 + Math.random() * 2.2;
-      } else if ((c.glide -= dt) <= 0) c.flap = 0.6 + Math.random() * 1.2;
-      // Wings beat while flapping and settle into a shallow glide otherwise.
-      const want = c.flap > 0 ? Math.sin(t * 13 + c.phase) * 0.75 : 0.12 + Math.sin(t * 1.7 + c.phase) * 0.05;
-      c.wing += (want - c.wing) * follow(dt, c.flap > 0 ? 30 : 6);
-      const r = c.radius * (1 + Math.sin(t * 0.37 + c.phase) * 0.15);
+        if (c.flap <= 0) c.glide = 1.6 + Math.random() * 2.4;
+      } else if ((c.glide -= dt) <= 0) c.flap = 0.65 + Math.random() * 1.1;
+      const activelyFlapping = c.flap > 0 || this.presence < 0.85 || !this.wanted;
+      c.amp += ((activelyFlapping ? 1 : 0) - c.amp) * follow(dt, activelyFlapping ? 8 : 3.5);
+      // Integrated beat phase: smooth deceleration into glides with zero phase jump.
+      c.beat += dt * (12.5 + this.alarm * 4) * (0.2 + 0.8 * c.amp);
+      const stroke = Math.sin(c.beat) - Math.sin(c.beat * 2) * 0.18;
+      c.wing = stroke * 0.78 * c.amp + (0.14 + Math.sin(t * 1.6 + c.phase) * 0.04) * (1 - c.amp);
+      const r = c.radius * (1 + Math.sin(t * 0.37 + c.phase) * 0.15 + this.alarm * 0.25);
       const dir = Math.sign(c.speed);
-      const cx = this.centre.x + Math.cos(c.angle) * r, cz = this.centre.z + Math.sin(c.angle) * r;
-      const cy = this.centre.y + c.height + Math.sin(t * 0.9 + c.phase) * 0.06;
-      // From afar: out along `from`, and higher.
+      const cx = this.centre.x + windOffX + Math.cos(c.angle) * r, cz = this.centre.z + windOffZ + Math.sin(c.angle) * r;
+      const bodyBob = -stroke * 0.008 * c.amp;
+      const cy = this.centre.y + c.height + this.alarm * 0.16 + Math.sin(t * 0.9 + c.phase) * 0.06 + bodyBob;
       const far = (1 - k) * (5 + i * 0.4);
-      _p.set(cx + this.from.x * far, cy + (1 - k) * 2.5, cz + this.from.z * far);
-      // Heading along the circle, banked into the turn.
-      const heading = c.angle + (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-      _e.set(-0.42 * dir, -heading, 0, 'YXZ');
+      const nx = cx + this.from.x * far;
+      const ny = cy + (1 - k) * 2.5;
+      const nz = cz + this.from.z * far;
+      if (!c.inited) {
+        c.px = nx;
+        c.py = ny;
+        c.pz = nz;
+        c.yaw = Math.atan2(-this.from.z, -this.from.x);
+        c.pitch = -0.2;
+        c.bank = 0;
+        c.inited = true;
+      }
+      const vx = dt > 1e-4 ? (nx - c.px) / dt : 0;
+      const vy = dt > 1e-4 ? (ny - c.py) / dt : 0;
+      const vz = dt > 1e-4 ? (nz - c.pz) / dt : 0;
+      c.px = nx;
+      c.py = ny;
+      c.pz = nz;
+      const horiz = Math.hypot(vx, vz);
+      if (horiz > 0.01) {
+        const wantYaw = Math.atan2(vz, vx);
+        c.yaw = easeAngle(c.yaw, wantYaw, follow(dt, 9));
+        const wantPitch = THREE.MathUtils.clamp(Math.atan2(vy, horiz), -0.45, 0.45);
+        c.pitch += (wantPitch - c.pitch) * follow(dt, 6);
+      }
+      const wantBank = -0.4 * dir * k;
+      c.bank += (wantBank - c.bank) * follow(dt, 5);
+      _p.set(nx, ny, nz);
+      _e.set(c.bank, -c.yaw, c.pitch, 'YXZ');
       _q.setFromEuler(_e);
-      // (Birds are drawn about twice life against the people, so they read in flight: see
-      // life/pasture.ts on sizes.)
       const size = 0.62 * Math.min(1, this.presence * 4);
       this.bodies.setMatrixAt(i, _m.compose(_p, _q, _s.setScalar(size)));
       for (const side of [1, -1]) {
-        // The right wing as modelled; the left turned over onto the other side.
         _w.makeRotationX(side > 0 ? -c.wing : Math.PI + c.wing);
         _w.setPosition(0.004, 0.004, 0);
         this.wings.setMatrixAt(i * 2 + (side > 0 ? 0 : 1), _w.premultiply(_m));

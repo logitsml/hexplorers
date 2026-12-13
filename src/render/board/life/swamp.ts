@@ -16,6 +16,7 @@ import { Parts, clearOfPieces, stillProps } from './props';
 import { segDist } from '../layout';
 
 const C = (h: string) => new THREE.Color(h);
+const _heronTip = new THREE.Vector3();
 
 /** A grey heron's body, legs and wings (the neck and head are separate, to strike), about 0.09 tall. */
 function makeHeron(): THREE.BufferGeometry {
@@ -73,6 +74,7 @@ interface Marsh {
   wet: { x: number; z: number; y: number }[];
   margins: { x: number; z: number; y: number }[];
   strike: number;
+  splashed: boolean;
   next: number;
   stir: number;
   mistTimer: number;
@@ -169,7 +171,7 @@ export class SwampLife implements LifeModule {
       group.add(heron);
       this.parts.add(heronGeo, body, t.hex.id, true);
       this.parts.add(neckGeo, neck, t.hex.id);
-      this.marshes.push({ tile: t, heron, neck, wet, margins, strike: 0, next: rnd.range(3, 9), stir: 0, mistTimer: rnd.range(0, 1), gasTimer: rnd.range(1, 4), flyTimer: 0, rnd });
+      this.marshes.push({ tile: t, heron, neck, wet, margins, strike: 0, splashed: false, next: rnd.range(3, 9), stir: 0, mistTimer: rnd.range(0, 1), gasTimer: rnd.range(1, 4), flyTimer: 0, rnd });
     }
   }
 
@@ -243,27 +245,40 @@ export class SwampLife implements LifeModule {
       const lift = Math.max(0, rise);
       const ox = m.tile.hex.x, oz = m.tile.hex.z;
       m.stir = Math.max(0, m.stir - dt * 0.4);
-      // The heron waits, neck drawn back, then darts its bill into the water and recovers.
-      if ((m.next -= dt) <= 0 && m.strike <= 0) {
+      // The heron waits, stalks slowly, darts its bill into the water once per strike, and tucks at night.
+      if ((m.next -= dt) <= 0 && m.strike <= 0 && night < 0.65) {
         m.strike = 1;
+        m.splashed = false;
         m.next = m.rnd.range(5, 14);
       }
+      let targetNeckZ: number;
+      let targetNeckY = m.neck.rotation.y;
+      let targetNeckX = 0.02;
       if (m.strike > 0) {
-        m.strike = Math.max(0, m.strike - dt * 1.4);
+        m.strike = Math.max(0, m.strike - dt * 1.35);
         const u = 1 - m.strike;
-        const dart = u < 0.18 ? u / 0.18 : u < 0.4 ? 1 : Math.max(0, 1 - (u - 0.4) / 0.6);
-        m.neck.rotation.z = -1.25 * dart;
-        m.neck.position.x = 0.02 + dart * 0.008;
-        if (u > 0.17 && u < 0.2) {
-          const tip = new THREE.Vector3(0.05, 0.0, 0).applyMatrix4(m.heron.matrixWorld);
+        // 3-phase hunt: brief tense pull-back -> crisp strike -> slight head toss -> recover.
+        const dart = u < 0.12 ? -0.18 * (u / 0.12) : u < 0.24 ? -0.18 + 1.18 * ((u - 0.12) / 0.12) : u < 0.42 ? 1 : Math.max(0, 1 - (u - 0.42) / 0.58);
+        targetNeckZ = -1.25 * dart;
+        targetNeckX = 0.02 + Math.max(0, dart) * 0.008;
+        if (u >= 0.22 && !m.splashed) {
+          m.splashed = true;
+          _heronTip.set(0.05, 0.0, 0).applyMatrix4(m.heron.matrixWorld);
           for (let i = 0; i < 6; i++)
-            particles.spray.emit({ x: tip.x, y: m.heron.position.y + 0.006, z: tip.z, vx: (Math.random() - 0.5) * 0.12, vy: 0.12 + Math.random() * 0.1, vz: (Math.random() - 0.5) * 0.12, life: 0.6, size: 0.006, color: '#eef6f9', alpha: 0.8, gravity: 1.8, drag: 0.3, floor: m.heron.position.y });
+            particles.spray.emit({ x: _heronTip.x, y: m.heron.position.y + 0.006, z: _heronTip.z, vx: (Math.random() - 0.5) * 0.12, vy: 0.12 + Math.random() * 0.1, vz: (Math.random() - 0.5) * 0.12, life: 0.6, size: 0.006, color: '#eef6f9', alpha: 0.8, gravity: 1.8, drag: 0.3, floor: m.heron.position.y });
         }
+      } else if (night >= 0.65) {
+        // Roosting at night: neck tucked peacefully back.
+        targetNeckZ = 0.32;
+        targetNeckY = 0;
       } else {
-        // A slow sway of the head while it watches.
-        m.neck.rotation.z = Math.sin(t * 0.6 + id) * 0.06;
-        m.neck.rotation.y = Math.sin(t * 0.23 + id * 2) * 0.35;
+        targetNeckZ = Math.sin(t * 0.6 + id) * 0.06;
+        targetNeckY = Math.sin(t * 0.23 + id * 2) * 0.35;
       }
+      const nk = Math.min(1, dt * (m.strike > 0 ? 22 : 5));
+      m.neck.rotation.z += (targetNeckZ - m.neck.rotation.z) * nk;
+      m.neck.rotation.y += (targetNeckY - m.neck.rotation.y) * Math.min(1, dt * 4);
+      m.neck.position.x += (targetNeckX - m.neck.position.x) * nk;
       // Low mist drifts off the pools: more by night and in the rain, rolling out when stirred.
       // (By day too: a thin, low sheet that hangs over the pools and names the place from the table.)
       const misty = 0.9 + night * 0.5 + effects.wet.value * 0.5 + m.stir * 3;
@@ -283,8 +298,8 @@ export class SwampLife implements LifeModule {
         for (let i = 0; i < 3; i++)
           particles.spray.emit({ x: ox + p.x + (Math.random() - 0.5) * 0.01, y: p.y + lift, z: oz + p.z + (Math.random() - 0.5) * 0.01, vx: 0, vy: 0.05 + Math.random() * 0.05, vz: 0, life: 0.35, size: 0.005, color: '#dfe6da', alpha: 0.7, gravity: 0.6, drag: 0.5 });
       }
-      // Fireflies over the reeds at night: the swamp is where they gather most.
-      if (night > 0.3 && m.margins.length) {
+      // Fireflies over the reeds at night (sheltered during heavy rain): the swamp is where they gather most.
+      if (night > 0.3 && effects.rain.value < 0.45 && m.margins.length) {
         m.flyTimer -= dt;
         while (m.flyTimer <= 0) {
           m.flyTimer += 0.045 / night;
@@ -304,6 +319,7 @@ export class SwampLife implements LifeModule {
     if (!m) return;
     m.stir = 1;
     m.strike = 1;
+    m.splashed = false;
     m.next = 8;
     const ox = m.tile.hex.x, oz = m.tile.hex.z;
     for (const p of m.wet.slice(0, 10))

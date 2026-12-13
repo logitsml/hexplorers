@@ -4,7 +4,7 @@
 
 import * as THREE from 'three/webgpu';
 import { keepNormals } from '../util/mrt';
-import { Fn, attribute, positionLocal, positionGeometry, positionWorld, sin, abs, atan, float, vec3, vec4, time, mix, smoothstep, uniform } from 'three/tsl';
+import { Fn, attribute, positionLocal, positionGeometry, positionWorld, sin, abs, atan, dot, float, max, normalize, vec2, vec3, vec4, time, mix, smoothstep, uniform } from 'three/tsl';
 import type { Board } from '../../engine';
 import { lookOf } from '../board/looks';
 import { easeAngle, follow } from '../util/angle';
@@ -13,6 +13,8 @@ import { MeshBuilder, compose, smoothSphere } from '../board/geom';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ParticleSystem } from '../fx/particles';
 import { instancedMesh } from '../board/instancing';
+import { WIND, windStrength } from './wind';
+import { globalSunDir } from '../board/materials';
 
 const C = (h: string) => new THREE.Color(h);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -71,7 +73,9 @@ interface Gull {
   cx: number;
   cz: number;
   r: number;
+  ecc: number;
   h: number;
+  yOff: number;
   speed: number;
   angle: number;
   phase: number;
@@ -79,6 +83,13 @@ interface Gull {
   /** Wingbeat phase and strength (eased, so a gull settles into a glide instead of freezing). */
   beat: number;
   amp: number;
+  /** Previous world position for velocity-aligned pitch & turn banking. */
+  px: number;
+  py: number;
+  pz: number;
+  yaw: number;
+  pitch: number;
+  bank: number;
 }
 
 // ------------------------------------------------------------------- fish
@@ -204,6 +215,10 @@ interface Fish {
   oy: number;
   phase: number;
   jump: number;
+  jumpPeak: number;
+  /** Horizontal travel accumulated during a leap, blended smoothly back so the fish never snaps backward on entry. */
+  leapX: number;
+  leapZ: number;
   /** Smoothed heading (radians), so turns are gradual. */
   yaw: number;
 }
@@ -212,6 +227,7 @@ interface School {
   /** Parameter along the shoreline loop. */
   t: number;
   speed: number;
+  phase: number;
   loop: { x: number; z: number }[];
   dir: number;
 }
@@ -240,50 +256,61 @@ function materials() {
   const flapAttr = attribute<'vec2'>('aFlap', 'vec2');
   const flapN = flapAttr.x;
   const ampN = flapAttr.y;
-  // Wings hinge at the shoulder: the whole wing swings through the beat and the outer half
-  // lags behind it, so the tips whip; gliding holds a shallow dihedral.
+  // Wings hinge at the shoulder with a realistic gull M-arch when gliding and an asymmetric
+  // power downstroke / quick recovery upstroke with outer-tip whip when flapping.
+  // (Y-only displacement preserves Three.js instanced transforms.)
   gullMat.positionNode = Fn(() => {
     const p = positionLocal;
     const span = abs(positionGeometry.z);
     const wing = smoothstep(0.006, 0.012, span);
     const outer = smoothstep(0.035, 0.083, span);
-    const angle = sin(flapN).mul(0.7).mul(ampN).add(ampN.oneMinus().mul(0.12)).add(sin(flapN.sub(0.9)).mul(0.4).mul(ampN).mul(outer));
-    // Swing about the shoulder; the body rides against the stroke. (Only y is displaced:
-    // rewriting z here corrupts the instanced positions in this three build.)
-    const y = p.y.add(span.mul(sin(angle)).mul(wing)).sub(sin(flapN).mul(0.004).mul(ampN));
+    // Natural gull M-arch in glide: inner arm rises slightly, outer wrist droops gently.
+    const arch = span.mul(0.16).sub(outer.mul(0.012)).mul(ampN.oneMinus());
+    // Asymmetric stroke (stronger downstroke, crisper upstroke) + outer primary lag.
+    const stroke = sin(flapN).sub(sin(flapN.mul(2)).mul(0.22));
+    const tipLag = sin(flapN.sub(0.85)).mul(0.42).mul(outer);
+    const angle = stroke.mul(0.72).mul(ampN).add(tipLag.mul(ampN));
+    const y = p.y.add(span.mul(sin(angle)).add(arch).mul(wing)).sub(stroke.mul(0.005).mul(ampN));
     return vec3(p.x, y, p.z);
   })();
-  // All four fish species share one material (the per-species phase offset is baked into aSwim),
-  // saving 12-16 redundant shader builds across passes.
-  const fish = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.5, metalness: 0, side: THREE.DoubleSide });
+  // All four fish species share one material (per-fish phase and frequency packed into aSwim vec2).
+  const fish = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.08, side: THREE.DoubleSide });
   // Darker the deeper they swim, so fish under the surface don't glow.
   fish.colorNode = vec4(vec3(mix(float(1), float(0.45), smoothstep(-0.05, -0.2, positionWorld.y.sub(SEA_LEVEL)))), 1);
   fish.positionNode = Fn(() => {
     const p = positionLocal.toVar();
     const along = positionGeometry.x;
-    // Travelling body wave: barely moves the head, swings the tail.
+    const sw = attribute<'vec2'>('aSwim', 'vec2');
+    // Travelling body wave: barely moves the head, swings the tail at each fish's own beat frequency.
     const amp = smoothstep(0.02, -0.04, along).pow(1.4).mul(0.0075);
-    const wag = sin(time.mul(11).add(along.mul(95)).add(attribute<'float'>('aSwim', 'float')));
+    const wag = sin(time.mul(sw.y).add(along.mul(95)).add(sw.x));
     p.z.addAssign(wag.mul(amp));
     return p;
   })();
+  // Lit dual-crest capillary ripples with subtle sun-side glint.
   const ringMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  ringMat.colorNode = vec4(0.84, 0.93, 0.97, 1);
-  // A feathered, uneven band rather than a crisp white circle; faint at night.
+  ringMat.colorNode = Fn(() => {
+    const radial = normalize(positionGeometry.xz.add(vec2(1e-5, 0)));
+    const sunCatch = max(dot(radial, normalize(globalSunDir.xz.add(vec2(1e-5, 0)))), 0);
+    return vec4(mix(vec3(0.78, 0.9, 0.96), vec3(1.0, 0.99, 0.95), sunCatch.mul(0.65).mul(DAYLIGHT)), 1);
+  })();
   ringMat.opacityNode = Fn(() => {
     const p = positionGeometry.xz;
     const r = p.length();
-    const band = smoothstep(0.8, 0.9, r).mul(smoothstep(1.0, 0.92, r));
+    // Primary leading crest + softer trailing secondary capillary ring inside it.
+    const outer = smoothstep(0.82, 0.91, r).mul(smoothstep(1.0, 0.92, r));
+    const inner = smoothstep(0.60, 0.68, r).mul(smoothstep(0.76, 0.69, r)).mul(0.5);
     const a = atan(p.y, p.x);
-    const broken = sin(a.mul(5).add(sin(a.mul(3)).mul(2))).mul(0.3).add(0.7);
-    return attribute<'float'>('rAlpha', 'float').mul(band).mul(broken).mul(DAYLIGHT.mul(0.75).add(0.25));
+    const broken = sin(a.mul(5).add(sin(a.mul(3)).mul(2))).mul(0.28).add(0.72);
+    return attribute<'float'>('rAlpha', 'float').mul(outer.add(inner)).mul(broken).mul(DAYLIGHT.mul(0.75).add(0.25));
   })();
   keepNormals(ringMat);
   const bMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true });
   bMat.positionNode = Fn(() => {
     const p = positionLocal.toVar();
-    const ph = attribute<'float'>('bPhase', 'float');
-    const flapA = sin(time.mul(26).add(ph)).mul(0.9);
+    const bp = attribute<'vec2'>('bPhase', 'vec2');
+    // Fast flutter in flight (bp.y ~ 1), slow gentle wing-fanning while perched on a flower (bp.y ~ 0.15).
+    const flapA = sin(time.mul(mix(float(4.5), float(26), bp.y)).add(bp.x)).mul(mix(float(0.35), float(0.95), bp.y));
     p.y.addAssign(abs(positionGeometry.x).mul(flapA));
     return p;
   })();
@@ -307,9 +334,12 @@ export class Wildlife {
   private ripples: Ripple[] = [];
   private rippleMesh: THREE.InstancedMesh;
   private rippleAlpha: THREE.InstancedBufferAttribute;
-  private butterflies: { x: number; y: number; z: number; vx: number; vz: number; phase: number; hx: number; hz: number; hex: number; yaw?: number }[] = [];
+  private butterflies: { x: number; y: number; z: number; vx: number; vz: number; phase: number; hx: number; hz: number; hex: number; yaw?: number; perch: number; nextPerch: number; tx: number; tz: number }[] = [];
+  private bPhaseAttr: THREE.InstancedBufferAttribute;
   /** Current rise offset of a tile (negative while the island rises), so meadow life follows it. */
   riseOf: (hex: number) => number = () => 0;
+  /** Current weather rain 0..1 (set from World so butterflies shelter and gulls ride storms). */
+  rain = 0;
   private butterflyMesh: THREE.InstancedMesh;
   private disposables: { dispose(): void }[] = [];
   private m = new THREE.Matrix4();
@@ -345,17 +375,33 @@ export class Wildlife {
     this.disposables.push(gullGeo);
     for (let i = 0; i < count.gulls; i++) {
       const coast = i < count.gulls * 0.6;
+      const r = coast ? 4.5 + Math.random() * 2.2 : 7 + Math.random() * 6;
+      const ecc = 0.72 + Math.random() * 0.28;
+      const cx = island.x + (Math.random() - 0.5) * (coast ? 3 : 8);
+      const cz = island.z + (Math.random() - 0.5) * (coast ? 3 : 8);
+      const angle = Math.random() * Math.PI * 2;
+      const h = 1.6 + Math.random() * 1.6;
+      const speed = (0.55 + Math.random() * 0.25) * (Math.random() < 0.5 ? 1 : -1);
       this.gulls.push({
-        cx: island.x + (Math.random() - 0.5) * (coast ? 3 : 8),
-        cz: island.z + (Math.random() - 0.5) * (coast ? 3 : 8),
-        r: coast ? 4.5 + Math.random() * 2 : 7 + Math.random() * 6,
-        h: 1.6 + Math.random() * 1.6,
-        speed: (0.55 + Math.random() * 0.25) * (Math.random() < 0.5 ? 1 : -1),
-        angle: Math.random() * Math.PI * 2,
+        cx,
+        cz,
+        r,
+        ecc,
+        h,
+        yOff: 0,
+        speed,
+        angle,
         phase: Math.random() * 10,
-        glide: Math.random() * 3,
+        // Start most gulls soaring effortlessly (3.5..7.5 s glide, short 1.2..2.2 s flap bursts).
+        glide: 1.5 + Math.random() * 5.5,
         beat: Math.random() * 6,
-        amp: 1,
+        amp: 0.2,
+        px: cx + Math.cos(angle) * r,
+        py: h,
+        pz: cz + Math.sin(angle) * r * ecc,
+        yaw: angle + (speed > 0 ? Math.PI / 2 : -Math.PI / 2),
+        pitch: 0,
+        bank: 0,
       });
     }
     this.group.add(this.gullMesh);
@@ -375,7 +421,12 @@ export class Wildlife {
     const fishPerMesh = count.schools * perSchool;
     palettes.forEach((look, pi) => {
       const geo = makeFish(look);
-      const swim = new THREE.InstancedBufferAttribute(new Float32Array(fishPerMesh).map(() => Math.random() * 6.28 + pi * 1.7), 1);
+      const swArr = new Float32Array(fishPerMesh * 2);
+      for (let i = 0; i < fishPerMesh; i++) {
+        swArr[i * 2] = Math.random() * 6.28 + pi * 1.7;
+        swArr[i * 2 + 1] = 8.5 + Math.random() * 5.0;
+      }
+      const swim = new THREE.InstancedBufferAttribute(swArr, 2);
       geo.setAttribute('aSwim', swim);
       const mesh = instancedMesh(geo, mats.fish, fishPerMesh);
       mesh.count = 0;
@@ -388,16 +439,16 @@ export class Wildlife {
     });
     for (let si = 0; si < count.schools; si++) {
       const offset = 0.3 + Math.random() * 0.9;
-      this.schools.push({ t: Math.random(), speed: 0.006 + Math.random() * 0.006, loop: this.shoreLoop(offset), dir: Math.random() < 0.5 ? 1 : -1 });
+      this.schools.push({ t: Math.random(), speed: 0.006 + Math.random() * 0.006, phase: Math.random() * 10, loop: this.shoreLoop(offset), dir: Math.random() < 0.5 ? 1 : -1 });
       const pal = si % palettes.length;
       for (let k = 0; k < perSchool; k++) {
-        this.fish[pal].push({ school: si, ox: (Math.random() - 0.5) * 0.35, oz: (Math.random() - 0.5) * 0.25, oy: -0.12 - Math.random() * 0.08, phase: Math.random() * 10, jump: -1, yaw: NaN });
+        this.fish[pal].push({ school: si, ox: (Math.random() - 0.5) * 0.35, oz: (Math.random() - 0.5) * 0.25, oy: -0.12 - Math.random() * 0.08, phase: Math.random() * 10, jump: -1, jumpPeak: 0.1, leapX: 0, leapZ: 0, yaw: NaN });
       }
     }
     this.fishMeshes.forEach((m, i) => (m.count = this.fish[i].length));
 
-    // Ripple rings on the water.
-    const ringGeo = new THREE.RingGeometry(0.8, 1, 48);
+    // Ripple rings on the water (expanded radius 0.58..1 so dual concentric crests fit cleanly).
+    const ringGeo = new THREE.RingGeometry(0.58, 1, 48);
     ringGeo.rotateX(-Math.PI / 2);
     this.rippleAlpha = new THREE.InstancedBufferAttribute(new Float32Array(48), 1);
     ringGeo.setAttribute('rAlpha', this.rippleAlpha);
@@ -409,17 +460,27 @@ export class Wildlife {
     this.group.add(this.rippleMesh);
     this.disposables.push(ringGeo);
 
-    // Butterflies over pastures and fields.
-    // (Several times life, to be seen at all, but smaller than a person's head.)
-    const bGeo = new THREE.PlaneGeometry(0.015, 0.011, 2, 1);
-    const bPhase = new THREE.InstancedBufferAttribute(new Float32Array(count.butterflies).map(() => Math.random() * 10), 1);
+    // Butterflies over pastures and fields: gently notched wing silhouette + flight/perch amplitude.
+    const bGeo = new THREE.PlaneGeometry(0.016, 0.012, 2, 2);
+    const bpPos = bGeo.getAttribute('position');
+    for (let i = 0; i < bpPos.count; i++) {
+      const x = bpPos.getX(i), y = bpPos.getY(i);
+      if (Math.abs(x) < 0.001 && Math.abs(y) > 0.002) bpPos.setY(i, y * 0.55);
+      else if (Math.abs(x) > 0.004 && Math.abs(y) < 0.001) bpPos.setX(i, x * 0.78);
+    }
+    const bPhaseData = new Float32Array(count.butterflies * 2);
+    for (let i = 0; i < count.butterflies; i++) {
+      bPhaseData[i * 2] = Math.random() * 10;
+      bPhaseData[i * 2 + 1] = 1;
+    }
+    this.bPhaseAttr = new THREE.InstancedBufferAttribute(bPhaseData, 2);
     const bColor = new THREE.InstancedBufferAttribute(new Float32Array(count.butterflies * 3), 3);
     const cols = ['#ffffff', '#ffe066', '#9ec5ff', '#ffb0d0', '#ffa94d'];
     for (let i = 0; i < count.butterflies; i++) {
       const c = C(cols[i % cols.length]);
       bColor.setXYZ(i, c.r, c.g, c.b);
     }
-    bGeo.setAttribute('bPhase', bPhase);
+    bGeo.setAttribute('bPhase', this.bPhaseAttr);
     bGeo.setAttribute('bColor', bColor);
     this.butterflyMesh = instancedMesh(bGeo, mats.butterfly, count.butterflies);
     this.butterflyMesh.frustumCulled = false;
@@ -428,7 +489,21 @@ export class Wildlife {
     const meadows = board.hexes.filter((h) => lookOf(h.terrain) === 'pasture' || lookOf(h.terrain) === 'fields');
     for (let i = 0; i < count.butterflies && meadows.length; i++) {
       const h = meadows[i % meadows.length];
-      this.butterflies.push({ x: h.x, y: 0.15, z: h.z, vx: 0, vz: 0, phase: Math.random() * 10, hx: h.x, hz: h.z, hex: h.id });
+      this.butterflies.push({
+        x: h.x + (Math.random() - 0.5) * 0.4,
+        y: 0.15,
+        z: h.z + (Math.random() - 0.5) * 0.4,
+        vx: 0,
+        vz: 0,
+        phase: Math.random() * 10,
+        hx: h.x,
+        hz: h.z,
+        hex: h.id,
+        perch: 0,
+        nextPerch: 2 + Math.random() * 5,
+        tx: h.x + (Math.random() - 0.5) * 0.5,
+        tz: h.z + (Math.random() - 0.5) * 0.5,
+      });
     }
   }
 
@@ -477,25 +552,49 @@ export class Wildlife {
 
   update(dt: number, t: number) {
     const { m, q, e, s, p } = this;
-    // Gulls.
+    // Gulls: mostly effortless soaring glides (3.5..7.5 s) punctuated by short flap bursts (1.2..2.2 s),
+    // drifting gently on elliptical thermals and crabbing subtly into the wind.
     const flapArr = this.flap.array as Float32Array;
+    const windNow = windStrength.value;
+    const duskQuiet = THREE.MathUtils.clamp(this.daylight.value, 0.25, 1);
     for (let i = 0; i < this.gulls.length; i++) {
       const g = this.gulls[i];
-      g.angle += (g.speed / g.r) * dt * 1.6;
+      // Slow drift of the thermal orbit centre so gulls don't trace frozen rails.
+      const driftX = Math.sin(t * 0.09 + g.phase) * 0.8 + WIND.x * Math.sin(t * 0.13 + g.phase) * 0.45 * windNow;
+      const driftZ = Math.cos(t * 0.08 + g.phase * 1.3) * 0.8 + WIND.y * Math.sin(t * 0.13 + g.phase) * 0.45 * windNow;
+      const orbitSpeed = (g.speed / g.r) * (1.45 + 0.18 * (windNow - 1)) * (0.75 + 0.25 * duskQuiet);
+      g.angle += orbitSpeed * dt;
       g.glide -= dt;
       const flapping = g.glide < 0;
-      if (g.glide < -4.5) g.glide = 1.2 + Math.random() * 2;
-      g.amp += ((flapping ? 1 : 0) - g.amp) * follow(dt, 2.5);
-      g.beat += dt * 11 * (0.4 + 0.6 * g.amp);
-      const x = g.cx + Math.cos(g.angle) * g.r;
-      const z = g.cz + Math.sin(g.angle) * g.r;
-      const y = g.h + Math.sin(t * 0.5 + g.phase) * 0.25;
-      const heading = g.angle + (g.speed > 0 ? Math.PI / 2 : -Math.PI / 2);
-      q.setFromAxisAngle(Y_AXIS, -heading);
-      this.q2.setFromAxisAngle(X_AXIS, (g.speed > 0 ? -1 : 1) * (0.3 + Math.sin(t + g.phase) * 0.06));
+      if (g.glide < -(1.2 + (g.phase % 1) * 1.0)) g.glide = 3.5 + Math.random() * 4.2;
+      g.amp += ((flapping ? 1 : 0) - g.amp) * follow(dt, flapping ? 4.5 : 2.8);
+      g.beat += dt * 10.5 * (0.18 + 0.82 * g.amp);
+      // Couple altitude to wingbeats: gulls climb gently while flapping and settle slowly on glides.
+      g.yOff = THREE.MathUtils.clamp(g.yOff + (flapping ? 0.14 : -0.045) * dt, -0.32, 0.35);
+      const x = g.cx + driftX + Math.cos(g.angle) * g.r;
+      const z = g.cz + driftZ + Math.sin(g.angle) * g.r * g.ecc;
+      const stormDip = Math.max(0, windNow - 1.6) * 0.25;
+      const y = g.h + g.yOff - stormDip + Math.sin(t * 0.38 + g.phase) * 0.18;
+      const vx = dt > 1e-4 ? (x - g.px) / dt : -Math.sin(g.angle) * g.speed;
+      const vy = dt > 1e-4 ? (y - g.py) / dt : 0;
+      const vz = dt > 1e-4 ? (z - g.pz) / dt : Math.cos(g.angle) * g.speed;
+      g.px = x;
+      g.py = y;
+      g.pz = z;
+      const horiz = Math.hypot(vx, vz) || 1;
+      const wantYaw = Math.atan2(vz, vx);
+      const yawDelta = Math.atan2(Math.sin(wantYaw - g.yaw), Math.cos(wantYaw - g.yaw));
+      g.yaw = easeAngle(g.yaw, wantYaw, follow(dt, 6));
+      const wantPitch = THREE.MathUtils.clamp(Math.atan2(vy, horiz), -0.35, 0.35);
+      g.pitch += (wantPitch - g.pitch) * follow(dt, 4);
+      const wantBank = THREE.MathUtils.clamp((g.speed > 0 ? -1 : 1) * (0.24 + Math.min(0.28, Math.abs(yawDelta) * 5)) + Math.sin(t * 0.9 + g.phase) * 0.05, -0.58, 0.58);
+      g.bank += (wantBank - g.bank) * follow(dt, 3.5);
+      q.setFromAxisAngle(Y_AXIS, -g.yaw);
+      this.q2.setFromAxisAngle(Z_AXIS, g.pitch);
+      q.multiply(this.q2);
+      this.q2.setFromAxisAngle(X_AXIS, g.bank);
       q.multiply(this.q2);
       p.set(x, y, z);
-      // (Twice life against the people, as the island's birds go: see board/life/pasture.ts.)
       s.set(0.83, 0.83, 0.83);
       m.compose(p, q, s);
       this.gullMesh.setMatrixAt(i, m);
@@ -505,8 +604,11 @@ export class Wildlife {
     this.gullMesh.instanceMatrix.needsUpdate = true;
     this.flap.needsUpdate = true;
 
-    // Fish.
-    for (const sc of this.schools) sc.t += sc.speed * sc.dir * dt;
+    // Fish schools: organic speed surges, realistic low silver breaches with no backward snap on entry.
+    for (const sc of this.schools) {
+      const surge = 1 + 0.25 * Math.sin(t * 0.45 + sc.phase);
+      sc.t += sc.speed * surge * sc.dir * dt;
+    }
     for (let mi = 0; mi < this.fish.length; mi++) {
       const list = this.fish[mi];
       const mesh = this.fishMeshes[mi];
@@ -514,39 +616,57 @@ export class Wildlife {
         const f = list[i];
         const sc = this.schools[f.school];
         const lp = this.loopPoint(sc.loop, sc.t + f.ox * 0.02);
-        // Heading eases toward the path's direction instead of following it exactly.
         const want = Math.atan2(lp.dz * sc.dir, lp.dx * sc.dir);
         f.yaw = Number.isNaN(f.yaw) ? want : easeAngle(f.yaw, want, follow(dt, 4));
         const tx = Math.cos(f.yaw), tz = Math.sin(f.yaw);
         const nx = -tz, nz = tx;
-        const wob = Math.sin(t * 1.3 + f.phase) * 0.04;
-        let x = lp.x + nx * (f.oz + wob) + tx * f.ox;
-        let z = lp.z + nz * (f.oz + wob) + tz * f.ox;
+        const wob = Math.sin(t * 1.3 + f.phase) * 0.045;
+        // Ease any accumulated leap lead smoothly back into the school instead of snapping backward.
+        if (f.jump < 0 && (Math.abs(f.leapX) > 1e-4 || Math.abs(f.leapZ) > 1e-4)) {
+          const decay = Math.exp(-1.8 * dt);
+          f.leapX *= decay;
+          f.leapZ *= decay;
+        }
+        let x = lp.x + nx * (f.oz + wob) + tx * f.ox + f.leapX;
+        let z = lp.z + nz * (f.oz + wob) + tz * f.ox + f.leapZ;
         let y = SEA_LEVEL + f.oy + Math.sin(t * 2 + f.phase) * 0.01;
         let pitch = 0;
-        // Occasional leap out of the water.
+        let roll = 0;
+        // Occasional natural low breach out of the water (0.07..0.13 above sea level).
         if (f.jump < 0 && Math.random() < dt * 0.012) {
           f.jump = 0;
-          this.addRipple(x, z, 0.12, 1.1);
-          this.splashAt(x, z, 6);
+          f.jumpPeak = 0.075 + Math.random() * 0.055;
+          this.addRipple(x, z, 0.13, 1.15);
+          this.splashAt(x, z, 7);
         }
         if (f.jump >= 0) {
-          f.jump += dt * 1.6;
-          const u = f.jump;
-          y = SEA_LEVEL + f.oy + Math.sin(Math.min(1, u) * Math.PI) * (0.3 - f.oy);
-          x += tx * u * 0.25;
-          z += tz * u * 0.25;
-          pitch = (0.5 - Math.min(1, u)) * 1.8;
-          if (u >= 1) {
+          const stepJ = dt * 1.75;
+          f.jump += stepJ;
+          const u = Math.min(1, f.jump);
+          const arc = Math.sin(u * Math.PI);
+          y = SEA_LEVEL + f.oy + arc * (f.jumpPeak - f.oy);
+          const fwdStep = 0.22 * stepJ;
+          f.leapX += tx * fwdStep;
+          f.leapZ += tz * fwdStep;
+          x += tx * fwdStep;
+          z += tz * fwdStep;
+          // Tangent climb/dive pitch + slight silver-flank roll at apex.
+          pitch = Math.atan2(Math.cos(u * Math.PI) * Math.PI * (f.jumpPeak - f.oy), 0.22);
+          roll = arc * 0.45 * (f.phase % 2 > 1 ? 1 : -1);
+          if (f.jump >= 1) {
             f.jump = -1;
-            this.addRipple(x, z, 0.16, 1.4);
-            this.splashAt(x, z, 10);
+            this.addRipple(x, z, 0.18, 1.45);
+            this.splashAt(x, z, 11);
           }
         }
         const heading = Math.atan2(tz, tx);
         q.setFromAxisAngle(Y_AXIS, -heading);
         this.q2.setFromAxisAngle(Z_AXIS, pitch);
         q.multiply(this.q2);
+        if (roll !== 0) {
+          this.q2.setFromAxisAngle(X_AXIS, roll);
+          q.multiply(this.q2);
+        }
         p.set(x, y, z);
         s.set(0.9, 0.9, 0.9);
         m.compose(p, q, s);
@@ -561,7 +681,7 @@ export class Wildlife {
       this.addRipple(lp.x, lp.z, 0.05 + Math.random() * 0.05, 1.2);
     }
 
-    // Ripples.
+    // Ripples: smooth decelerating expansion (u^0.72) matching real capillary waves.
     let n = 0;
     const alpha = this.rippleAlpha.array as Float32Array;
     let live = 0;
@@ -569,43 +689,69 @@ export class Wildlife {
     this.ripples.length = live;
     for (const r of this.ripples) {
       const u = r.age / r.life;
-      const size = r.size * (0.3 + u * 1.4);
+      const size = r.size * (0.28 + Math.pow(u, 0.72) * 1.48);
       p.set(r.x, SEA_LEVEL + 0.012, r.z);
       q.identity();
       s.set(size, 1, size);
       m.compose(p, q, s);
       this.rippleMesh.setMatrixAt(n, m);
-      alpha[n] = (1 - u) * (1 - u) * 0.28;
+      alpha[n] = (1 - u) * (1 - u) * 0.32;
       n++;
     }
-    // (A calm sea has no rings: nothing to send then.)
     if (n > 0) {
       this.rippleMesh.instanceMatrix.needsUpdate = true;
       this.rippleAlpha.needsUpdate = true;
     }
     this.rippleMesh.count = n;
 
-    // Butterflies: lazy wandering around their home meadow.
+    // Butterflies: erratic meadow flight with flower-perching pauses, frame-rate-independent drag,
+    // and rain/dusk sheltering.
+    const bArr = this.bPhaseAttr.array as Float32Array;
+    const bDrag = Math.exp(-1.2 * dt);
+    const shelterRain = this.rain > 0.25;
     this.butterflies.forEach((b, i) => {
-      const k = t * 0.7 + b.phase;
-      b.vx += (Math.sin(k * 1.3) * 0.3 + (b.hx - b.x) * 0.6) * dt;
-      b.vz += (Math.cos(k * 1.1) * 0.3 + (b.hz - b.z) * 0.6) * dt;
-      b.vx *= 0.98;
-      b.vz *= 0.98;
-      b.x += b.vx * dt;
-      b.z += b.vz * dt;
+      const k = t * 0.75 + b.phase;
       const rise = this.riseOf(b.hex);
-      b.y = 0.14 + Math.sin(k * 3) * 0.04 + rise;
-      b.yaw = easeAngle(b.yaw ?? Math.atan2(-b.vz, b.vx), Math.atan2(-b.vz, b.vx), follow(dt, 6));
-      e.set(0, b.yaw, 0);
+      if (b.perch > 0) {
+        b.perch -= dt;
+        b.vx *= Math.exp(-6 * dt);
+        b.vz *= Math.exp(-6 * dt);
+        b.y += (0.045 + rise - b.y) * follow(dt, 4);
+        bArr[i * 2 + 1] += (0.12 - bArr[i * 2 + 1]) * follow(dt, 6);
+        if (b.perch <= 0) {
+          b.nextPerch = 3.5 + Math.random() * 5.5;
+          b.tx = b.hx + (Math.random() - 0.5) * 0.75;
+          b.tz = b.hz + (Math.random() - 0.5) * 0.75;
+        }
+      } else {
+        b.nextPerch -= dt;
+        const dx = b.tx - b.x, dz = b.tz - b.z;
+        b.vx += (Math.sin(k * 1.9) * 0.38 + dx * 0.85) * dt;
+        b.vz += (Math.cos(k * 1.6) * 0.38 + dz * 0.85) * dt;
+        b.vx *= bDrag;
+        b.vz *= bDrag;
+        b.x += b.vx * dt;
+        b.z += b.vz * dt;
+        const targetY = 0.14 + Math.sin(k * 3.4) * 0.045 + rise;
+        b.y += (targetY - b.y) * follow(dt, 5);
+        bArr[i * 2 + 1] += (1 - bArr[i * 2 + 1]) * follow(dt, 8);
+        if (b.nextPerch <= 0 && Math.hypot(dx, dz) < 0.14) b.perch = 1.6 + Math.random() * 2.6;
+        else if (Math.hypot(dx, dz) < 0.08) {
+          b.tx = b.hx + (Math.random() - 0.5) * 0.75;
+          b.tz = b.hz + (Math.random() - 0.5) * 0.75;
+        }
+      }
+      if (Math.hypot(b.vx, b.vz) > 0.005) b.yaw = easeAngle(b.yaw ?? Math.atan2(-b.vz, b.vx), Math.atan2(-b.vz, b.vx), follow(dt, 6));
+      e.set(0, b.yaw ?? 0, 0);
       q.setFromEuler(e);
       p.set(b.x, b.y, b.z);
-      // Not out over open water while their meadow is still under it.
-      s.setScalar(rise < -0.05 ? 0.0001 : 1);
+      // Hide underwater while the meadow rises, or sheltered during rain.
+      s.setScalar(rise < -0.05 || shelterRain ? 0.0001 : 1);
       m.compose(p, q, s);
       this.butterflyMesh.setMatrixAt(i, m);
     });
     this.butterflyMesh.instanceMatrix.needsUpdate = true;
+    this.bPhaseAttr.needsUpdate = true;
   }
 
   private splashAt(x: number, z: number, n: number) {

@@ -1082,8 +1082,8 @@ export class Travellers {
   /** Move along the route; returns the distance covered this frame. */
   private advance(w: Traveller, dt: number) {
     const p = this.p;
-    // Pace: ease up to speed, and slow to a halt before turning round at a dead end.
-    let want = w.pause > 0 ? 0 : w.speed;
+    // Pace: ease up to speed, hurry slightly on foot in rain, and slow to a halt before turning round at a dead end.
+    let want = w.pause > 0 ? 0 : w.speed * (w.kind === 'walker' && this.ambient.rain > 0.15 ? 1 + 0.32 * this.ambient.rain : 1);
     // Slow while the body is still swinging round to the way the path now goes.
     w.seg.at(Math.min(w.s, w.seg.len), p);
     const err = Math.abs(Math.atan2(Math.sin(Math.atan2(p.tz, p.tx) - w.heading), Math.cos(Math.atan2(p.tz, p.tx) - w.heading)));
@@ -1190,7 +1190,8 @@ export class Travellers {
     w.root.position.set(p.x, w.y + bob * SCALE, p.z);
     w.root.rotation.y = -(w.heading + w.look * 0.5);
     body.rotation.y = -w.look * 0.35;
-    body.rotation.z = -0.09 * gait + Math.sin(t * 1.3 + w.phase) * 0.015 * idle;
+    // Slight forward hunch when walking through rain.
+    body.rotation.z = (-0.09 - 0.14 * this.ambient.rain) * gait + Math.sin(t * 1.3 + w.phase) * 0.015 * idle;
     body.rotation.x = swing * 0.045 * gait;
     legs[0].rotation.z = swing * LEG_SWING * gait;
     legs[1].rotation.z = -swing * LEG_SWING * gait;
@@ -1199,6 +1200,8 @@ export class Travellers {
     const waving = w.waveAmt;
     arms[0].rotation.z = -swing * 0.4 * gait;
     arms[0].rotation.x = 0.08;
+    // Keep the hand lantern hanging gently plumb under gravity instead of locking to the arm angle.
+    w.person!.lantern.rotation.z = -arms[0].rotation.z * 0.75;
     arms[1].rotation.z = swing * 0.4 * gait * (1 - waving) + waving * 0.2;
     arms[1].rotation.x = -0.08 - waving * (2.5 + Math.sin(t * 9) * 0.3);
   }
@@ -1212,7 +1215,11 @@ export class Travellers {
     w.y = this.ease(w.y, this.heightAt(p.x, p.z), dt);
     const gy = w.y;
     rig.horse.position.set(p.x, gy + Math.abs(Math.sin(w.stride)) * 0.0007 * SCALE * HORSE_SCALE * gait, p.z);
+    // Pitch the horse cleanly over hillside grades and humped river bridges.
+    const hx = Math.cos(w.heading) * 0.032, hz = Math.sin(w.heading) * 0.032;
+    const hPitch = THREE.MathUtils.clamp(Math.atan2(this.heightAt(p.x + hx, p.z + hz) - this.heightAt(p.x - hx, p.z - hz), 0.064), -0.38, 0.38);
     rig.horse.rotation.y = -w.heading;
+    rig.horse.rotation.z += (hPitch - rig.horse.rotation.z) * follow(dt, 10);
     // Four-beat walk: left hind, left fore, right hind, right fore.
     const beats = [0.25, 0.75, 0, 0.5];
     rig.legs.forEach((leg, i) => (leg.rotation.z = Math.sin(w.stride + beats[i] * Math.PI * 2) * 0.42 * gait));
@@ -1238,6 +1245,10 @@ export class Travellers {
     w.cartY = this.ease(w.cartY, this.heightAt(cx, cz), dt);
     rig.cart.position.set(cx, w.cartY, cz);
     rig.cart.rotation.y = -Math.atan2(p.z - cz, p.x - cx);
+    // Pitch cart smoothly to match the slope between axle and horse hitch, with subtle cobble jostle.
+    const cPitch = THREE.MathUtils.clamp(Math.atan2(w.y - w.cartY, reach), -0.35, 0.35);
+    rig.cart.rotation.z += (cPitch - rig.cart.rotation.z) * follow(dt, 10);
+    rig.cart.rotation.x = Math.sin(w.roll * 2.1 + w.phase) * 0.025 * gait;
     w.roll += step / (WHEEL_R * SCALE * CART_SCALE);
     for (const wh of rig.wheels) wh.rotation.z = -w.roll;
   }

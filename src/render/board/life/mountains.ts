@@ -18,6 +18,7 @@ import { FOLK_SCALE } from './folk';
 
 const LANTERN = lampColor(1.8, 1.2, 0.4);
 const lanternColor = new THREE.Color();
+const _glint = new THREE.Vector3();
 
 const C = (h: string) => new THREE.Color(h);
 const RAIL_LEN = 0.09;
@@ -500,10 +501,24 @@ export class MountainsLife implements LifeModule {
       // (Grounded through heavy rain: see shelter.)
       m.pick.rotation.x = (swing < 0.7 ? -1.6 * (swing / 0.7) : -1.6 + 1.6 * Math.min(1, (swing - 0.7) / 0.08)) * (1 - this.rest);
       m.miner.visible = rise > -0.1;
-      // Crystals glint.
-      for (let i = 0; i < m.crystals.length; i++) {
-        const s = 1 + Math.max(0, Math.sin(t * 2.3 + i * 2 + m.tile.hex.id)) * 0.12;
-        m.crystals[i].scale.setScalar(s);
+      // Crystals stay solid stone and catch the occasional sunlit diamond glint instead of inflating.
+      if (rise > -0.05 && this.ctx.effects.night.value < 0.45 && m.crystals.length && Math.random() < dt * 0.9) {
+        const cr = m.crystals[Math.floor(Math.random() * m.crystals.length)];
+        cr.getWorldPosition(_glint);
+        this.ctx.particles.sparkle.emit({
+          x: _glint.x,
+          y: _glint.y + 0.014,
+          z: _glint.z,
+          vx: 0,
+          vy: 0.008,
+          vz: 0,
+          life: 0.32 + Math.random() * 0.2,
+          size: 0.018,
+          grow: 0.3,
+          color: '#e8f5ff',
+          alpha: 0.75 * (1 - this.ctx.effects.night.value),
+          fadeIn: 0.25,
+        });
       }
     }
   }
