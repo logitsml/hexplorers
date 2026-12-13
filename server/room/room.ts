@@ -1744,8 +1744,11 @@ export class Room {
     if (now - m.nudgedAt < NUDGE_GAP_MS) return this.error(ws, 'slow', 'Give them a moment.');
     const target = this.seats[seat];
     if (!target || seat === a.s || !this.personAt(seat)) return;
-    const due = owed(this.table!.state).find((o) => o.seat === seat);
+    const allDue = owed(this.table!.state);
+    const due = allDue.find((o) => o.seat === seat);
     if (!due) return;
+    // Don't hail the turn player while another seat owes a blocking pending decision or discard.
+    if (due.kind === 'turn' && allDue.some((o) => o.kind === 'decision' && !o.key.startsWith('x'))) return;
     // (A turn only just begun isn't kept waiting yet: the hail comes once it has been.)
     const since = this.open.turnSince;
     if (due.kind === 'turn' && since?.key === due.key && now - since.at < HAIL_AFTER_MS - 5000) return this.error(ws, 'slow', 'Give them a moment.');

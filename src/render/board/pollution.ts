@@ -85,13 +85,19 @@ export class Disasters {
     private world: World,
     state: GameState,
   ) {
+    this.sync(state);
+    this.unsub = world.onFrame((dt) => this.update(dt));
+  }
+
+  /** Sync pollution scars and smog after a snapshot jump (online resync). */
+  sync(state: GameState) {
+    if (this.disposed) return;
     this.clear();
     for (const l of state.ext.oil?.lost ?? []) {
       const v = scarLevel(state, l.hex);
       this.steady.set(l.hex, v);
       this.set(l.hex, v);
     }
-    this.unsub = world.onFrame((dt) => this.update(dt));
   }
 
   private set(hex: number, v: number) {

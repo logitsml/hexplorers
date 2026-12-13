@@ -16,12 +16,14 @@ import { HAIL_AFTER_MS, type QuickTalk, type Results, type SeatInfo } from '../n
  */
 export function owedKey(s: GameState, seat: PlayerId): string | null {
   if (s.phase === 'gameOver') return null;
-  if (s.currentPlayer === seat) return `t${s.turn}:${seat}:${s.setupIndex}`;
+  // Blocking decisions (expansion prompts and 7-discards) take precedence over the turn player so
+  // nobody is hailed (or kept awake) while waiting on another seat to finish its decision.
   const top = s.pending.at(-1);
   if (top) return top.players.includes(seat) ? `p${s.turn}:${s.pending.length}:${top.kind}` : null;
-  if (s.phase === 'discard' && s.pendingDiscards[seat] !== undefined) return `d${s.turn}`;
+  if (s.phase === 'discard') return s.pendingDiscards[seat] !== undefined ? `d${s.turn}` : null;
   const t = s.trade;
   if (s.phase === 'main' && t && t.proposer !== seat && (t.to.length === 0 || t.to.includes(seat)) && t.responses[seat] === undefined && t.counters[seat] === undefined) return `x${t.id}`;
+  if (s.currentPlayer === seat) return `t${s.turn}:${seat}:${s.setupIndex}`;
   return null;
 }
 

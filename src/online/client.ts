@@ -46,6 +46,8 @@ export interface RoomHooks {
   onClosed?(why: string): void;
   /** The table has dropped anchor (enough of it voted to pause), or weighed it again. */
   onPaused?(on: boolean): void;
+  /** The socket re-established after a drop (any unacked move on the old socket is cleared). */
+  onReconnect?(): void;
 }
 
 export interface JoinOptions {
@@ -228,6 +230,10 @@ export class RoomClient {
         // (The handed-off seat is yours now: your own token holds it from here.)
         this.seatToken = undefined;
         st.set({ you: m.you, room: m.room, chat: m.chat.slice(-CHAT_KEEP), closedWhy: null });
+        if (!first && this.host) {
+          this.host.onReconnect(m.you.ackN);
+          this.hooks.onReconnect?.();
+        }
         if (!this.watch) setAboard({ code: this.code, user: m.you.user });
         this.roomChanged(m.room);
         // The host of a harbour just opened takes its first seat, as themselves (everyone else chooses theirs).

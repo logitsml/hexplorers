@@ -32,6 +32,8 @@ export function PlayerChips() {
   const view = useUI((s) => s.view);
   const me = useUI((s) => s.me);
   const busy = useUI((s) => s.busy);
+  const replay = useUI((s) => s.replay !== null);
+  const watching = useUI((s) => !!s.online?.watch);
   // (Online the others are people too: their panels show them thinking as the crew's do.)
   const online = useUI((s) => s.online !== null);
   const [open, setOpen] = useState<PlayerId | null>(null);
@@ -54,6 +56,8 @@ export function PlayerChips() {
     return () => ro.disconnect();
   }, [!!view]);
   if (!view) return null;
+  const spectating = replay || watching || !!session.presenter?.spectating || !!view.players[me]?.isBot;
+  const mySeat: PlayerId | null = spectating ? null : me;
   return (
     <div className="pchips" ref={ref} data-hud-obstacle="pchips">
       {view.players.map((p) => (
@@ -61,9 +65,9 @@ export function PlayerChips() {
           key={p.id}
           state={view}
           id={p.id}
-          me={me}
+          me={mySeat}
           open={open === p.id}
-          thinking={!busy && (p.isBot || online) && p.id !== me && isWaitingOn(view, p.id) && !awaitsAnswerFrom(view, me)}
+          thinking={!busy && (p.isBot || online) && p.id !== mySeat && isWaitingOn(view, p.id) && (mySeat === null || !awaitsAnswerFrom(view, mySeat))}
           onToggle={() => setOpen(open === p.id ? null : p.id)}
         />
       ))}
@@ -77,7 +81,7 @@ export function PlayerChips() {
             exit={{ '--fade': 0, y: -4, transition: { duration: 0.15 } }}
             transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
           >
-            <PlayerPanel state={view} id={open} me={me} thinking={false} anchor={false} />
+            <PlayerPanel state={view} id={open} me={mySeat} thinking={false} anchor={false} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -85,7 +89,7 @@ export function PlayerChips() {
   );
 }
 
-function PlayerChip({ state, id, me, open, thinking, onToggle }: { state: GameState; id: PlayerId; me: PlayerId; open: boolean; thinking: boolean; onToggle: () => void }) {
+function PlayerChip({ state, id, me, open, thinking, onToggle }: { state: GameState; id: PlayerId; me: PlayerId | null; open: boolean; thinking: boolean; onToggle: () => void }) {
   const p = state.players[id];
   const pal = PLAYER_PALETTE[p.color];
   const held = total(useHand(id));

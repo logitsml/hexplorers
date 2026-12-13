@@ -39,8 +39,7 @@ const cards = (n: number, commodities: boolean) => (commodities ? (n === 1 ? 'a 
 
 /** Make the moves chosen together, one landing after another: the reason for a refusal goes to the error bar. */
 function actAll(moves: Action[]): boolean {
-  const p = session.presenter;
-  const err = p ? p.actAll(moves) : 'No game in progress';
+  const err = session.actAll(moves);
   if (err) explain(err);
   else sfx.play('click');
   return !err;

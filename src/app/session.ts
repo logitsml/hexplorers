@@ -697,6 +697,7 @@ class Session {
         onChat: (l) => this.room === room && useUI.getState().pushChat(l),
         // (The table's anchor is everyone's: the paused pill and the menu say so, and Carry on lifts it.)
         onPaused: (on) => this.room === room && useUI.getState().set({ paused: on }),
+        onReconnect: () => this.room === room && this.presenter?.onReconnect(),
         // Put ashore, the seat taken up elsewhere, or the room gone: the harbour's card says why
         // (and, for a seat that moved to another tab, offers it back). From the table, the island
         // sinks first.
@@ -822,6 +823,13 @@ class Session {
     // frozen until P was pressed again.)
     if (useUI.getState().paused) this.setPaused(false);
     return this.presenter.act(action);
+  }
+
+  /** Submit a sequence of actions chosen together (unpausing a solo game first, as act does). */
+  actAll(actions: Action[]): string | null {
+    if (!this.presenter) return 'No game in progress.';
+    if (useUI.getState().paused) this.setPaused(false);
+    return this.presenter.actAll(actions);
   }
 
   private qualityQueue: Promise<void> = Promise.resolve();

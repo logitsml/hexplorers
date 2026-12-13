@@ -55,13 +55,17 @@ export function PlayerPanels() {
   const view = useUI((s) => s.view);
   const me = useUI((s) => s.me);
   const busy = useUI((s) => s.busy);
+  const replay = useUI((s) => s.replay !== null);
+  const watching = useUI((s) => !!s.online?.watch);
   // (Online the others are people too: their panels show them thinking as the crew's do.)
   const online = useUI((s) => s.online !== null);
   if (!view) return null;
+  const spectating = replay || watching || !!session.presenter?.spectating || !!view.players[me]?.isBot;
+  const mySeat: PlayerId | null = spectating ? null : me;
   return (
     <div className="players" data-hud-obstacle="players">
       {view.players.map((p) => (
-        <PlayerPanel key={p.id} state={view} id={p.id} me={me} thinking={!busy && (p.isBot || online) && p.id !== me && isWaitingOn(view, p.id) && !awaitsAnswerFrom(view, me)} />
+        <PlayerPanel key={p.id} state={view} id={p.id} me={mySeat} thinking={!busy && (p.isBot || online) && p.id !== mySeat && isWaitingOn(view, p.id) && (mySeat === null || !awaitsAnswerFrom(view, mySeat))} />
       ))}
       {/* The expansions' standing information (the guild board, the ventures, the disaster track) under the players,
           one width with them; the view's switch at the column's foot. */}
@@ -104,7 +108,7 @@ function Thinking() {
  * A player's panel. `anchor` false is the copy that opens from a phone's player chip: it carries
  * in words what the big HUD only says in tooltips (hidden points, the seat's mark).
  */
-export function PlayerPanel({ state, id, me, thinking, anchor = true }: { state: GameState; id: PlayerId; me: PlayerId; thinking: boolean; anchor?: boolean }) {
+export function PlayerPanel({ state, id, me, thinking, anchor = true }: { state: GameState; id: PlayerId; me: PlayerId | null; thinking: boolean; anchor?: boolean }) {
   const p = state.players[id];
   const hand = useHand(id);
   const pal = PLAYER_PALETTE[p.color];

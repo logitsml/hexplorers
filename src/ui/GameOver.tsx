@@ -88,6 +88,8 @@ const COLUMNS: [string, UiIconName][] = [
 export function GameOverModal() {
   const view = useUI((s) => s.view);
   const me = useUI((s) => s.me);
+  const replay = useUI((s) => s.replay !== null);
+  const watching = useUI((s) => !!s.online?.watch);
   // Online, the room's count of each seat's points: a seat's view never shows the others' hidden cards.
   const roomPoints = useUI((s) => s.online?.points);
   const [again, setAgain] = useState(false);
@@ -109,6 +111,8 @@ export function GameOverModal() {
   // (Nobody wins when pollution takes the island: only the Steward is honoured.)
   const winner = view.winner ?? null;
   const steward = winner === null ? (view.ext.oil?.steward ?? null) : null;
+  const spectating = replay || watching || !!session.presenter?.spectating || !!view.players[me]?.isBot;
+  const iWon = !spectating && winner === me;
   const rows = view.players
     .map((p) => {
       const b = victoryBreakdown(view, p.id);
@@ -128,11 +132,11 @@ export function GameOverModal() {
     // Wide enough for its four ways on in one row: at 620 the first ran off the card's left edge.)
     <Modal width={720} onClose={again ? undefined : viewIsland}>
       {/* The result first and largest, under its emblem: a trophy for a win of yours, a crown for another's. */}
-      <div className={`results-head${winner === null ? ' lost' : winner === me ? ' won' : ''}`}>
+      <div className={`results-head${winner === null ? ' lost' : iWon ? ' won' : ''}`}>
         <span className="results-emblem" aria-hidden>
-          <LineIcon name={winner === null ? 'flag' : winner === me ? 'trophy' : 'crown'} size={28} />
+          <LineIcon name={winner === null ? 'flag' : iWon ? 'trophy' : 'crown'} size={28} />
         </span>
-        <h3>{winner === null ? 'The island is lost.' : winner === me ? 'Victory! The island is yours.' : `${view.players[winner].name} wins!`}</h3>
+        <h3>{winner === null ? 'The island is lost.' : iWon ? 'Victory! The island is yours.' : `${view.players[winner].name} wins!`}</h3>
       </div>
       <p className="sub">
         {winner === null ? `Pollution has taken it after ${view.turn} turns, and nobody wins.${steward !== null ? ` ${view.players[steward].name}, the Steward, is honoured.` : ''}` : `Final standings after ${view.turn} turns.`}

@@ -35,7 +35,7 @@ import {
 import type { World } from '../render/World';
 import type { BoardView } from '../render/board/boardView';
 import type { MarksMode } from '../render/board/marks';
-import { fogWithinReach } from '../render/board/fogBoard';
+import { fogWithinReach, hiddenHexes } from '../render/board/fogBoard';
 import { reducedMotion } from '../app/display';
 import { THROW_TIME } from '../render/fx/dice3d';
 import type { GameHost, HostMessage } from './host';
@@ -187,12 +187,28 @@ export class Presenter {
         const m = this.queue.shift()!;
         this.catchUp();
         try {
-          if (m.jump) await this.jumpTo(m.state);
-          else await this.presentEvents(m.events, m.state);
+          if (m.jump) {
+            // A snapshot jump supersedes any in-flight local batch.
+            this.batchSent = null;
+            if (ui().batch.length) ui().set({ batch: [] });
+            await this.jumpTo(m.state);
+          } else {
+            await this.presentEvents(m.events, m.state);
+          }
         } catch (e) {
           if (e !== DISPOSED) console.error('presentation error', e);
         }
         if (this.disposed) break;
+        // Advance a multi-move batch only once the move we actually sent has landed (an intervening
+        // player's or bot's record arriving online must not shift the batch early).
+        if (this.batchSent !== null && m.actor === this.me) {
+          if (m.action && JSON.stringify(m.action) === this.batchSent) {
+            this.batchSent = null;
+          } else {
+            this.batchSent = null;
+            if (ui().batch.length) ui().set({ batch: [] });
+          }
+        }
         this.commit(m.state);
         // (The room hears it, and holds its next bot move for it: see RemoteHost.presented.)
         if (m.seq !== undefined) this.host.presented?.(m.seq);
@@ -247,9 +263,14 @@ export class Presenter {
         this.view.crows(next.robberHex);
       }
     }
+    const wasHidden = new Set(hiddenHexes(before));
+    const nowHidden = new Set(hiddenHexes(next));
     for (const h of next.board.hexes) {
-      if (before.board.hexes[h.id] && before.board.hexes[h.id].terrain !== h.terrain) await this.anim(this.world.fog?.reveal(next, h.id, { instant: true, calm: true }) ?? Promise.resolve());
+      if ((wasHidden.has(h.id) && !nowHidden.has(h.id)) || (before.board.hexes[h.id] && before.board.hexes[h.id].terrain !== h.terrain)) {
+        await this.anim(this.world.fog?.reveal(next, h.id, { instant: true, calm: true }) ?? Promise.resolve());
+      }
     }
+    this.world.disasters?.sync(next);
     this.showRoute(next);
   }
 
@@ -291,8 +312,11 @@ export class Presenter {
 
   private afterIdle() {
     if (this.disposed) return;
-    // (Mid-batch, the decision isn't settled yet: the next move goes before anything is offered.)
-    if (ui().batch.length && this.nextInBatch()) return;
+    // (Mid-batch, the decision isn't settled yet: wait for the in-flight move to land, then send the next.)
+    if (ui().batch.length) {
+      if (this.batchSent !== null) return;
+      if (this.nextInBatch()) return;
+    }
     // (A pacing default you've asked for answers for you before the decision is offered at all.)
     if (this.autoAnswer()) return;
     const s = this.host.state;
@@ -392,6 +416,9 @@ export class Presenter {
     return null;
   }
 
+  /** Serialised JSON of the batch head currently in flight, until it lands in pump() or is refused. */
+  private batchSent: string | null = null;
+
   /**
    * Make moves chosen together that the engine takes one at a time (the cards of a hand pick): the
    * first now, each of the rest once the one before has landed (`nextInBatch`), so a room online,
@@ -400,8 +427,12 @@ export class Presenter {
   actAll(actions: Parameters<GameHost['submit']>[1][]): string | null {
     if (!actions.length) return null;
     ui().set({ batch: actions });
+    this.batchSent = JSON.stringify(actions[0]);
     const err = this.act(actions[0]);
-    if (err) ui().set({ batch: [] });
+    if (err) {
+      this.batchSent = null;
+      ui().set({ batch: [] });
+    }
     return err;
   }
 
@@ -413,12 +444,15 @@ export class Presenter {
   private nextInBatch(): boolean {
     const [, next, ...rest] = ui().batch;
     if (!next) {
+      this.batchSent = null;
       ui().set({ batch: [] });
       return false;
     }
     ui().set({ batch: [next, ...rest] });
     const key = JSON.stringify(next);
+    this.batchSent = key;
     if (!legalActions(this.host.state, this.me).some((a) => JSON.stringify(a) === key) || this.act(next) !== null) {
+      this.batchSent = null;
       ui().set({ batch: [] });
       return false;
     }
@@ -448,12 +482,27 @@ export class Presenter {
   /** A hand pick's dialog has opened for the decision owed now (it opens once, as a discard's does). */
   private cardsShown = false;
 
-  /** A move refused: its sound, and the reason for a moment. */
+  /** A move refused: its sound, the reason for a moment, and mandatory prompts put back up if closed. */
   private refused(error: string) {
     // (What was left of a batch answered the decision as it stood before this.)
-    if (ui().batch.length) ui().set({ batch: [] });
+    this.batchSent = null;
+    if (ui().batch.length) {
+      ui().set({ batch: [] });
+      this.cardsShown = false;
+    }
     sfx.play('error');
     showError(error);
+    if (!this.running && !this.disposed) this.updateInteraction(this.host.state);
+  }
+
+  /** Online socket reconnected: drop any unacked batch head and re-open mandatory prompts if seq did not move. */
+  onReconnect() {
+    this.batchSent = null;
+    if (ui().batch.length) {
+      ui().set({ batch: [] });
+      this.cardsShown = false;
+    }
+    if (!this.running && !this.disposed) this.updateInteraction(this.host.state);
   }
 
   updateInteraction(s: GameState) {

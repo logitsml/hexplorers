@@ -310,4 +310,22 @@ describe('RemoteHost against a scripted room', () => {
     expect(seenAfter.length).toBe(seenBefore + 1);
     expect(seenAfter.at(-1)?.seq).toBe(3);
   });
+
+  it('clears inflight guard and advances move counter on reconnect', () => {
+    const room = new FakeRoom({ seed: 7 });
+    const me = client(room, 0);
+    while (room.state.currentPlayer !== 0) {
+      room.botStep();
+      while (service(room, [me]));
+    }
+    const a = botDecide(me.host.state, 0, createBotMemory({ waitForHumans: true }), 'normal')!;
+    expect(me.host.submit(0, a)).toEqual({ ok: true });
+    expect(me.host.sending).toBe(true);
+    // Socket drops and reconnects with a welcome before the old send is acked -> must clear sending immediately.
+    me.host.onReconnect(5);
+    expect(me.host.sending).toBe(false);
+    expect(me.host.submit(0, a)).toEqual({ ok: true });
+    const lastAct = me.sent.filter((m): m is Extract<ClientMsg, { t: 'act' }> => m.t === 'act').at(-1)!;
+    expect(lastAct.n).toBe(6);
+  });
 });

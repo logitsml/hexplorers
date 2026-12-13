@@ -432,6 +432,12 @@ export class RemoteHost implements GameHost {
     this.inflight = null;
   }
 
+  /** A new socket opened after a drop: any unacked move sent on the old socket is gone (or acked below). */
+  onReconnect(ackN?: number) {
+    if (ackN !== undefined) this.n = Math.max(this.n, ackN);
+    this.clearInflight();
+  }
+
   /** A move is on its way and unanswered. */
   get sending() {
     return this.inflight !== null;

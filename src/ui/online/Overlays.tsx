@@ -260,18 +260,18 @@ function LiveAway() {
     check.current = null;
     const a = away.current;
     const host = session.room?.host;
-    if (!a || !a.back || !host) return;
+    if (!a || !a.back || !host || me === null) return;
     if (host.catchUp || host.backlog > 0) return void (check.current = setTimeout(settle, 400));
     away.current = null;
     if (Date.now() - a.since < AWAY_NEWS_MS) return;
     const name = (p: PlayerId) => host.newest.players[p]?.name ?? 'Someone';
-    const ls = a.jumped ? sinceMark(a.mark, host.newest, me ?? 0) : fromEvents(a.events, me, name);
+    const ls = a.jumped ? sinceMark(a.mark, host.newest, me) : fromEvents(a.events, me, name);
     if (ls.length) setLines(ls);
   };
   const start = () => {
     const host = session.room?.host;
-    if (!host || away.current) return;
-    away.current = { since: Date.now(), mark: markOf(host.newest, me ?? 0), events: [], jumped: null, back: false };
+    if (!host || away.current || me === null) return;
+    away.current = { since: Date.now(), mark: markOf(host.newest, me), events: [], jumped: null, back: false };
   };
   const back = () => {
     if (!away.current) return;
@@ -280,10 +280,12 @@ function LiveAway() {
   };
   // Away: the link down, or the page out of sight; back: the link up and the page in view.
   useEffect(() => {
+    if (me === null) return;
     if (link === 'reconnecting' || link === 'offline') start();
     else if (link === 'open' && document.visibilityState === 'visible') back();
-  }, [link]);
+  }, [link, me]);
   useEffect(() => {
+    if (me === null) return;
     const vis = () => (document.visibilityState === 'hidden' ? start() : useOnline.getState().link === 'open' && back());
     document.addEventListener('visibilitychange', vis);
     const host = session.room?.host;

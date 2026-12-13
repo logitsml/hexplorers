@@ -134,9 +134,8 @@ export function SupplyTrade() {
     return taken.map((k): Action => ({ type: 'bankTrade', give, get: k as Card, times: gets[k] }));
   })();
   const trade = () => {
-    const p = session.presenter;
-    if (!deals.length || !p) return;
-    const err = deals.length > 1 ? p.actAll(deals) : session.act(deals[0]);
+    if (!deals.length) return;
+    const err = deals.length > 1 ? session.actAll(deals) : session.act(deals[0]);
     if (!err) setGets({});
   };
 

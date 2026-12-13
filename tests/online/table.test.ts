@@ -49,6 +49,13 @@ describe('whom the table waits on', () => {
     expect(owedKey(offer, (p + 1) % 3)).toBe('x7');
     expect(owedKey(offer, (p + 2) % 3)).toBeNull();
     expect(owedKey({ ...offer, trade: { ...offer.trade!, responses: { [(p + 1) % 3]: 'rejected' } } }, (p + 1) % 3)).toBeNull();
+    // During a blocking discard or pending decision, the turn player does NOT owe a move unless they are in it.
+    const disc: GameState = { ...s, phase: 'discard', pendingDiscards: { [(p + 1) % 3]: 4 } };
+    expect(owedKey(disc, p)).toBeNull();
+    expect(owedKey(disc, (p + 1) % 3)).toBe(`d${s.turn}`);
+    const pend: GameState = { ...s, phase: 'main', pending: [{ kind: 'guilds/discard', players: [(p + 1) % 3], data: { kind: 'guilds/discard', left: 1 } }] };
+    expect(owedKey(pend, p)).toBeNull();
+    expect(owedKey(pend, (p + 1) % 3)).toBe(`p${s.turn}:1:guilds/discard`);
     expect(owedKey({ ...s, phase: 'gameOver' }, p)).toBeNull();
   });
 
