@@ -484,9 +484,9 @@ export const BOT_PACE: Record<Settings['botPace'], number> = { quick: 0.55, norm
 /** How much faster a skipped opening plays out: its 5.7 s in about 0.7, the island still seen to rise. */
 export const INTRO_RUSH = 8;
 
-/** How fast animations run: the setting, times a replay's speed (or its fast-forward), hurried, catching up, or an opening skipped. */
+/** How fast animations run: the setting, times a replay's speed (or its fast-forward, never slower than it), hurried, catching up, or an opening skipped. */
 export const speedOf = (s: Pick<UIStore, 'settings' | 'replay' | 'hurry'> & Partial<Pick<UIStore, 'catchUp' | 'introSkip'>>) =>
-  Math.max(0.25, s.settings.animationSpeed * (s.replay ? (s.replay.ff ? 6 : s.replay.speed) : 1) * (s.hurry ? 3 : 1) * (s.catchUp ? 4 : 1) * (s.introSkip ? INTRO_RUSH : 1));
+  Math.max(0.25, s.settings.animationSpeed * (s.replay ? (s.replay.ff ? Math.max(6, s.replay.speed * 2) : s.replay.speed) : 1) * (s.hurry ? 3 : 1) * (s.catchUp ? 4 : 1) * (s.introSkip ? INTRO_RUSH : 1));
 
 export const animSpeed = () => speedOf(useUI.getState());
 

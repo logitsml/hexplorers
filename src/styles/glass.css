@@ -294,7 +294,9 @@
 }
 :root[data-look='glass'] :is(.btn, .icon-btn, .build-btn, .tile, .res-pick) { border-radius: 14px; }
 :root[data-look='glass'] :is(.seg, .tabs) { border-radius: 14px; }
-:root[data-look='glass'] :is(.seg button, .tabs [role='tab'], .tabs .tab-pill) { border-radius: 10px; }
+/* (Each inside its well's corner, less the well's padding: a segment's 3px, a tab's 4px.) */
+:root[data-look='glass'] .seg button { border-radius: 11px; }
+:root[data-look='glass'] :is(.tabs [role='tab'], .tabs .tab-pill) { border-radius: 10px; }
 :root[data-look='glass'] .menu-card.parchment { border-radius: 999px; }
 :root[data-look='glass'] .menu-card.small.parchment { border-radius: 999px; }
 /* The title plate: the accent's strongest pale shade, the wordmark and tagline in its dark ones. */

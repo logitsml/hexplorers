@@ -921,6 +921,9 @@ const TokenStack = memo(function TokenStack({ t }: { t: TokenHolding }) {
 // ------------------------------------------------------------------ actions
 
 /** In place of the actions while a finished game is watched back. */
+/** The replay's speeds: up to 16×, a long game's whole replay in a few minutes. */
+const REPLAY_SPEEDS = [1, 2, 4, 8, 16];
+
 function ReplayPanel() {
   const r = useUI((s) => s.replay)!;
   const turn = useUI((s) => s.view?.turn ?? 0);
@@ -954,7 +957,7 @@ function ReplayPanel() {
         </button>
       </div>
       <div className="seg" role="group" aria-label="Replay speed">
-        {[1, 2, 4].map((x) => (
+        {REPLAY_SPEEDS.map((x) => (
           <button key={x} className={r.speed === x ? 'on' : ''} aria-pressed={r.speed === x} onClick={() => c.speed(x)}>
             {x}×
           </button>

@@ -2027,8 +2027,9 @@ body:has(.modal-backdrop) .quality-toast {
   flex: 2 1 180px;
 }
 
+/* (The speeds as wide as a row of buttons, sharing a line with them as they do with each other.) */
 .cdock-panel > .replay-panel .seg {
-  flex: 0 0 auto;
+  flex: 2 1 180px;
   margin: 0;
 }
 

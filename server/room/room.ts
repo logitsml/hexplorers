@@ -1979,6 +1979,14 @@ export class Room {
     const seat = c.seat;
     if (!this.personAt(seat) || !owed(t.state).some((o) => o.seat === seat && o.key === c.key)) return;
     this.open.clocks = { clocks: this.open.clocks.clocks.filter((x) => x !== c) };
+    // An offer let go unanswered is declined: anyone may leave an offer be, so it's no move missed
+    // and doesn't count toward being away. (It did: a person who let two offers pass while others
+    // bargained went to a bot, which then played their whole turn the moment it came.)
+    if (c.key.startsWith('x')) {
+      const tr = t.state.trade;
+      if (tr) this.commit(seat, { type: 'respondTrade', accept: false, offer: tr.id }, { by: 'timer' });
+      return;
+    }
     this.open.expiries[seat] = (this.open.expiries[seat] ?? 0) + 1;
     this.notice('all', 'timeout', seat);
     if (this.open.expiries[seat] >= AFK_EXPIRIES) {
@@ -1987,8 +1995,7 @@ export class Room {
       return;
     }
     if (c.kind === 'decision') {
-      const tr = t.state.trade;
-      const action: Action | null = c.key.startsWith('x') && tr ? { type: 'respondTrade', accept: false, offer: tr.id } : t.botMoveFor(seat);
+      const action = t.botMoveFor(seat);
       if (action) this.commit(seat, action, { by: 'timer' });
       return;
     }

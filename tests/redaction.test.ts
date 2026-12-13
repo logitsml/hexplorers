@@ -76,6 +76,35 @@ describe('module decision redaction', () => {
     expect(s.pending).toEqual([]);
   });
 
+  it('lets a tribute or a spymaster take what it showed, checked on the taker’s own view as online play checks a move', () => {
+    // Online, a move is tried on the seat's view before it's sent: the target's hand there was one
+    // count under ore, so every tribute card but ore, and every spymaster's venture, was refused.
+    let s = game(['guilds']);
+    main(s, 0);
+    giveVenture(s, 0, 'tribute');
+    giveVenture(s, 0, 'spymaster');
+    giveVenture(s, 2, 'trader');
+    grant(s, 2, { brick: 2, cloth: 1, wool: 1 });
+    s.longestRoadHolder = 2;
+    s = mustApply(s, 0, { type: 'guilds/play', card: 'tribute', target: 2 }).state;
+    const takes = legalActions(redactState(s, 0), 0);
+    expect(takes).toContainEqual({ type: 'guilds/take', card: 'brick' });
+    for (const a of takes) expect(applyAction(redactState(s, 0), 0, a)).toMatchObject({ ok: true });
+    s = mustApply(s, 0, { type: 'guilds/take', card: 'brick' }).state;
+    expect(applyAction(redactState(s, 0), 0, { type: 'guilds/take', card: 'cloth' })).toMatchObject({ ok: true });
+    s = mustApply(s, 0, { type: 'guilds/take', card: 'cloth' }).state;
+    parity(s);
+    // Only the taker sees the hand: the others still see one count.
+    expect(redactState(s, 1).players[2].hand).toMatchObject({ brick: 0, cloth: 0, wool: 0 });
+
+    s = mustApply(s, 0, { type: 'guilds/play', card: 'spymaster', target: 2 }).state;
+    const view = redactState(s, 0);
+    expect(view.ext.guilds!.hands[2]).toEqual(s.ext.guilds!.hands[2]);
+    expect(redactState(s, 1).ext.guilds!.hands[2].every((c) => c === 'hidden')).toBe(true);
+    expect(applyAction(view, 0, { type: 'guilds/takeVenture', card: 'trader' })).toMatchObject({ ok: true });
+    parity(s);
+  });
+
   it('offers no Barter when the only commodities are in our own hand', () => {
     const s = game(['guilds']);
     main(s, 0);

@@ -25,7 +25,7 @@ import {
   seatVertex,
 } from './rules';
 import type { GuildsAction, GuildsPending } from './types';
-import { VENTURES, ventureCopies } from './ventures';
+import { VENTURES, ventureCopies, ventureKinds } from './ventures';
 
 const levelsZero = (): Record<Track, number> => ({ learning: 0, commerce: 0, statecraft: 0 });
 
@@ -197,10 +197,17 @@ export const guilds: RuleModule = {
       const g = guildsOf(s);
       g.hands = g.hands.map((h, p) => (p === viewer ? h : h.map(() => 'hidden' as const)));
       for (const t of TRACKS) g.decks[t] = g.decks[t].map(() => 'hidden' as const);
-      // What a spymaster or a tribute revealed is for the eyes of whoever played it.
+      // What a spymaster or a tribute revealed is for the eyes of whoever played it. They see the
+      // hand it showed them as it is (nothing else moves while the decision is owed), so a move
+      // checked on their view, as online play checks one before sending it, finds the card there.
       for (const p of s.pending) {
-        if (!p.kind.startsWith('guilds/') || (viewer !== null && p.players.includes(viewer))) continue;
+        if (!p.kind.startsWith('guilds/')) continue;
         const d = p.data as GuildsPending;
+        if (viewer !== null && p.players.includes(viewer)) {
+          if (d.kind === 'guilds/spy') g.hands[d.target] = d.seen.slice();
+          if (d.kind === 'guilds/tribute') for (const k of ventureKinds(s)) s.players[d.target].hand[k] = d.seen[k];
+          continue;
+        }
         if (d.kind === 'guilds/spy') d.seen = d.seen.map(() => 'hidden' as const);
         if (d.kind === 'guilds/tribute') d.seen = emptyCards();
       }

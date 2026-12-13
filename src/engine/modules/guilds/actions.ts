@@ -230,8 +230,8 @@ function answers(s: GameState, player: PlayerId, d: GuildsPending): Action[] {
       return ventureKinds(s)
         .filter((k) => hand[k] > 0)
         .map((card) => ({ type: 'guilds/discardCard', card }));
-    // (What the venture let the player see, which a view redacted for them still carries; the
-    // target's own hand is hidden there.)
+    // (What the venture let the player see, which a view redacted for them still carries, as it
+    // does the target's hand: see the guilds' redact.)
     case 'guilds/tribute':
       return ventureKinds(s)
         .filter((k) => d.seen[k] > 0)
