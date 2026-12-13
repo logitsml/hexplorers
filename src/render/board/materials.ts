@@ -606,10 +606,11 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     const v = vec2(0, 0).toVar();
     If(rocky.mul(closeFade).greaterThan(0.002), () => {
       const p = positionWorld;
-      const grit = mx_noise_float(p.mul(52)).mul(closeFade);
+      // Multi-octave mineral grit + angular cellular micro-facets (no zero-crossing contour loops on clay hills).
+      const grit = mx_fractal_noise_float(p.mul(vec3(36, 72, 36)), 3, 2.1, 0.52).mul(closeFade);
       const crystal = mx_noise_float(p.mul(125)).mul(fineFade);
-      const fissure = smoothstep(0.14, 0.0, mx_noise_float(p.mul(vec3(26, 54, 26))).abs()).mul(closeFade);
-      v.assign(vec2(grit.mul(0.55).add(crystal.mul(0.45)), fissure));
+      const facets = mx_worley_noise_float(p.mul(32)).sub(0.5).mul(closeFade);
+      v.assign(vec2(grit.mul(0.58).add(crystal.mul(0.42)), facets));
     });
     return v;
   })();
@@ -623,7 +624,7 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
   })();
   m.normalNode = Fn(() => {
     const p = positionWorld;
-    const rock = strata.mul(0.005).add(grain.mul(0.007)).add(rockNoise.z.mul(0.012)).add(rockMicro.x.mul(0.0045)).sub(rockMicro.y.mul(0.004));
+    const rock = strata.mul(0.005).add(grain.mul(0.007)).add(rockNoise.z.mul(0.012)).add(rockMicro.x.mul(0.0042)).add(rockMicro.y.mul(0.0038));
     const turf = mx_noise_float(p.mul(28)).mul(0.0022).mul(detailFade(28)).add(turfMicro.mul(0.0024));
     const ground = bumpedNormal(mix(turf, rock, rocky), 1);
     // Puddles: flat water, ringed by double-crest raindrops while it rains.
@@ -650,8 +651,8 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     const green = grassy(vertexColor().rgb).mul(rocky.oneMinus());
     // Gusts sweeping over the turf: blades bent by the wind show their paler sides.
     c.assign(c.mul(gust(p.xz).mul(green).mul(0.08).add(1)));
-    // Rock strata, mineral grain, and crisp close-up micro-fissures on steep rocky ground.
-    const rockShade = mix(float(1), strata.mul(0.15).add(0.97).mul(grain.mul(0.15).add(0.97)).mul(rockMicro.x.mul(0.14).add(1)).mul(rockMicro.y.mul(0.24).oneMinus()), rocky);
+    // Rock strata, mineral grain, and crisp close-up cellular micro-facets on steep rocky ground.
+    const rockShade = mix(float(1), strata.mul(0.15).add(0.97).mul(grain.mul(0.15).add(0.97)).mul(rockMicro.x.mul(0.14).add(1)).mul(rockMicro.y.mul(0.16).add(1)), rocky);
     c.assign(c.mul(rockShade));
     // Moss settles on rock that faces up but away from the sun (damp, shaded ledges), and
     // gravel collects on the moderately steep ground at the foot of crags.

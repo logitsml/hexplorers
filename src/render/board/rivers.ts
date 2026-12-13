@@ -5,7 +5,7 @@
 // river pours over the cliff lip into the sea in a curtain of white water with spray at its foot.
 
 import * as THREE from 'three/webgpu';
-import { Fn, If, attribute, clamp, float, int, mix, mx_noise_float, mx_worley_noise_vec2, normalLocal, positionLocal, positionWorld, reflect, sin, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
+import { Fn, If, attribute, clamp, float, int, mix, mx_noise_float, normalLocal, positionLocal, positionWorld, reflect, sin, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
 import type { Node } from 'three/webgpu';
 import { pooled, bumpedNormal, detailFade, rockMaterial, foliageMaterial, type TileEffects } from './materials';
 import { windDir, windStrength } from '../env/wind';
@@ -107,16 +107,19 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
   const bank = smoothstep(0.72, 1.02, w.w).mul(smoothstep(0.45, 0.8, pocket)).mul(calm.oneMinus());
   // (A little even on the flat: stray flecks drifting down show which way it runs.)
   const carry = tumble.mul(1.1).add(bank.mul(0.6)).add(calm.oneMinus().mul(0.14));
-  // Rapids & turbulent cascades break into lacy Worley bubble cells rather than smooth Perlin streaks.
-  const rapidLace = Fn(() => {
+  // Rapids & turbulent cascades break into warped, organic frothy turbulence (avoiding rigid
+  // Voronoi cell walls that stretch into geometric triangles down steep mountain chutes).
+  const rapidFroth = Fn(() => {
     const out = float(0).toVar();
-    If(carry.greaterThan(0.28).and(oil.lessThan(0.5)), () => {
-      const cell = mx_worley_noise_vec2(vec3(along.mul(14), w.y.mul(36), time.mul(0.55)));
-      out.assign(smoothstep(0.2, 0.02, cell.y.sub(cell.x)).mul(smoothstep(0.28, 0.72, carry)));
+    If(carry.greaterThan(0.24).and(oil.lessThan(0.5)), () => {
+      const q = vec3(along.mul(18).add(warp.mul(1.8)), w.y.mul(44).add(warp.mul(2.4)), time.mul(0.8));
+      const coarse = mx_noise_float(q).mul(0.5).add(0.5);
+      const fine = mx_noise_float(q.mul(vec3(2.4, 2.2, 1.5)).add(7.3)).mul(0.5).add(0.5);
+      out.assign(smoothstep(0.32, 0.78, coarse.mul(0.6).add(fine.mul(0.4))).mul(smoothstep(0.24, 0.75, carry)));
     });
     return out;
   })();
-  const froth = max(streak.mul(0.65).add(pocket.mul(0.35)), rapidLace.mul(0.92));
+  const froth = max(streak.mul(0.65).add(pocket.mul(0.35)), rapidFroth.mul(0.88));
   const foam = smoothstep(float(1.0).sub(carry.mul(0.6)), float(1.1).sub(carry.mul(0.45)), froth).mul(oil.oneMinus());
   // The island's fresh water (FRESH: the lake's): deep in the middle, paler and greener in the
   // shallows at the banks. Aerated water, paler where it tumbles, in patches with the streaks
@@ -515,14 +518,14 @@ function fallMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial {
     // The river's water (liquidMaterial's, tumbling: deep teal lightened where it's aerated) over
     // the lip, turning to froth as it falls.
     const river = mix(FRESH.deep, FRESH.aerated, aerate.mul(0.6).add(0.15));
-    const froth = vec3(0.9, 0.94, 0.94);
+    const froth = vec3(0.72, 0.78, 0.8);
     const col = mix(mix(river, froth, white), froth, patch);
     m.colorNode = vec4(col, 1);
-    m.roughnessNode = mix(float(0.12), float(0.5), max(white, patch));
+    m.roughnessNode = mix(float(0.12), float(0.55), max(white, patch));
     // The sky in the glassy water at the lip, as on the river; the white water lights itself a little.
     const view = normalize(cameraPosition.sub(positionWorld));
-    const glance = vec3(0.26, 0.42, 0.58).mul(effects.sunTint).mul(pow(float(1).sub(abs(dot(view, vec3(0, 1, 0)))), 3).mul(0.4).add(0.05)).mul(aerate.oneMinus()).mul(patch.oneMinus());
-    m.emissiveNode = col.mul(effects.sunTint.mul(0.22).add(0.04)).mul(max(white, patch)).add(glance);
+    const glance = vec3(0.26, 0.42, 0.58).mul(effects.sunTint).mul(pow(float(1).sub(abs(dot(view, vec3(0, 1, 0)))), 3).mul(0.35).add(0.04)).mul(aerate.oneMinus()).mul(patch.oneMinus());
+    m.emissiveNode = col.mul(effects.sunTint.mul(0.12).add(0.035)).mul(max(white, patch)).add(glance);
     return m;
   });
 }

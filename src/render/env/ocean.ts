@@ -844,20 +844,20 @@ export class Ocean {
         const ax = mix(float(0.048), float(0.115), gustNorm).mul(mix(float(1), float(1.7), farFade)).mul(mix(float(1), float(1.45), moonGlow));
         const ay = ax.mul(0.72);
         const dTerm = tdh.mul(tdh).div(ax.mul(ax)).add(bdh.mul(bdh).div(ay.mul(ay))).add(ndh.mul(ndh));
-        const broadPath = float(1).div(max(dTerm.mul(dTerm).mul(ax).mul(ay).mul(14), 0.35)).mul(mix(float(0.36), float(0.24), farFade));
+        const broadPath = float(1).div(max(dTerm.mul(dTerm).mul(ax).mul(ay).mul(14), 0.38)).mul(mix(float(0.24), float(0.16), farFade));
         // Tight pinpoint diamond micro-glints on sharp capillary wavelets.
         const aM = mix(float(0.017), float(0.028), gustNorm);
         const dm = float(1).sub(ndhMicro.mul(ndhMicro)).div(aM.mul(aM)).add(ndhMicro.mul(ndhMicro));
-        const diamonds = float(1).div(max(dm.mul(dm).mul(aM).mul(aM).mul(90), 0.38)).mul(farFade.oneMinus()).mul(mix(float(0.65), float(1.0), ultraTier));
+        const diamonds = float(1).div(max(dm.mul(dm).mul(aM).mul(aM).mul(90), 0.42)).mul(farFade.oneMinus()).mul(mix(float(0.55), float(0.78), ultraTier));
         const raw = broadPath.add(diamonds);
         // Smooth highlight shoulder prevents sun glitter from blowing out into flat white patches.
-        return min(raw.div(raw.mul(0.45).add(1)), float(1.85));
+        return min(raw.div(raw.mul(0.65).add(1)), float(1.25));
       })();
       // Passing cloud shadows deepen the sea into cool sapphire-teal rather than dimming neutrally.
       const cloudSea = mix(vec3(0.58, 0.68, 0.82), vec3(1, 1, 1), shade.mul(0.65).add(0.35));
       const lit = mix(body.mul(night.mul(1.1)), body, this.daylight).mul(cloudSea).mul(mix(vec3(1, 1, 1), this.lightTint, 0.5));
       // Keep sunset/golden-hour sun glitter radiant at low sun angles without clipping; moonlit silver path at night.
-      const sunGlintGain = smoothstep(-0.04, 0.14, this.sunDir.y).mul(float(1).add(smoothstep(0.32, 0.04, this.sunDir.y).mul(0.22)));
+      const sunGlintGain = smoothstep(-0.04, 0.14, this.sunDir.y).mul(float(1).add(smoothstep(0.32, 0.04, this.sunDir.y).mul(0.12)));
       const glintGain = max(sunGlintGain.mul(this.daylight.mul(0.45).add(0.55)), moonGlow.mul(0.55));
       const sparkle = this.sunColor.mul(glint).mul(glintGain).mul(foamAll.oneMinus()).mul(shade);
       // Lightning bolts throw an electric-blue specular sheen across the storm wave facets.
@@ -876,7 +876,7 @@ export class Ocean {
         normalNode,
         colorNode: vec4(foamColor.mul(foamAll), 1),
         // Cat's paws gusts + far-sea Toksvig transfer modulate surface roughness cleanly.
-        roughnessNode: mix(max(mix(mix(float(0.065), float(0.16), gustNorm), float(0.24), farFade), silted.mul(0.32)), float(0.78), foamAll),
+        roughnessNode: mix(max(mix(mix(float(0.11), float(0.18), gustNorm), float(0.26), farFade), silted.mul(0.32)), float(0.78), foamAll),
         emissivePlain,
         mirrorSlope,
         mirrored: (mirror: ReturnType<typeof reflector>) => {
@@ -894,11 +894,11 @@ export class Ocean {
           mirrorDepth.uvNode = rippled;
           // Smooth sky-to-object silhouette transition removes the 3x bright cyan halo around cliffs & masts.
           const isSky = smoothstep(0.99985, 0.99999, mirrorDepth.r);
-          const skyBoost = mix(this.skyGain.mul(0.9), this.skyGain.mul(1.4), fresnel);
+          const skyBoost = mix(this.skyGain.mul(0.85), this.skyGain.mul(1.18), fresnel);
           const rawRefl = mix(mirror.rgb.mul(vec3(0.84, 0.92, 0.97)), mirror.rgb.mul(skyBoost), isSky);
           const reflPeak = max(rawRefl.r, max(rawRefl.g, rawRefl.b));
           // Gently compress bright sky reflections so grazing water keeps rich colour instead of clipping white.
-          const reflected = rawRefl.div(reflPeak.mul(0.22).add(1));
+          const reflected = rawRefl.div(reflPeak.mul(0.34).add(1));
           // Grazing angles reflect drifting clouds & sky richly while steep views keep the island's shallows clear.
           const skyAmt = mix(fresnel.mul(0.65), fresnel.mul(0.92), farFade).mul(silted.mul(0.45).oneMinus());
           const objAmt = mix(float(0.24), float(0.76), fresnel).mul(raised.oneMinus());

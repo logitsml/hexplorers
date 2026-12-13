@@ -225,14 +225,14 @@ function standard(k: Kit, x: number, z: number, cloth: THREE.Color, trim: THREE.
       const surf = (u: number, v: number) =>
         v3(x + 0.0035 + v * v * 0.018 + Math.sin(u * 4 + v * 3) * 0.0014, top - 0.0055 - v * (D - 0.016 * (1 - Math.abs(2 * u - 1))), z - W / 2 + u * W);
       k.crispClothKnots(
-        [0, 0.06, 0.28, 0.5, 0.72, 0.94, 1],
-        [0, 0.06, 0.28, 0.52, 0.76, 1],
+        [0, 0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94, 1],
+        [0, 0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 1],
         surf,
         (u, v) => (u < 0.06 || u > 0.94 || v < 0.06 ? trim : cloth),
       );
       const chev = (u: number) => 0.4 + Math.abs(u - 0.5) * 0.7;
-      k.clothOverlay(6, surf, (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) - 0.06], (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) + 0.06], trim);
-      k.clothOverlay(6, surf, (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) - 0.06], (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) + 0.06], trim);
+      k.clothOverlay(10, surf, (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) - 0.06], (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) + 0.06], trim);
+      k.clothOverlay(10, surf, (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) - 0.06], (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) + 0.06], trim);
     });
     // A long streamer from the head, flying across the gonfanon, so one cloth faces whichever way the camera looks.
     streamer(k, v3(x, top + 0.002, z), 0.06, 0.01, cloth, trim);

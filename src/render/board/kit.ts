@@ -155,7 +155,7 @@ export class Kit {
     edgeA: (t: number) => [number, number],
     edgeB: (t: number) => [number, number],
     color: THREE.Color,
-    thick = 0.0023,
+    thick = 0.0034,
   ) {
     const p = (u: number, v: number) => at(Math.min(1, Math.max(0, u)), Math.min(1, Math.max(0, v)));
     const normal = (u: number, v: number, side: number) => {

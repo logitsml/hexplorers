@@ -403,38 +403,49 @@ function makeBoat(trim: string, rnd: Rand): { hull: THREE.BufferGeometry; sail: 
   crate.dispose();
   const hull = hb.build(false);
 
-  // Gaff sail: four-sided, billowed, with vertical panel seams, a trim band and reef points.
+  // Gaff sail: four-sided, billowed, with crisp per-cell vertical panel seams, trim band and reef
+  // line (exact knot boundaries avoid shared-vertex stripe blur close up; analytical normals keep
+  // the billow shading silky smooth across seams).
   const sb = new MeshBuilder();
-  const rows = 10, cols = 8;
-  const cream = C('#f1e7d2'), seam = C('#d8cbb0');
-  const verts: number[][] = [];
-  for (let j = 0; j <= rows; j++) {
-    const v = j / rows;
-    const row: number[] = [];
-    for (let i = 0; i <= cols; i++) {
-      const u = i / cols;
-      // Luff along the mast (u=0), leech at the end of boom/gaff (u=1).
-      const footX = mastX - u * 0.165, footY = 0.078;
-      const headX = mastX - u * 0.125, headY = 0.245 + u * 0.04;
-      const x = footX + (headX - footX) * v;
-      const y = footY + (headY - footY) * v;
-      const z = Math.sin(u * Math.PI) * Math.sin(v * Math.PI * 0.9 + 0.15) * 0.022;
-      let c = cream;
-      if (i % 2 === 1 && Math.abs(u * cols - Math.round(u * cols)) < 0.01) c = seam;
-      if (v > 0.18 && v < 0.27) c = C(trim).lerp(cream, 0.15);
-      if (Math.abs(v - 0.1) < 0.02 && i % 2 === 0) c = seam;
-      row.push(sb.vertex(x, y, z, c));
+  const cream = C('#f1e7d2'), seam = C('#d8cbb0'), band = C(trim).lerp(cream, 0.15);
+  const us = [0, 0.12, 0.24, 0.26, 0.37, 0.49, 0.51, 0.63, 0.74, 0.76, 0.88, 1];
+  const vs = [0, 0.09, 0.11, 0.18, 0.27, 0.45, 0.64, 0.82, 1];
+  const sailPos = (u: number, v: number) => {
+    const footX = mastX - u * 0.165, footY = 0.078;
+    const headX = mastX - u * 0.125, headY = 0.245 + u * 0.04;
+    return new THREE.Vector3(
+      footX + (headX - footX) * v,
+      footY + (headY - footY) * v,
+      Math.sin(u * Math.PI) * Math.sin(v * Math.PI * 0.9 + 0.15) * 0.022,
+    );
+  };
+  const sailNorm = (u: number, v: number) => {
+    const du = sailPos(Math.min(1, u + 0.01), v).sub(sailPos(Math.max(0, u - 0.01), v));
+    const dv = sailPos(u, Math.min(1, v + 0.01)).sub(sailPos(u, Math.max(0, v - 0.01)));
+    const n = du.cross(dv);
+    return n.lengthSq() > 1e-12 ? n.normalize() : new THREE.Vector3(0, 0, 1);
+  };
+  for (let j = 0; j < vs.length - 1; j++) {
+    for (let i = 0; i < us.length - 1; i++) {
+      const u0 = us[i], u1 = us[i + 1], v0 = vs[j], v1 = vs[j + 1];
+      const vm = (v0 + v1) * 0.5;
+      const isSeam = u1 - u0 < 0.03;
+      const isReef = vm > 0.09 && vm < 0.11;
+      const isBand = vm > 0.18 && vm < 0.27;
+      const c = isBand ? band : isSeam || isReef ? seam : cream;
+      const corner = (u: number, v: number) => {
+        const p = sailPos(u, v), n = sailNorm(u, v);
+        return sb.vertex(p.x, p.y, p.z, c, n.x, n.y, n.z);
+      };
+      sb.quad(corner(u0, v0), corner(u1, v0), corner(u1, v1), corner(u0, v1));
     }
-    verts.push(row);
   }
-  for (let j = 0; j < rows; j++)
-    for (let i = 0; i < cols; i++) sb.quad(verts[j][i], verts[j][i + 1], verts[j + 1][i + 1], verts[j + 1][i]);
   // Pennant at the masthead.
-  const p0 = sb.vertex(mastX, mastTop, 0, C(trim));
-  const p1 = sb.vertex(mastX, mastTop - 0.016, 0, C(trim));
-  const p2 = sb.vertex(mastX - 0.04, mastTop - 0.006, 0.004, C(trim));
+  const p0 = sb.vertex(mastX, mastTop, 0, C(trim), 0, 0, 1);
+  const p1 = sb.vertex(mastX, mastTop - 0.016, 0, C(trim), 0, 0, 1);
+  const p2 = sb.vertex(mastX - 0.04, mastTop - 0.006, 0.004, C(trim), 0, 0, 1);
   sb.tri(p0, p1, p2);
-  const sail = sb.build(true);
+  const sail = sb.build(false);
   return { hull, sail };
 }
 
