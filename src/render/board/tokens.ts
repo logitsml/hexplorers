@@ -126,7 +126,7 @@ function tokenParts(): TokenParts {
   drawAtlas(canvas.getContext('2d')!);
   const atlas = new THREE.CanvasTexture(canvas);
   atlas.colorSpace = THREE.SRGBColorSpace;
-  atlas.anisotropy = 8;
+  atlas.anisotropy = 16;
   // Per disc, from its instance (see TokenFactory.sync): which cell its number is (column, row),
   // and how strongly it glows.
   const cell = attribute<'vec2'>('aCell', 'vec2');

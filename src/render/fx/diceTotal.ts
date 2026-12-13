@@ -104,19 +104,21 @@ export class DiceTotal3D {
    */
   prepare(eventDie: boolean) {
     if (!eventDie || this.badge) return;
+    const S = 256;
     const canvas = document.createElement('canvas');
-    canvas.width = 128 * 4;
-    canvas.height = 128;
+    canvas.width = S * 4;
+    canvas.height = S;
     const ctx = canvas.getContext('2d')!;
     for (let i = 0; i < 4; i++) {
       ctx.fillStyle = '#f4ead2';
       ctx.beginPath();
-      ctx.roundRect(i * 128 + 3, 3, 122, 122, 22);
+      ctx.roundRect(i * S + 6, 6, S - 12, S - 12, 44);
       ctx.fill();
-      paintEvent(ctx, VALUE_EVENT[i === 0 ? 0 : i + 2], i * 128 + 20, 17, 88);
+      paintEvent(ctx, VALUE_EVENT[i === 0 ? 0 : i + 2], i * S + 40, 34, 176);
     }
     this.badgeTexture = new THREE.CanvasTexture(canvas);
     this.badgeTexture.colorSpace = THREE.SRGBColorSpace;
+    this.badgeTexture.anisotropy = 16;
     const badgeMat = pooled(this.effects, 'dice:eventBadge', () => new THREE.MeshStandardNodeMaterial({ roughness: 0.42, transparent: true }));
     const texel = texture(this.badgeTexture, uv().mul(vec2(0.25, 1)).add(vec2(this.badgeCell, 0)));
     badgeMat.colorNode = texel.rgb;

@@ -218,16 +218,22 @@ function standard(k: Kit, x: number, z: number, cloth: THREE.Color, trim: THREE.
     k.add(new THREE.ConeGeometry(0.0026, 0.009, 6), compose(x, top + 0.005, z), '#d8b45a');
     k.rod(v3(x, top - 0.004, z - W / 2 - 0.004), v3(x, top - 0.004, z + W / 2 + 0.004), 0.0012, WOOD, 4);
     for (const s of [-1, 1]) k.add(smoothSphere(0.0022, 0), compose(x, top - 0.004, z + s * (W / 2 + 0.005)), '#d8b45a');
-    k.swaying(top - 0.005, 0.05, 0.7, () =>
+    k.swaying(top - 0.005, 0.05, 0.7, () => {
       // (Hung from the bar, its foot cut into a swallowtail, and billowing a little forward, so
-      // a camera high over the island sees its face rather than its edge.)
-      k.cloth(8, 7, (u, v) => v3(x + 0.0035 + v * v * 0.018 + Math.sin(u * 4 + v * 3) * 0.0014, top - 0.0055 - v * (D - 0.016 * (1 - Math.abs(2 * u - 1))), z - W / 2 + u * W), (u, v) => {
-        // (A narrow border and charge: the field's colour is what reads from afar.)
-        const edge = u < 0.05 || u > 0.95 || v < 0.05;
-        const chevron = Math.abs(v - 0.4 - Math.abs(u - 0.5) * 0.7) < 0.065;
-        return edge || chevron ? trim : cloth;
-      }),
-    );
+      // a camera high over the island sees its face rather than its edge. Exact knots keep the
+      // border razor-crisp, and two curved overlay ribbons give a vector-sharp chevron close up.)
+      const surf = (u: number, v: number) =>
+        v3(x + 0.0035 + v * v * 0.018 + Math.sin(u * 4 + v * 3) * 0.0014, top - 0.0055 - v * (D - 0.016 * (1 - Math.abs(2 * u - 1))), z - W / 2 + u * W);
+      k.crispClothKnots(
+        [0, 0.06, 0.28, 0.5, 0.72, 0.94, 1],
+        [0, 0.06, 0.28, 0.52, 0.76, 1],
+        surf,
+        (u, v) => (u < 0.06 || u > 0.94 || v < 0.06 ? trim : cloth),
+      );
+      const chev = (u: number) => 0.4 + Math.abs(u - 0.5) * 0.7;
+      k.clothOverlay(6, surf, (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) - 0.06], (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) + 0.06], trim);
+      k.clothOverlay(6, surf, (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) - 0.06], (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) + 0.06], trim);
+    });
     // A long streamer from the head, flying across the gonfanon, so one cloth faces whichever way the camera looks.
     streamer(k, v3(x, top + 0.002, z), 0.06, 0.01, cloth, trim);
   } else {
@@ -532,9 +538,12 @@ export function makeRaiderCamp(size: 1 | 2 | 3): THREE.BufferGeometry {
   const bx = -0.03, bz = -0.016, top = 0.1;
   k.rod(v3(bx, 0, bz), v3(bx, top, bz), 0.002, '#2a2420', 6);
   k.rod(v3(bx, top - 0.004, bz - 0.024), v3(bx, top - 0.004, bz + 0.024), 0.0013, '#2a2420', 4);
-  k.swaying(top - 0.004, 0.05, 0.8, () =>
-    k.cloth(7, 7, (u, v) => v3(bx - 0.003 - v * v * 0.012 + Math.sin(u * 3 + v * 2) * 0.0015, top - 0.005 - v * (0.05 - 0.016 * Math.abs(Math.sin(u * Math.PI * 2))), bz - 0.024 + u * 0.048), (u, v) => (Math.abs(v - 0.15 - u * 0.7) < 0.12 ? RAID_RED : black)),
-  );
+  k.swaying(top - 0.004, 0.05, 0.8, () => {
+    const surf = (u: number, v: number) =>
+      v3(bx - 0.003 - v * v * 0.012 + Math.sin(u * 3 + v * 2) * 0.0015, top - 0.005 - v * (0.05 - 0.016 * Math.abs(Math.sin(u * Math.PI * 2))), bz - 0.024 + u * 0.048);
+    k.cloth(8, 8, surf, () => black);
+    k.clothOverlay(8, surf, (t) => [t, Math.max(0.02, 0.04 + t * 0.7)], (t) => [t, Math.min(0.96, 0.26 + t * 0.7)], RAID_RED);
+  });
   const skull = smoothSphere(0.0055, 1);
   skull.scale(1.1, 1, 0.9);
   k.add(skull, compose(bx, top + 0.006, bz), '#e6dcc4');
@@ -602,7 +611,12 @@ export function makeTrader(color: PlayerColor): THREE.BufferGeometry {
   const cloth = CREAM.clone();
   k.surface(SURFACE.canvas, () =>
     k.swaying(-0.02, 0.05, 0.15, () =>
-      k.cloth(6, 4, (u, v) => v3(-0.022 + u * 0.05, 0.052 - u * 0.012 - Math.sin(v * Math.PI) * 0.003, -0.032 + v * 0.064), (_u, v) => (Math.floor(v * 5.999) % 2 ? base : cloth)),
+      k.crispClothKnots(
+        [0, 0.25, 0.5, 0.75, 1],
+        [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1],
+        (u, v) => v3(-0.022 + u * 0.05, 0.052 - u * 0.012 - Math.sin(v * Math.PI) * 0.003, -0.032 + v * 0.064),
+        (_u, v) => (Math.floor(v * 6) % 2 ? base : cloth),
+      ),
     ),
   );
   // A scalloped edge along the front, and the pennant on a back post.

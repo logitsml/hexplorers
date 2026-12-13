@@ -217,7 +217,7 @@ function lateenSail(k: Kit, tack: THREE.Vector3, peak: THREE.Vector3, clew: THRE
   nightFloor(k, floor, () =>
     k.swaying(Math.max(peak.y, tack.y), Math.max(peak.y, tack.y) - clew.y, 0.45, () => {
       k.surface(SURFACE.canvas, () =>
-        crispCloth(k, 8, 5, (u, v) => {
+        crispCloth(k, 14, 9, (u, v) => {
           const foot = tack.clone().lerp(clew, u);
           const head = tack.clone().lerp(peak, u);
           return foot.lerp(head, v).add(v3(0, 0, belly * Math.sin(Math.PI * u) * Math.sin(Math.PI * v)));
@@ -352,7 +352,7 @@ export function makeCorsair(): THREE.BufferGeometry {
   k.lit(() => k.add(new THREE.BoxGeometry(0.007, 0.009, 0.007), compose(-h.L - 0.006, sheerOf(h, -1) + 0.02, 0), '#ff8a5a'), 1.6);
   k.add(new THREE.ConeGeometry(0.006, 0.005, 4), compose(-h.L - 0.006, sheerOf(h, -1) + 0.027, 0, 0, Math.PI / 4, 0), '#1a1614');
   k.rod(v3(-0.135, py + 0.015, 0), v3(-0.135, py + 0.065, 0), 0.0012, '#1a1614', 4);
-  k.swaying(-0.135, 0.03, 0.9, () => k.cloth(5, 3, (u, v) => v3(-0.136 - u * 0.03, py + 0.064 - v * 0.02, Math.sin(u * 4) * 0.002), (u, v) => (v < 0.15 || v > 0.85 || u > 0.88 ? red : black)), 'x');
+  k.swaying(-0.135, 0.03, 0.9, () => k.crispClothKnots([0, 0.3, 0.6, 0.88, 1], [0, 0.15, 0.5, 0.85, 1], (u, v) => v3(-0.136 - u * 0.03, py + 0.064 - v * 0.02, Math.sin(u * 4) * 0.002), (u, v) => (v < 0.15 || v > 0.85 || u > 0.88 ? red : black)), 'x');
   // Oars: a bank of nine down each side, blades in the water.
   for (const s of [-1, 1])
     for (let i = 0; i < 9; i++) {
@@ -518,7 +518,7 @@ export function makeCourseBuoy(landing = false): THREE.BufferGeometry {
   k.add(new THREE.CylinderGeometry(0.017, 0.015, 0.026, 12), compose(0, 0.006, 0), (_x, y, _z, o) => o.copy(Math.floor((y + 0.007) / 0.0065) % 2 ? red : black));
   k.add(new THREE.TorusGeometry(0.0165, 0.002, 4, 14).rotateX(Math.PI / 2), compose(0, 0.019, 0), tar);
   k.rod(v3(0, 0.019, 0), v3(0, 0.1, 0), 0.0016, tar, 5);
-  k.swaying(0, 0.04, 1, () => k.cloth(6, 3, (u, v) => v3(-u * 0.04, 0.097 - v * 0.024 - u * 0.004, Math.sin(u * 5) * 0.002), (u, v) => (v > 0.4 && v < 0.6 ? red : u > 0.85 && Math.abs(v - 0.5) < 0.28 ? red : black)), 'x');
+  k.swaying(0, 0.04, 1, () => k.crispClothKnots([0, 0.28, 0.56, 0.85, 1], [0, 0.22, 0.4, 0.6, 0.78, 1], (u, v) => v3(-u * 0.04, 0.097 - v * 0.024 - u * 0.004, Math.sin(u * 5) * 0.002), (u, v) => (v > 0.4 && v < 0.6 ? red : u > 0.85 && Math.abs(v - 0.5) < 0.28 ? red : black)), 'x');
   k.lit(() => k.add(new THREE.BoxGeometry(0.006, 0.008, 0.006), compose(0.004, 0.072, 0), '#ff6a4a'), 1.6);
   k.add(new THREE.ConeGeometry(0.0055, 0.004, 4), compose(0.004, 0.078, 0, 0, Math.PI / 4, 0), tar);
   return k.build();

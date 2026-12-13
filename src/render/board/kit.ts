@@ -110,6 +110,79 @@ export class Kit {
     }
   }
 
+  /**
+   * Two-sided cloth with exact knot boundaries and per-cell colours: each cell has its own
+   * corners painted at its midpoint, so stripes, borders and hems stay razor-sharp at any zoom
+   * instead of smearing across coarse shared vertices.
+   */
+  crispClothKnots(
+    us: readonly number[],
+    vs: readonly number[],
+    at: (u: number, v: number) => THREE.Vector3,
+    paint: (u: number, v: number) => THREE.Color,
+    thick = 0.0016,
+  ) {
+    const p = (u: number, v: number) => at(Math.min(1, Math.max(0, u)), Math.min(1, Math.max(0, v)));
+    const normal = (u: number, v: number, side: number) => {
+      const n = p(u + 0.01, v).sub(p(u - 0.01, v)).cross(p(u, v + 0.01).sub(p(u, v - 0.01)));
+      if (n.lengthSq() < 1e-14) n.set(0, 0, 1);
+      return n.normalize().multiplyScalar(side);
+    };
+    for (const side of [1, -1])
+      for (let j = 0; j < vs.length - 1; j++)
+        for (let i = 0; i < us.length - 1; i++) {
+          const u0 = us[i], u1 = us[i + 1], v0 = vs[j], v1 = vs[j + 1];
+          const c = paint((u0 + u1) * 0.5, (v0 + v1) * 0.5);
+          const corner = (u: number, v: number) => {
+            const n = normal(u, v, side);
+            const q = p(u, v).addScaledVector(n, thick / 2);
+            const lit = n.add(UP_LEAN).normalize();
+            return this.b.vertex(q.x, q.y, q.z, c, lit.x, lit.y, lit.z);
+          };
+          const [a, b, cc, d] = [corner(u0, v0), corner(u1, v0), corner(u1, v1), corner(u0, v1)];
+          if (side > 0) this.b.quad(a, b, cc, d);
+          else this.b.quad(a, d, cc, b);
+        }
+  }
+
+  /**
+   * A vector-sharp ribbon or polygon charge laid proud of both faces of a cloth surface `at(u, v)`:
+   * keeps diagonal chevrons, slashes and lozenges razor-crisp close up without dense cloth grids.
+   */
+  clothOverlay(
+    steps: number,
+    at: (u: number, v: number) => THREE.Vector3,
+    edgeA: (t: number) => [number, number],
+    edgeB: (t: number) => [number, number],
+    color: THREE.Color,
+    thick = 0.0023,
+  ) {
+    const p = (u: number, v: number) => at(Math.min(1, Math.max(0, u)), Math.min(1, Math.max(0, v)));
+    const normal = (u: number, v: number, side: number) => {
+      const n = p(u + 0.01, v).sub(p(u - 0.01, v)).cross(p(u, v + 0.01).sub(p(u, v - 0.01)));
+      if (n.lengthSq() < 1e-14) n.set(0, 0, 1);
+      return n.normalize().multiplyScalar(side);
+    };
+    for (const side of [1, -1]) {
+      const aIds: number[] = [];
+      const bIds: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        for (const [uv, dst] of [[edgeA(t), aIds], [edgeB(t), bIds]] as const) {
+          const [u, v] = uv;
+          const n = normal(u, v, side);
+          const q = p(u, v).addScaledVector(n, thick / 2);
+          const lit = n.add(UP_LEAN).normalize();
+          dst.push(this.b.vertex(q.x, q.y, q.z, color, lit.x, lit.y, lit.z));
+        }
+      }
+      for (let i = 0; i < steps; i++) {
+        if (side > 0) this.b.quad(aIds[i], aIds[i + 1], bIds[i + 1], bIds[i]);
+        else this.b.quad(aIds[i], bIds[i], bIds[i + 1], aIds[i + 1]);
+      }
+    }
+  }
+
   build(): THREE.BufferGeometry {
     const g = this.b.build(false);
     const pos = g.getAttribute('position');

@@ -2,7 +2,7 @@
 // the scenery (render/buildWorker.ts) while the renderer starts, or here when there's no worker.
 
 /** The normal map's size in texels, each way. */
-export const DETAIL_SIZE = 256;
+export const DETAIL_SIZE = 512;
 
 /** Wind direction angle (matches WIND_ANGLE in wind.ts without importing Three into the build worker). */
 const WIND_ANG = 0.6;
@@ -29,12 +29,26 @@ export function detailNormals(size = DETAIL_SIZE, seed = 3): Uint8Array {
     return { fx, fy, amp: (spread * 0.85) / Math.pow(f, 1.3), ph: rnd() * Math.PI * 2 };
   });
   const h = new Float32Array(size * size);
-  for (let y = 0; y < size; y++)
+  const twoPi = (Math.PI * 2) / size;
+  const sx = new Float32Array(size), cx = new Float32Array(size);
+  const sy = new Float32Array(size), cy = new Float32Array(size);
+  // Separable sin(ax + by) = sin(ax)cos(by) + cos(ax)sin(by) makes 512x512 generation ~10x faster.
+  for (const c of comps) {
     for (let x = 0; x < size; x++) {
-      let v = 0;
-      for (const c of comps) v += c.amp * Math.sin(((c.fx * x + c.fy * y) / size) * Math.PI * 2 + c.ph);
-      h[y * size + x] = v;
+      const ax = c.fx * x * twoPi + c.ph;
+      sx[x] = Math.sin(ax) * c.amp;
+      cx[x] = Math.cos(ax) * c.amp;
     }
+    for (let y = 0; y < size; y++) {
+      const ay = c.fy * y * twoPi;
+      sy[y] = Math.sin(ay);
+      cy[y] = Math.cos(ay);
+    }
+    for (let y = 0; y < size; y++) {
+      const row = y * size, sY = sy[y], cY = cy[y];
+      for (let x = 0; x < size; x++) h[row + x] += sx[x] * cY + cx[x] * sY;
+    }
+  }
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const l = h[y * size + ((x - 1 + size) % size)];

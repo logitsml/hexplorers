@@ -124,7 +124,7 @@ function makeDetailNormalMap(data = detailNormals(), size = DETAIL_SIZE): THREE.
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
   tex.needsUpdate = true;
   return tex;
 }

@@ -599,10 +599,32 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
   const snowMask = smoothstep(0.82, 0.9, luminance(vertexColor().rgb)).mul(smoothstep(0.6, 0.85, normalWorld.y));
   const mossMask = rocky.mul(smoothstep(0.55, 0.85, normalWorld.y)).mul(smoothstep(0.45, 0.05, dot(normalWorld, effects.sunDir.normalize()))).mul(smoothstep(0.35, 0.7, rockNoise.w));
   const puddleRings = rainRings(positionWorld.xz, effects.rain, 26).mul(0.35).mul(detailFade(26));
+  // Close-up micro-detail gated by detailFade (zero cost at table view, crisp tactile relief when zoomed in).
+  const closeFade = detailFade(55).toVar();
+  const fineFade = detailFade(125).toVar();
+  const rockMicro = Fn(() => {
+    const v = vec2(0, 0).toVar();
+    If(rocky.mul(closeFade).greaterThan(0.002), () => {
+      const p = positionWorld;
+      const grit = mx_noise_float(p.mul(52)).mul(closeFade);
+      const crystal = mx_noise_float(p.mul(125)).mul(fineFade);
+      const fissure = smoothstep(0.14, 0.0, mx_noise_float(p.mul(vec3(26, 54, 26))).abs()).mul(closeFade);
+      v.assign(vec2(grit.mul(0.55).add(crystal.mul(0.45)), fissure));
+    });
+    return v;
+  })();
+  const turfMicro = Fn(() => {
+    const v = float(0).toVar();
+    If(rocky.oneMinus().mul(closeFade).greaterThan(0.002), () => {
+      const p = positionWorld;
+      v.assign(mx_noise_float(p.mul(58)).mul(0.6).mul(closeFade).add(mx_noise_float(p.mul(130)).mul(0.4).mul(fineFade)));
+    });
+    return v;
+  })();
   m.normalNode = Fn(() => {
     const p = positionWorld;
-    const rock = strata.mul(0.005).add(grain.mul(0.007)).add(rockNoise.z.mul(0.012));
-    const turf = mx_noise_float(p.mul(28)).mul(0.0022).mul(detailFade(28)).add(mx_noise_float(p.mul(70)).mul(0.0008).mul(detailFade(70)));
+    const rock = strata.mul(0.005).add(grain.mul(0.007)).add(rockNoise.z.mul(0.012)).add(rockMicro.x.mul(0.0045)).sub(rockMicro.y.mul(0.004));
+    const turf = mx_noise_float(p.mul(28)).mul(0.0022).mul(detailFade(28)).add(turfMicro.mul(0.0024));
     const ground = bumpedNormal(mix(turf, rock, rocky), 1);
     // Puddles: flat water, ringed by double-crest raindrops while it rains.
     const water = transformNormalToView(normalize(vec3(puddleRings.x.negate().add(ripples.x), 1, puddleRings.y.negate().add(ripples.y))));
@@ -623,13 +645,13 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     const p = positionWorld;
     // Fine variation, filtered so it never turns to sparkle in the distance, under broad
     // island-wide and per-tile variation that breaks up repeats.
-    const micro = mx_noise_float(p.mul(22)).mul(0.07).mul(detailFade(22)).add(mx_noise_float(p.mul(6.5)).mul(0.05).mul(detailFade(6.5)));
+    const micro = mx_noise_float(p.mul(22)).mul(0.07).mul(detailFade(22)).add(mx_noise_float(p.mul(6.5)).mul(0.05).mul(detailFade(6.5))).add(turfMicro.mul(0.075));
     const c = vertexAlbedo().mul(micro.add(1)).mul(vertexTint()).mul(tileTint(tile)).toVar();
     const green = grassy(vertexColor().rgb).mul(rocky.oneMinus());
     // Gusts sweeping over the turf: blades bent by the wind show their paler sides.
     c.assign(c.mul(gust(p.xz).mul(green).mul(0.08).add(1)));
-    // Rock strata and grain on steep rocky ground.
-    const rockShade = mix(float(1), strata.mul(0.15).add(0.97).mul(grain.mul(0.15).add(0.97)), rocky);
+    // Rock strata, mineral grain, and crisp close-up micro-fissures on steep rocky ground.
+    const rockShade = mix(float(1), strata.mul(0.15).add(0.97).mul(grain.mul(0.15).add(0.97)).mul(rockMicro.x.mul(0.14).add(1)).mul(rockMicro.y.mul(0.24).oneMinus()), rocky);
     c.assign(c.mul(rockShade));
     // Moss settles on rock that faces up but away from the sun (damp, shaded ledges), and
     // gravel collects on the moderately steep ground at the foot of crags.
@@ -935,9 +957,10 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
   })();
   const grain = Fn(() => {
     const fade = detailFade(50).toVar();
+    const fine = detailFade(120).toVar();
     const v = float(0).toVar();
     If(fade.greaterThan(0), () => {
-      v.assign(mx_fractal_noise_float(positionWorld.mul(vec3(36, 70, 36)), 3, 2, 0.5).mul(fade));
+      v.assign(mx_fractal_noise_float(positionWorld.mul(vec3(36, 70, 36)), 3, 2, 0.5).mul(fade).add(mx_noise_float(positionWorld.mul(120)).mul(0.32).mul(fine)));
     });
     return v;
   })();

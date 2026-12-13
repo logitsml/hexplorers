@@ -396,7 +396,7 @@ function canvasTex(size: number, draw: (ctx: CanvasRenderingContext2D, s: number
 
 export const SpriteTextures = {
   soft: () =>
-    canvasTex(64, (ctx, s) => {
+    canvasTex(128, (ctx, s) => {
       const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
       g.addColorStop(0, 'rgba(255,255,255,1)');
       g.addColorStop(0.4, 'rgba(255,255,255,0.6)');
@@ -405,7 +405,7 @@ export const SpriteTextures = {
       ctx.fillRect(0, 0, s, s);
     }),
   spark: () =>
-    canvasTex(64, (ctx, s) => {
+    canvasTex(128, (ctx, s) => {
       const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
       g.addColorStop(0, 'rgba(255,255,255,1)');
       g.addColorStop(0.15, 'rgba(255,255,255,0.9)');
@@ -414,14 +414,14 @@ export const SpriteTextures = {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, s, s);
       ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(s / 2, 4); ctx.lineTo(s / 2, s - 4);
-      ctx.moveTo(4, s / 2); ctx.lineTo(s - 4, s / 2);
+      ctx.moveTo(s / 2, 8); ctx.lineTo(s / 2, s - 8);
+      ctx.moveTo(8, s / 2); ctx.lineTo(s - 8, s / 2);
       ctx.stroke();
     }),
   leaf: () =>
-    canvasTex(64, (ctx, s) => {
+    canvasTex(128, (ctx, s) => {
       ctx.translate(s / 2, s / 2);
       ctx.rotate(0.6);
       ctx.fillStyle = 'rgba(255,255,255,1)';

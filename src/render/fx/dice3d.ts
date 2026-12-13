@@ -136,7 +136,7 @@ function faceAtlas(pip: string, kind: 'ivory' | 'red' | 'event' = 'ivory') {
   const tex = (c: HTMLCanvasElement, srgb: boolean) => {
     const t = new THREE.CanvasTexture(c);
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 8;
+    t.anisotropy = 16;
     return t;
   };
   return { color: tex(col, true), height: tex(hgt, false) };

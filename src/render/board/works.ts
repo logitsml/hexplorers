@@ -276,7 +276,12 @@ export function makeSeat(color: PlayerColor, track: Track): THREE.BufferGeometry
     const bz = s * (uz - 0.007), top = u1 - 0.001;
     k.rod(v3(ux1, top, bz), v3(ux1 + 0.008, top, bz), 0.0008, beam, 4);
     k.swaying(top, 0.03, 0.5, () =>
-      k.cloth(3, 6, (uu, vv) => v3(ux1 + 0.0065 + Math.sin(vv * 3 + s) * 0.0008, top - 0.001 - vv * (0.028 - 0.004 * Math.abs(2 * uu - 1)), bz - 0.0055 + uu * 0.011), (uu, vv) => (vv > 0.62 && vv < 0.76 ? field : uu < 0.14 || uu > 0.86 ? trim : own)),
+      k.crispClothKnots(
+        [0, 0.16, 0.5, 0.84, 1],
+        [0, 0.22, 0.44, 0.62, 0.76, 1],
+        (uu, vv) => v3(ux1 + 0.0065 + Math.sin(vv * 3 + s) * 0.0008, top - 0.001 - vv * (0.028 - 0.004 * Math.abs(2 * uu - 1)), bz - 0.0055 + uu * 0.011),
+        (uu, vv) => (vv > 0.62 && vv < 0.76 ? field : uu < 0.16 || uu > 0.84 ? trim : own),
+      ),
     );
   }
   // And on the roof, the track's own mark.
@@ -712,15 +717,19 @@ export function makeCrack(color: PlayerColor): THREE.BufferGeometry {
 // The castle (Invasion): the island's stronghold, on its own hex.
 // ---------------------------------------------------------------------------------------------
 
-/** Ivy creeping up the castle's stone from the foot in patches (a paint for its walls and towers). */
-function ivied(base: THREE.Color): Paint {
-  const leaf = shown('#4b6c2f'), deep = shown('#38532a');
-  return (x, y, z, o) => {
-    const n = Math.sin(x * 61 + Math.sin(z * 47) * 2) * Math.sin(z * 53 + y * 29 + Math.sin(x * 37));
-    const reach = 0.026 + 0.018 * Math.sin(x * 83 + z * 71);
-    o.copy(base);
-    if (n > 0.3 && y < reach) o.copy(hash3(Math.floor(x * 400), Math.floor(y * 400), Math.floor(z * 400)) > 0.5 ? leaf : deep);
-  };
+/** Sculpted climbing ivy tufts hugging the castle's curtain wall and towers (replaces blurry vertex green). */
+function ivyClump(k: Kit, x: number, z: number, outX: number, outZ: number, height: number, seed: number) {
+  const leaf = shown('#446429'), deep = shown('#2e4722');
+  const count = Math.max(3, Math.round(height / 0.0065));
+  for (let i = 0; i < count; i++) {
+    const f = i / count;
+    const spread = (hash3(seed, i, 1) - 0.5) * 0.016 * (1 - f * 0.55);
+    const tx = -outZ, tz = outX;
+    const r = (0.0036 + hash3(seed, i, 2) * 0.0026) * (1 - f * 0.35);
+    const g = smoothSphere(r, 0);
+    g.scale(1.15, 0.85, 1.15);
+    k.add(g, compose(x + outX * 0.001 + tx * spread, 0.0035 + f * height, z + outZ * 0.001 + tz * spread, 0, hash3(seed, i, 3) * 6, 0), hash3(seed, i, 4) > 0.42 ? leaf : deep);
+  }
 }
 
 /** The bailey's smithy, set against the curtain wall (its frame: x along the wall, +z into the courtyard). */
@@ -742,7 +751,7 @@ export const CASTLE_SMOKE = new THREE.Vector3(-0.008, 0.056, 0.004).applyMatrix4
 export function makeCastle(): THREE.BufferGeometry {
   const k = new Kit();
   const bone = shown('#ece2cc'), gold = shown('#d8a93a'), sable = shown('#1d1b1d');
-  const stone = C(STONE), ivy = ivied(stone);
+  const stone = C(STONE);
   const R = 0.165;
   const corner = (i: number) => new THREE.Vector2(Math.cos(((i + 0.5) * Math.PI) / 3) * R, Math.sin(((i + 0.5) * Math.PI) / 3) * R);
   // The bailey's floor: trodden earth, paler along the way from the gate to the keep.
@@ -756,12 +765,19 @@ export function makeCastle(): THREE.BufferGeometry {
       const gl = new THREE.Vector2(R * Math.cos(Math.PI / 6), -gateHalf), gr = new THREE.Vector2(R * Math.cos(Math.PI / 6), gateHalf);
       wallRun(k, a, gl, 0.042, 0.013, 1, STONE);
       wallRun(k, gr, b, 0.042, 0.013, 1, STONE);
-    } else wallRun(k, a, b, 0.042, 0.013, -1, ivy);
+    } else {
+      wallRun(k, a, b, 0.042, 0.013, -1, STONE);
+      // Climbing ivy tufts along the outer foot of the older walls.
+      const mx = (a.x + b.x) * 0.5, mz = (a.y + b.y) * 0.5;
+      const ml = Math.hypot(mx, mz) || 1;
+      ivyClump(k, mx + (mx / ml) * 0.0065, mz + (mz / ml) * 0.0065, mx / ml, mz / ml, 0.024 + (i % 2) * 0.009, i * 17 + 3);
+    }
   }
   for (let i = 0; i < 6; i++) {
     const p = corner(i);
-    roundTower(k, p.x, p.y, 0.019, 0.064, i === 2 || i === 3 ? LEAD : null, i === 5 || i === 0 ? STONE : ivy);
+    roundTower(k, p.x, p.y, 0.019, 0.064, i === 2 || i === 3 ? LEAD : null, STONE);
     const a = Math.atan2(p.y, p.x);
+    if (i !== 5 && i !== 0) ivyClump(k, p.x + Math.cos(a + 0.5) * 0.019, p.y + Math.sin(a + 0.5) * 0.019, Math.cos(a + 0.5), Math.sin(a + 0.5), 0.028, i * 29 + 11);
     slit(k, p.x + Math.cos(a) * 0.0195, 0.04, p.y + Math.sin(a) * 0.0195, a);
   }
   // The gatehouse: two round towers either side of the passage, an arch, the portcullis, a ramp,
@@ -813,8 +829,18 @@ export function makeCastle(): THREE.BufferGeometry {
   const pole = kh + 0.084, top = pole + 0.07;
   k.rod(v3(kx, pole, 0), v3(kx, top, 0), 0.0022, '#3d2b1c', 6);
   k.add(smoothSphere(0.0032, 1), compose(kx, top + 0.003, 0), gold);
-  k.swaying(kx, 0.06, 1, () =>
-    k.cloth(10, 6, (u, v) => v3(kx - 0.002 - u * 0.062, top - 0.004 - v * 0.04 * (1 - 0.2 * u), Math.sin(u * 4 + v) * 0.003), (u, v) => (v < 0.1 || v > 0.9 || u > 0.93 ? gold : Math.abs(u - 0.46) * 2.4 + Math.abs(v - 0.5) < 0.3 ? sable : bone)), 'x');
+  k.swaying(kx, 0.06, 1, () => {
+    const surf = (u: number, v: number) => v3(kx - 0.002 - u * 0.062, top - 0.004 - v * 0.04 * (1 - 0.2 * u), Math.sin(u * 4 + v) * 0.003);
+    k.crispClothKnots(
+      [0, 0.23, 0.46, 0.7, 0.93, 1],
+      [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1],
+      surf,
+      (u, v) => (v < 0.1 || v > 0.9 || u > 0.93 ? gold : bone),
+    );
+    // Crisp black lozenge diamond overlaid on both faces of the keep banner.
+    k.clothOverlay(4, surf, (t) => [0.335 + t * 0.125, 0.5 - t * 0.3], (t) => [0.335 + t * 0.125, 0.5 + t * 0.3], sable);
+    k.clothOverlay(4, surf, (t) => [0.46 + t * 0.125, 0.2 + t * 0.3], (t) => [0.46 + t * 0.125, 0.8 - t * 0.3], sable);
+  }, 'x');
   // Pennants on the gate towers, bone and gold.
   for (const s of [-1, 1]) {
     const y = 0.072 + 0.012;

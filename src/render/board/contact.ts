@@ -183,7 +183,7 @@ export class ContactMap {
   dispose() {}
 }
 
-const TRAIL = 256;
+const TRAIL = 512;
 
 /**
  * Trails: where sheep and travellers have walked, lain or grazed. Unlike the contact map this
