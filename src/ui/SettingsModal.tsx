@@ -81,9 +81,10 @@ export function SettingsModal() {
       if (p.quality === 'auto')
         void (async () => {
           const q = rememberedQuality() ?? (await deviceQuality());
-          if (q !== useUI.getState().quality) void session.applyQuality(q, settings.quality);
+          // Only apply if the user has not switched away from Auto while deviceQuality() resolved.
+          if (useUI.getState().settings.quality === 'auto') void session.applyQuality(q, settings.quality);
         })();
-      else if (p.quality && p.quality !== active) void session.applyQuality(p.quality, settings.quality);
+      else if (p.quality) void session.applyQuality(p.quality, settings.quality);
     }
     if (changed('sound') || changed('music')) setTimeout(applyVolume, 0);
     // (A change made here comes on in a few seconds, not at the game's own slow pace.)

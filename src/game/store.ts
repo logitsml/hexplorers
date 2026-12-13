@@ -445,8 +445,8 @@ export const useUI = create<UIStore>((set, get) => ({
     set(p);
   },
   pushLog: (l) => set({ log: [...get().log.slice(-199), { ...l, id: seq++ }] }),
-  // (Muted, the others' lines go into the panel without counting as news.)
-  pushChat: (l) => set({ chat: [...get().chat.slice(-99), { ...l, id: seq++ }], chatUnread: get().chatOpen || (get().settings.chatMuted && l.player !== get().me) ? 0 : get().chatUnread + 1 }),
+  // (Muted, the others' lines go into the panel without counting as news, preserving prior unreads.)
+  pushChat: (l) => set({ chat: [...get().chat.slice(-99), { ...l, id: seq++ }], chatUnread: get().chatOpen ? 0 : get().settings.chatMuted && l.player !== get().me ? get().chatUnread : get().chatUnread + 1 }),
   pushBanner: (b, ms = 2600) => {
     const id = seq++;
     set({ banners: [...get().banners, { ...b, id }] });
@@ -463,14 +463,25 @@ export const useUI = create<UIStore>((set, get) => ({
   removeFlight: (id) => set({ flights: get().flights.filter((f) => f.id !== id) }),
 }));
 
+let errorTimer: ReturnType<typeof setTimeout> | null = null;
+
 /**
  * Show a reason in the error line (it is read out too) for `ms`, or until something replaces it
  * when `ms` is 0. Clearing it later leaves a newer message alone. A refused move's reason stays
  * the default 2.6 s; one that explains why you're back at the title, 6 s.
  */
 export function showError(text: string, ms = 2600) {
+  if (errorTimer) {
+    clearTimeout(errorTimer);
+    errorTimer = null;
+  }
   useUI.getState().set({ error: text });
-  if (ms > 0) setTimeout(() => useUI.getState().error === text && useUI.getState().set({ error: null }), ms);
+  if (ms > 0) {
+    errorTimer = setTimeout(() => {
+      errorTimer = null;
+      if (useUI.getState().error === text) useUI.getState().set({ error: null });
+    }, ms);
+  }
 }
 
 export const emptyCounts = (): CardCounts => emptyCards();

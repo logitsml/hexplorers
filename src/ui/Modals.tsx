@@ -645,6 +645,15 @@ function CounterModal() {
     return g;
   });
   const [get, setGet] = useState<CardCounts>(() => (offer ? { ...offer.give } : emptyCounts()));
+  const offerId = live?.id ?? null;
+  // Reset proposed terms if a different trade offer replaces the current one while the modal is open.
+  useEffect(() => {
+    if (!live) return;
+    const g = emptyCounts();
+    for (const r of CARDS) g[r] = Math.min(live.get[r], hand[r]);
+    setGive(g);
+    setGet({ ...live.give });
+  }, [offerId]);
   const open = live !== null;
   useEffect(() => {
     if (!open) close();

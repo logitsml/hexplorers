@@ -297,8 +297,11 @@ class Session {
   /** The last finished game (this session's, or the one kept from before), for its replay. */
   lastGame: SavedGame | null = loadLastGame();
 
-  /** The game being replayed, for Restart. */
+  /** The game being replayed, for Restart (also exposed so openReplay keeps its URL across a restart). */
   private replaying: SavedGame | null = null;
+  get replaySource(): SavedGame | null {
+    return this.replaying;
+  }
 
   /** Watch a finished game back: the same seed and seats, its moves played out one by one. */
   watchReplay(rec: SavedGame) {
@@ -310,9 +313,11 @@ class Session {
     toggle: () => {
       const r = useUI.getState().replay;
       if (!r || !(this.host instanceof LocalHost)) return;
-      this.host.paused = !r.paused;
-      useUI.getState().set({ replay: { ...r, paused: !r.paused } });
-      if (r.paused) this.presenter?.nudge();
+      const paused = !r.paused;
+      this.host.paused = paused;
+      useUI.getState().set({ replay: { ...r, paused, ...(paused && { ff: false }) } });
+      if (this.world) this.world.animator.speed = animatorSpeed();
+      if (!paused) this.presenter?.nudge();
     },
     speed: (speed: number) => {
       const r = useUI.getState().replay;
@@ -325,7 +330,7 @@ class Session {
       const r = useUI.getState().replay;
       if (!r || !(this.host instanceof LocalHost)) return;
       this.host.paused = false;
-      useUI.getState().set({ replay: { ...r, paused: false, ff: true, until: Math.max(1, this.host.state.turn) + 1 } });
+      useUI.getState().set({ replay: { ...r, paused: false, ff: true, until: this.host.state.turn + 1 } });
       if (this.world) this.world.animator.speed = animatorSpeed();
       this.presenter?.nudge();
     },
@@ -334,6 +339,7 @@ class Session {
       if (this.replaying)
         this.watchReplay(this.replaying).catch((e) => {
           console.error('could not restart the replay', e);
+          this.replaying = null;
           this.end();
           useUI.getState().set({ screen: 'title', view: null, modal: null });
           showError("That game couldn't start. Try again from the title.", 6000);
@@ -384,8 +390,8 @@ class Session {
     performance.mark('sail: parts');
     // A local game leaves any room this tab was in.
     this.leaveRoom();
-    this.end();
     this.replaying = replay ?? null;
+    this.end();
     this.lastConfig = { ...cfg, seed: undefined, board: undefined };
     const gen = ++this.gen;
     const world = this.world!;
@@ -804,6 +810,7 @@ class Session {
     const view = this.view;
     // The view stays until the island has sunk with everything on it.
     this.view = null;
+    this.replaying = null;
     this.end();
     this.leaveRoom();
     useUI.getState().set({ screen: 'leaving', modal: null, view: null });
@@ -835,6 +842,8 @@ class Session {
   private qualityQueue: Promise<void> = Promise.resolve();
   /** Counts quality changes: a newer one (or an undo) stops the one being prepared. */
   private qualityRun = 0;
+  /** The quality preset currently queued (so rapid A -> B -> A cancels B instead of ignoring A). */
+  private pendingQuality: Quality | null = null;
   /** What the change being prepared replaced, while it can still be undone. */
   private qualityUndo: { quality: Quality; setting: Settings['quality'] } | null = null;
 
@@ -845,13 +854,21 @@ class Session {
    * Given the setting it replaces (a player's choice, not Auto's), the change can be undone.
    */
   applyQuality(q: Quality, replacing?: Settings['quality']) {
-    const from = useUI.getState().quality;
+    const target = this.pendingQuality ?? useUI.getState().quality;
     // The preset already on (or already being prepared): nothing to rebuild.
-    if (q === from) return this.qualityQueue;
+    if (q === target) return this.qualityQueue;
     const run = ++this.qualityRun;
+    this.pendingQuality = q;
     this.qualityQueue = this.qualityQueue.then(async () => {
       const world = this.world;
       if (!world || run !== this.qualityRun) return;
+      const from = useUI.getState().quality;
+      // A queued change was cancelled back to the active preset before it even began.
+      if (q === from) {
+        this.pendingQuality = null;
+        this.qualityUndo = null;
+        return;
+      }
       const current = () => run === this.qualityRun;
       this.qualityUndo = replacing === undefined ? null : { quality: from, setting: replacing };
       const undo = replacing !== undefined;
@@ -865,6 +882,7 @@ class Session {
       try {
         // (Lets the progress show before the rebuild takes the main thread.)
         await new Promise((r) => setTimeout(r, 30));
+        if (!current()) return;
         // The canvas is resized for the new preset's resolution only once it is ready: resizing
         // clears it, and the last frame should stay up (blurred, see QualityToast) meanwhile.
         world.setQuality(q, false);
@@ -875,6 +893,7 @@ class Session {
         world.stage.resize();
         world.held = false;
         if (current()) {
+          this.pendingQuality = null;
           this.qualityUndo = null;
           useUI.getState().set({ qualityProgress: null });
         }

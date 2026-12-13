@@ -124,8 +124,11 @@ export function bind(binds: KeyBinds, id: BindAction, code: string): KeyBinds {
       next[b.id] = rest[0] ?? '';
     }
   }
-  // (Back on its own default: nothing to remember.)
-  if (SPEC.get(id)?.keys[0] === code) delete next[id];
+  // (Back on its own default: nothing to remember — unless another action currently holds one of
+  // its secondary defaults, in which case deleting `next[id]` would re-create a duplicate bind.)
+  const spec = SPEC.get(id);
+  const secondaryTaken = spec ? spec.keys.slice(1).some((k) => BIND_ACTIONS.some((b) => b.id !== id && keysOf(b.id, next).includes(k))) : false;
+  if (spec?.keys[0] === code && !secondaryTaken) delete next[id];
   else next[id] = code;
   return next;
 }

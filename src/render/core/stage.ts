@@ -832,14 +832,14 @@ export class Stage {
     const { w, h } = this.size;
     // (Only WebKit loses the canvas so: elsewhere the nudge would only clear it, and Firefox
     // shows the cleared canvas for a frame or two before the next one arrives.)
-    if (!WEBKIT || this.lost || w < 2 || h < 3) return;
+    if (!WEBKIT || this.lost || this.disposed || w < 2 || h < 3) return;
     this.renderer.setSize(w, h - 1, false);
     this.bundles.invalidate();
     this.redraw?.();
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        // (Unless a real resize came in between: that one stands.)
-        if (this.size.w !== w || this.size.h !== h) return;
+        // (Unless a real resize came in between, or the stage was lost/disposed: that one stands.)
+        if (this.disposed || this.lost || this.size.w !== w || this.size.h !== h) return;
         this.renderer.setSize(w, h, false);
         this.bundles.invalidate();
         this.redraw?.();
@@ -861,6 +861,7 @@ export class Stage {
 
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private resizeSince = 0;
+  private disposed = false;
 
   /**
    * The canvas's box changed: its pixels follow once the size has held for a moment (or a third of
@@ -879,6 +880,7 @@ export class Stage {
     if (!this.resizeTimer) this.resizeSince = now;
     else clearTimeout(this.resizeTimer);
     const apply = () => {
+      if (this.disposed) return;
       if (document.hidden) {
         this.resizeTimer = setTimeout(apply, 200);
         return;
@@ -1322,6 +1324,11 @@ export class Stage {
   }
 
   dispose() {
+    this.disposed = true;
+    if (this.resizeTimer) {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = null;
+    }
     this.resizeObserver.disconnect();
     this.pipeline?.dispose();
     for (const n of this.postNodes) n.dispose();

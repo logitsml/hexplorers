@@ -2524,6 +2524,8 @@ export class BoardView {
     this.tokenFactory.dispose();
     this.grounds?.dispose();
     this.marks?.dispose();
+    this.buildBatch?.dispose();
+    this.buildBatch = null;
     this.harbours.dispose();
     this.travellers.dispose();
     this.crowFlock.dispose();

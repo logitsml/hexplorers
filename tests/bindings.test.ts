@@ -25,6 +25,16 @@ describe('key bindings', () => {
     expect(actionOf('Enter', b)).toBe('mute');
   });
 
+  it('does not revive a claimed secondary default when rebinding an action back to its primary key', () => {
+    // Mute claims NumpadEnter (endTurn's secondary default), then endTurn moves away and back to Enter.
+    let b = bind({}, 'mute', 'NumpadEnter');
+    b = bind(b, 'endTurn', 'KeyE');
+    b = bind(b, 'endTurn', 'Enter');
+    expect(keysOf('endTurn', b)).toEqual(['Enter']);
+    expect(keysOf('mute', b)).toEqual(['NumpadEnter']);
+    expect(actionOf('NumpadEnter', b)).toBe('mute');
+  });
+
   it('drops stored keys that are unknown or fixed', () => {
     expect(sanitizeKeys({ roll: 'KeyG', road: 'Escape', nope: 'KeyX', town: 7, house: '' })).toEqual({ roll: 'KeyG', house: '' });
     expect(sanitizeKeys(null)).toEqual({});

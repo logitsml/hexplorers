@@ -45,7 +45,8 @@ export async function openReplay(id: string, o: { commit?: string } = {}): Promi
     };
     if (!useUI.getState().replay) return done();
     const stop = useUI.subscribe((s) => {
-      if (s.replay) return;
+      // Restarting the same replay clears `s.replay` briefly before restoring it; keep /replay/ID.
+      if (s.replay || session.replaySource === out.game) return;
       stop();
       done();
     });

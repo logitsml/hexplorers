@@ -210,7 +210,7 @@ function useMapGestures(root: React.RefObject<HTMLDivElement | null>, on: boolea
     const down = (e: PointerEvent) => {
       // A mouse drags the map with whichever buttons move the map on the island too (Settings,
       // Controls: by default the left and the middle; turning the view has no meaning here).
-      if (e.pointerType === 'mouse' && e.button !== 0 && dragJob(e.button, useUI.getState().settings.mouse) !== 'pan') return;
+      if (e.pointerType === 'mouse' && dragJob(e.button, useUI.getState().settings.mouse) !== 'pan') return;
       // (The middle button's own default, the page's autoscroll, would take over the drag.)
       if (e.button === 1) e.preventDefault();
       if (!flatZoomable()) return;
@@ -684,8 +684,10 @@ const Harbours = memo(function Harbours({ board, layout, down, held }: { board: 
  * never under 10 px: on a small map the 2:1's icon gives way a little.)
  */
 export function HarbourBadge({ x, y, r, k, type, rim }: { x: number; y: number; r: number; k: number; type: Board['ports'][number]['type']; rim?: string }) {
-  const small = Math.max(10, r * 0.5);
-  const icon = Math.min(r, r * 1.5 - small);
+  // Clamp label and icon sizes to the badge box so tiny zoomed-out maps (e.g. All Hands on a
+  // landscape phone) never produce negative SVG <image> dimensions.
+  const small = Math.min(Math.max(10, r * 0.5), r * 0.85);
+  const icon = Math.max(0, Math.min(r, r * 1.55 - small));
   const w = Math.max(1.2, k * (rim ? 0.07 : 0.03));
   const corner = r * 0.42;
   return (
@@ -695,12 +697,12 @@ export function HarbourBadge({ x, y, r, k, type, rim }: { x: number; y: number; 
       <rect x={x - r - w} y={y - r - w} width={(r + w) * 2} height={(r + w) * 2} rx={corner + w * 0.5} fill={rim ?? '#6f9db5'} />
       <rect x={x - r} y={y - r} width={r * 2} height={r * 2} rx={corner} fill="#d9edf6" />
       {type === 'any' ? (
-        <text x={x} y={y + r * 0.08} textAnchor="middle" dominantBaseline="middle" fontSize={Math.max(10, r * 0.72)} fill={INK} className="flat-num">
+        <text x={x} y={y + r * 0.08} textAnchor="middle" dominantBaseline="middle" fontSize={Math.min(Math.max(10, r * 0.72), r * 1.05)} fill={INK} className="flat-num">
           3:1
         </text>
       ) : (
         <>
-          <image href={asset(CARD_ICON[type])} x={x - icon / 2} y={y - r * 0.82} width={icon} height={icon} />
+          {icon > 0.5 && <image href={asset(CARD_ICON[type])} x={x - icon / 2} y={y - r * 0.82} width={icon} height={icon} />}
           <text x={x} y={y + r * 0.75 - small / 2} textAnchor="middle" dominantBaseline="middle" fontSize={small} fill={INK} className="flat-num">
             2:1
           </text>

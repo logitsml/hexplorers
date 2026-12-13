@@ -256,7 +256,7 @@ export function MapEditor() {
     // (The set-up page plays maps from the library: one changed, or never kept there, is saved first.)
     if ((unsaved || !getMap(s.id)) && !s.save()) return;
     choosePlayMap(s.id, verdict.points, verdict.modules, players);
-    useUI.getState().set({ screen: 'title' });
+    closeEditor();
   };
   const toggleCheck = () => (press(), s.set({ checkOpen: !checkOpen }));
   const random = isRandom(map);
