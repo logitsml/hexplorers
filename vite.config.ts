@@ -41,7 +41,7 @@ function buildId() {
 
 export default defineConfig({
   define: { __BUILD__: JSON.stringify(buildId()) },
-  plugins: [react(), onlinePlay(), preloadFonts([/lilita-one-latin-400-normal-/, /fraunces-latin-wght-normal-/, /alegreya-sans-latin-(400|700)-normal-/])],
+  plugins: [react(), onlinePlay(), preloadFonts([/lilita-one-latin-400-normal-/, /fraunces-latin-wght-normal-/, /google-sans-flex-latin-wght-normal-/])],
   build: {
     target: 'es2022',
     // three.js (its WebGPU build) is about 1 MB minified by itself and can't be split further; the

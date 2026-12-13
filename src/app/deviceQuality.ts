@@ -7,7 +7,7 @@
 // software-rendered devices on Low; Settings can pick another, and Auto never changes it by itself.
 
 import type { Quality } from '../render/core/stage';
-import { probeGpu } from '../render/core/gpuProbe';
+import { probeGpu, probedAdapter } from '../render/core/gpuProbe';
 
 const KEY = 'exploratory.autoQuality';
 const PRESETS: readonly Quality[] = ['low', 'medium', 'high', 'ultra'];
@@ -66,11 +66,13 @@ export async function deviceQuality(): Promise<Quality> {
   // Without WebGPU three falls back to WebGL2 (no wave simulation or lamp light): keep it light.
   // (As without a WebGPU that would run the game: see gpuProbe.ts.)
   if (!nav.gpu || !(await probeGpu())) return 'low';
-  let adapter: GPUAdapter | null = null;
-  try {
-    adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  } catch {
-    /* none available */
+  let adapter: GPUAdapter | null = probedAdapter();
+  if (!adapter) {
+    try {
+      adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    } catch {
+      /* none available */
+    }
   }
   // A software adapter renders on the CPU. (Said by its info now; Chrome deprecated the adapter's own flag.)
   const soft = adapter as (GPUAdapter & { isFallbackAdapter?: boolean; info?: { isFallbackAdapter?: boolean } }) | null;

@@ -471,24 +471,31 @@ function Route({ progress }: { progress: number }) {
   const p = furthest.current;
   const done = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
-  // The ship eases towards the progress a frame at a time. (A CSS transition, retargeted as each
-  // step comes in after the page has been busy building shaders, can restart from where Safari
-  // last saw it, behind where it was drawn: the ship would jump back and sail on again. Moved each
-  // frame it can only pause through a busy moment, never sail backwards.)
+  // The ship eases towards the progress a frame at a time, stopping its rAF once settled.
+  const atRef = useRef(0);
+  const rafRef = useRef(0);
   useEffect(() => {
-    let raf = 0, at = 0, last = performance.now();
+    let last = performance.now();
     const sail = (now: number) => {
+      rafRef.current = 0;
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       const to = furthest.current;
-      at = to - at < 0.0005 ? to : at + (to - at) * Math.min(1, dt * 3.2);
-      if (done.current) done.current.style.transform = `scaleX(${at})`;
-      if (head.current) head.current.style.transform = `translateX(${at * 100}%)`;
-      raf = requestAnimationFrame(sail);
+      const cur = atRef.current;
+      const next = to - cur < 0.0005 ? to : cur + (to - cur) * Math.min(1, dt * 3.2);
+      atRef.current = next;
+      if (done.current) done.current.style.transform = `scaleX(${next})`;
+      if (head.current) head.current.style.transform = `translateX(${next * 100}%)`;
+      if (next < to) rafRef.current = requestAnimationFrame(sail);
     };
-    raf = requestAnimationFrame(sail);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    if (atRef.current < furthest.current && !rafRef.current) rafRef.current = requestAnimationFrame(sail);
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+    };
+  }, [p]);
   return (
     <div className="bp-route" role="progressbar" aria-label="Loading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)}>
       <div className="bp-route-line" />

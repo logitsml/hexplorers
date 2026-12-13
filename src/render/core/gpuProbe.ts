@@ -16,6 +16,7 @@
 export type GpuChoice = GPUDevice | null;
 
 let probe: Promise<GpuChoice> | null = null;
+let adapterFound: GPUAdapter | null = null;
 
 /**
  * The features three's WebGPU backend asks a device for, where the adapter has them (its
@@ -58,6 +59,7 @@ async function choose(): Promise<GpuChoice> {
   try {
     // (As three's WebGPU backend asks: the compatibility level, and each feature it knows that the adapter has.)
     const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' } as GPURequestAdapterOptions);
+    adapterFound = adapter;
     if (!adapter) return null;
     device = await adapter.requestDevice({ requiredFeatures: FEATURES.filter((f) => adapter.features.has(f)) as GPUFeatureName[] });
     // (Lost before the renderer has it, say to the GPU process restarting: WebGL2 then.)
@@ -104,6 +106,11 @@ export function probeGpu(): Promise<GpuChoice> {
 }
 
 let settled: GpuChoice | undefined;
+
+/** The adapter found during probeGpu(), reused by deviceQuality() to avoid a second requestAdapter IPC. */
+export function probedAdapter(): GPUAdapter | null {
+  return adapterFound;
+}
 
 /** The probe's answer once awaited (see probeGpu); undefined if it was never run. */
 export function probedGpu(): GpuChoice | undefined {

@@ -24,7 +24,19 @@ export function warmIcons() {
   warm([...Object.values(CARD_ICON), ...Object.values(TOKEN_ICON), ...Object.values(TRACK_ICON), ...Object.values(UI_ICON), ...AVATARS]);
 }
 
-/** The cards' and awards' paintings: larger, first seen once a game is under way. */
-export function warmCards() {
-  warm([...Object.values(DEV_ART), ...VP_VARIANTS.map((v) => v.art), ...Object.values(AWARD_ART), ...Object.values(SEAT_ART)]);
+/** The cards' and awards' paintings: larger, first seen once a game is under way (filtered to active modules). */
+export function warmCards(modules: readonly string[] = []) {
+  const paths: string[] = [];
+  // Guilds replaces base development cards with its own ventures.
+  if (!modules.includes('guilds')) {
+    paths.push(...Object.values(DEV_ART), ...VP_VARIANTS.map((v) => v.art));
+  } else {
+    paths.push(...Object.values(SEAT_ART));
+  }
+  if (modules.includes('harbourmaster')) paths.push(AWARD_ART.harbourmaster);
+  if (modules.includes('oil')) paths.push(AWARD_ART.steward);
+  if (modules.includes('rivers')) paths.push(AWARD_ART.richest, AWARD_ART.pauper);
+  if (modules.includes('fleet') || modules.includes('invasion')) paths.push(AWARD_ART.defence);
+  if (modules.includes('sea')) paths.push(AWARD_ART.firstLanding);
+  warm(paths);
 }

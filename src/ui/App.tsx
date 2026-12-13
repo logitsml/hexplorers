@@ -37,7 +37,7 @@ import { arrival } from '../app/links';
 import { Filled, LineIcon } from './LineIcons';
 import { Morph } from './Morph';
 import { LiveRegions } from './Live';
-import { preparePaper } from './paper';
+import { prepareGlassGrain, preparePaper } from './paper';
 import { useEditor } from './editor/store';
 import { MapThumb, type ThumbMap } from './editor/MapThumb';
 import { getMap, listMaps, type StoredMap } from '../game/customMaps';
@@ -159,7 +159,10 @@ export function App() {
   const hasView = useUI((s) => s.view !== null);
   const online = useUI((s) => s.online !== null);
   useDockHeight(layer, screen === 'game' && !compact && hasView);
-  useEffect(preparePaper, []);
+  useEffect(() => {
+    if (glass) prepareGlassGrain();
+    else preparePaper();
+  }, [glass]);
   // A test game started from the map editor goes back to it when it's left.
   useEffect(() => {
     if (screen !== 'title' || !useEditor.getState().returnHere) return;
@@ -176,9 +179,9 @@ export function App() {
       loadEditor().catch(() => {});
     });
   }, [ready]);
-  // (The cards' paintings once a game is on, before the first one is drawn or flies.)
+  // (The cards' paintings once a game is on, filtered to active modules, before the first one flies.)
   useEffect(() => {
-    if (screen === 'game') warmCards();
+    if (screen === 'game') warmCards(useUI.getState().view?.options.modules);
   }, [screen]);
   return (
     <>

@@ -1,10 +1,4 @@
-import '@fontsource-variable/fraunces';
-import '@fontsource/lilita-one/400.css';
-import '@fontsource/alegreya-sans/400.css';
-import '@fontsource/alegreya-sans/500.css';
-import '@fontsource/alegreya-sans/700.css';
-import '@fontsource/alegreya-sans/800.css';
-import '@fontsource-variable/google-sans-flex';
+import './styles/fonts.css';
 import './styles/base.css';
 import './styles/ui.css';
 import './styles/glass.css';

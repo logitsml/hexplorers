@@ -56,3 +56,36 @@ export function preparePaper() {
     }
   })();
 }
+
+/** Sea Glass's two frosted grain SVG filters (styles/glass.css), baked once into bitmaps. */
+const GLASS_GRAIN: readonly [number, string][] = [
+  [140, "<filter id='n' color-interpolation-filters='sRGB'><feTurbulence type='fractalNoise' baseFrequency='1.7' numOctaves='1' stitchTiles='stitch'/><feColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0'/><feComponentTransfer><feFuncR type='discrete' tableValues='0 1'/><feFuncG type='discrete' tableValues='0 1'/><feFuncB type='discrete' tableValues='0 1'/><feFuncA type='table' tableValues='1 0 1'/></feComponentTransfer></filter><rect width='100%' height='100%' filter='url(#n)'/>"],
+  [110, "<filter id='s'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='1' seed='7' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 9 -6.2'/></filter><rect width='100%' height='100%' filter='url(#s)'/>"],
+];
+
+let glassStarted = false;
+
+/** Pre-bake Sea Glass's SVG feTurbulence grain into PNG bitmaps so panels never re-rasterise SVG filters. */
+export function prepareGlassGrain() {
+  if (glassStarted || typeof document === 'undefined') return;
+  glassStarted = true;
+  void (async () => {
+    try {
+      const urls = await Promise.all(
+        GLASS_GRAIN.map(async ([size, body]) => {
+          const img = await load(`data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}'>${body}</svg>`)}`);
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          ctx.drawImage(img, 0, 0, size, size);
+          const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+          return blob ? `url(${URL.createObjectURL(blob)})` : null;
+        }),
+      );
+      if (urls.every(Boolean)) document.documentElement.style.setProperty('--glass-grain', urls.join(', '));
+    } catch {
+      /* the canvas could not be read back: the CSS SVG grain stays */
+    }
+  })();
+}

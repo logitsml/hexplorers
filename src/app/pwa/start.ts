@@ -3,8 +3,8 @@
 
 import { useUI } from '../../game/store';
 
-/** How long after the title is up the service worker is registered (then at the page's next idle moment). */
-const AFTER_TITLE_MS = 3000;
+/** How long after the title is up the service worker is registered (staggered past warmShaders at 3s). */
+const AFTER_TITLE_MS = 3500;
 
 export function startPwa() {
   const register = () => void import('./register').then((m) => m.registerWorker(), () => {});

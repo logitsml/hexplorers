@@ -10,7 +10,7 @@ import { useUI } from '../game/store';
 import { ISLAND_FRAMED, type World } from '../render/World';
 import { setViewFrame, type ViewFrame } from '../render/core/cameraRig';
 import { COMPACT_QUERY } from '../ui/useCompact';
-import { harbourRadius } from '../ui/flatArt';
+import { harbourRadius } from './harbourRadius';
 import { session } from './session';
 import { area, bottom, emptyRects, fitScale, inflate, intersect, pickCentred, right, union, type Rect } from './freeRect';
 

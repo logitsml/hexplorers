@@ -513,7 +513,7 @@ function roomAt([cx, cz]: Pt, radius: number, avoid: Avoid[]): number {
 }
 
 /** How big a harbour's tag is drawn (px, its half-width): on a small map still big enough for its 3:1 at 10 px. */
-export const harbourRadius = (k: number) => Math.max(Math.min(16, k * 0.5), k * 0.27);
+export { harbourRadius } from '../app/harbourRadius';
 
 /** Where each harbour's badge stands, in world units: out from the middle of its edge, in the sea beyond the coast. */
 export function harbourSpots(board: Board, down: readonly number[]): { port: Board['ports'][number]; x: number; z: number }[] {
