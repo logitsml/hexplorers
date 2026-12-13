@@ -835,7 +835,7 @@ export function HandArea() {
             <div className="section-label">
               Cards · <Morph>{p.devCards.length}</Morph>
             </div>
-            <AnimatePresence mode="popLayout" propagate>
+            <AnimatePresence mode="popLayout">
               {groups.map((g) => (
                 <DevSlotButton key={g.type} g={g} view={view} me={me} busy={busy} slotKey={slotKey} />
               ))}

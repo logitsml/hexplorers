@@ -475,7 +475,7 @@ function PlayersTrade() {
                 </span>
                 <div>
                   <b>{p.name}</b>
-                  <AnimatePresence mode="wait" initial={false} propagate>
+                  <AnimatePresence mode="wait" initial={false}>
                     <motion.div key={state} className="response-status" initial={reduce ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.12 }}>
                       <StatusIcon state={state} />
                       {counter ? (
@@ -493,7 +493,7 @@ function PlayersTrade() {
                     </motion.div>
                   </AnimatePresence>
                 </div>
-                <AnimatePresence initial={false} propagate>
+                <AnimatePresence initial={false}>
                   {counter ? (
                     <motion.button
                       key="counter"
