@@ -293,6 +293,32 @@ describe('a crash', () => {
       expect(f.filter((x) => x.shows).length).toBeGreaterThan(20);
     });
   }
+
+  it('reconciles bot-controlled seats after a crash drops the unsaved carry (no deadlock or ghost bot)', { timeout: 120_000 }, async () => {
+    const t = await startTable({ seed: 13, humans: 2, seats: 3 });
+    await play(t, { until: () => serverState(t).phase === 'main' && serverState(t).currentPlayer === 0 });
+    // Seat 1 concedes (meta('room') stores away/conceded immediately; { c: 1, bot: true } rides in open.entries).
+    await t.world.send(t.code, t.clients[1].sock, { t: 'concede' });
+    for (const c of t.clients) c.read();
+    // Simulate a crash/deploy before the journal flushes: drop all sockets (carry lost) and evict.
+    await t.world.crash(t.code);
+    await reconnect(t, 0);
+    await reconnect(t, 1);
+    const tb = inside(t).table as unknown as { bots: Map<PlayerId, unknown> };
+    expect(tb.bots.has(1)).toBe(true);
+    // And seat 1's conceded seat must still finish a game without stalling.
+    t.clients[1].playing = false;
+    await play(t, { until: () => serverState(t).turn >= 3 });
+    expect(serverState(t).turn).toBeGreaterThanOrEqual(3);
+  });
+
+  it('treats ventures that reveal other hands (spymaster, tribute, barter) as reveals before broadcast', () => {
+    const s = createGame([{ name: 'A', color: 'red', isBot: false }, { name: 'B', color: 'blue', isBot: false }, { name: 'C', color: 'white', isBot: false }], { seed: 7 }).state;
+    for (const card of ['spymaster', 'tribute', 'barter'] as const) {
+      expect(reveals(0, s.rngState, s, [{ type: 'guilds/played', player: 0, card }]), card).toBe(true);
+    }
+    expect(reveals(0, s.rngState, s, [{ type: 'guilds/played', player: 0, card: 'waterworks' }])).toBe(false);
+  });
 });
 
 describe('the room core', () => {

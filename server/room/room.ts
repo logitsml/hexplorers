@@ -558,6 +558,15 @@ export class Room {
     const lastEntry = [...lastClosed, ...open.entries].at(-1);
     this.clocksFrom = lastEntry?.t ?? m.startedAt ?? null;
     this.table = table;
+    // Seat control (away, conceded, kicked) is stored immediately in meta('room'), whereas bot
+    // hand-offs ride in the turn's journal: if a crash dropped an unsaved carry between the two,
+    // bring table.bots back into line with the seats so nobody stalls without a bot or gets a ghost one.
+    for (const s of this.seats) {
+      if (s.kind !== 'human') continue;
+      const shouldBot = !!(s.away || s.conceded || s.kicked);
+      if (shouldBot && !table.bots.has(s.seat)) table.botTakes(s.seat);
+      else if (!shouldBot && table.bots.has(s.seat)) table.botLeaves(s.seat);
+    }
     for (const s of this.seats) if (s.kind === 'human') table.keep(s.seat);
     this.talk = this.newTalk();
     this.chat = chat.slice(-CHAT_KEEP);
@@ -2180,11 +2189,15 @@ export class Room {
     }
   }
 
+  private rematching = false;
+
   /** "Sail again": a new room, the same seats invited. */
   private async rematch(ws: RoomSocket, a: Attachment) {
     const m = this.meta!;
     if (m.phase !== 'over' && m.phase !== 'abandoned') return this.error(ws, 'phase', 'The game isn’t over.');
     if (m.rematch) return this.send(ws, { t: 'room', room: this.info() });
+    if (a.w || a.s == null) return this.error(ws, 'seat', 'Only the players at the table can start a rematch.');
+    if (this.rematching) return;
     const create = this.rt.services.createRoom;
     if (!create) return this.error(ws, 'rematch', 'Not on this server.');
     const init: RoomInit = {
@@ -2198,6 +2211,7 @@ export class Room {
       }),
       from: this.rt.code,
     };
+    this.rematching = true;
     try {
       const { code } = await create.call(this.rt.services, init);
       m.rematch = code;
@@ -2205,6 +2219,8 @@ export class Room {
       this.broadcastRoom();
     } catch {
       this.error(ws, 'rematch', 'Couldn’t make the next room.');
+    } finally {
+      this.rematching = false;
     }
   }
 

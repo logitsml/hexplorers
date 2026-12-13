@@ -50,6 +50,14 @@ export const decisionContext = (s: GameState): string =>
 const OWN_MOVES = new Set<Action['type']>([
   'rollDice', 'buildRoad', 'buildSettlement', 'buildCity', 'buyDevCard', 'playKnight', 'playRoadBuilding', 'playInvention', 'playMonopoly',
   'bankTrade', 'offerTrade', 'endTurn', 'undo', 'buyWithCoins', 'sellForCoins', 'placeFreeRoad', 'skipFreeRoads',
+  'sea/buildShip', 'sea/moveShip', 'sea/placeFreeShip',
+  'guilds/improve', 'guilds/play',
+  'garrisons/recruit', 'garrisons/promote', 'garrisons/muster', 'garrisons/wall', 'garrisons/march', 'garrisons/displace', 'garrisons/chase',
+  'rivers/buildBridge',
+  'invasion/buy',
+  'fisheries/blocker', 'fisheries/steal', 'fisheries/take', 'fisheries/route', 'fisheries/card', 'fisheries/passBoot',
+  'oil/burn', 'oil/foundry', 'oil/sequester', 'oil/monopoly', 'oil/invention',
+  'almanac/repair',
 ]);
 
 /**
@@ -72,9 +80,18 @@ const QUIET_EVENTS = new Set<GameEvent['type']>([
   'almanac/nothing', 'almanac/cracked', 'almanac/repaired', 'harbourmaster/changed',
 ]);
 
+/** Ventures whose play shows another seat's hidden cards or holdings without drawing from the stream. */
+const REVEALING_VENTURES = new Set(['spymaster', 'tribute', 'barter']);
+
 /** Quiet for this actor: cards moved from the supply or its own hand show nothing of anyone else's. */
 const quiet = (e: GameEvent, actor: PlayerId) =>
-  e.type === 'cardsMoved' ? e.from === null || e.from === actor : e.type === 'almanac/gave' ? e.from === actor : QUIET_EVENTS.has(e.type);
+  e.type === 'cardsMoved'
+    ? e.from === null || e.from === actor
+    : e.type === 'almanac/gave'
+      ? e.from === actor
+      : e.type === 'guilds/played'
+        ? !REVEALING_VENTURES.has(e.card)
+        : QUIET_EVENTS.has(e.type);
 
 /**
  * Whether an action showed anyone something that wasn't theirs to know before it: it drew from the

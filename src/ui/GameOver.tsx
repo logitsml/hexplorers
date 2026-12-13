@@ -209,26 +209,28 @@ export function GameOverModal() {
           <LineIcon name="home" size={18} />
           Back to title
         </button>
-        {/* (Online the game was the room's: the next voyage is the room's to make, for the same table, and its replay the room's to offer.) */}
+        {/* (Online the game was the room's: the next voyage is the room's to make, for the same table, and its replay the room's to offer. Spectators from the quay can watch or share, never hijack Sail again.) */}
         {session.room && (
           <>
-            <button
-              className="btn gold"
-              disabled={again}
-              onClick={() => {
-                // (The next game not made, a network blip say: nothing has been taken down, so the results stay.)
-                if (again) return;
-                setAgain(true);
-                session.sailAgain().catch((e) => {
-                  console.error('could not sail again', e);
-                  showError('The next game couldn’t be set up. Check your connection and try again.', 6000);
-                  setAgain(false);
-                });
-              }}
-            >
-              <LineIcon name="ship" size={18} />
-              <Morph>{again ? 'Setting sail…' : 'Sail again'}</Morph>
-            </button>
+            {!useUI.getState().online?.watch && (
+              <button
+                className="btn gold"
+                disabled={again}
+                onClick={() => {
+                  // (The next game not made, a network blip say: nothing has been taken down, so the results stay.)
+                  if (again) return;
+                  setAgain(true);
+                  session.sailAgain().catch((e) => {
+                    console.error('could not sail again', e);
+                    showError('The next game couldn’t be set up. Check your connection and try again.', 6000);
+                    setAgain(false);
+                  });
+                }}
+              >
+                <LineIcon name="ship" size={18} />
+                <Morph>{again ? 'Setting sail…' : 'Sail again'}</Morph>
+              </button>
+            )}
             <Suspense fallback={null}>
               <WatchOnlineReplay disabled={again} />
               <ShareResult disabled={again} />

@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { RESOURCES, cards, type Action, type Resource } from '../../src/engine';
+import { Table } from '../../server/room/table';
 import { play, serverState, startTable, type Client, type TestTable } from './harness';
 
 async function act(t: TestTable, c: Client, a: Action, at = c.seq) {
@@ -72,5 +73,35 @@ describe('stale answers', () => {
       c.read();
       expect(c.errors).toEqual([]);
     }
+  });
+
+  it('never marks an active player’s own expansion turn moves stale', () => {
+    const t = new Table(
+      [{ name: 'A', color: 'red', isBot: false }, { name: 'B', color: 'blue', isBot: false }, { name: 'C', color: 'white', isBot: false }],
+      { seed: 7, rng: 'chacha20' },
+      '0'.repeat(64),
+      () => 'normal',
+    );
+    t.ctxSince = 10;
+    const p = t.state.currentPlayer;
+    const ownExpansionMoves: Action[] = [
+      { type: 'sea/buildShip', edge: 0 },
+      { type: 'sea/moveShip', from: 0, to: 1 },
+      { type: 'sea/placeFreeShip', edge: 0 },
+      { type: 'guilds/improve', track: 'learning' },
+      { type: 'guilds/play', card: 'waterworks' },
+      { type: 'garrisons/recruit', vertex: 0 },
+      { type: 'garrisons/wall', vertex: 0 },
+      { type: 'rivers/buildBridge', edge: 0 },
+      { type: 'invasion/buy' },
+      { type: 'fisheries/take', pay: [2, 2], resource: 'brick' },
+      { type: 'oil/burn', get: 'brick' },
+      { type: 'almanac/repair', edge: 0 },
+    ];
+    for (const a of ownExpansionMoves) {
+      expect(t.isStale(p, a, 5), a.type).toBe(false);
+    }
+    // Pending answers remain stale when the context moved on.
+    expect(t.isStale(p, { type: 'guilds/pick', resource: 'brick' }, 5)).toBe(true);
   });
 });

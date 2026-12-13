@@ -186,4 +186,17 @@ describe('the table', () => {
     const g = await world.guest('Host');
     await expect(world.createRoom(g.token, { settings: { preset: 'nope' } })).rejects.toThrow('No such preset: nope.');
   });
+
+  it('refuses a spectator trying to start a rematch', { timeout: 120_000 }, async () => {
+    const t = await startTable({ seed: 13, humans: 2, seats: 3, settings: { victoryPoints: 3 } });
+    const watcher = await t.world.connect(t.code, { token: (await t.world.guest('Quay')).token, watch: true });
+    await play(t);
+    await t.world.settle(t.code);
+    expect(serverState(t).phase).toBe('gameOver');
+    watcher.take();
+    await t.world.send(t.code, watcher, { t: 'rematch' });
+    const msgs = watcher.take();
+    expect(msgs.some((m) => m.t === 'error' && m.code === 'seat')).toBe(true);
+    expect(t.clients[0].read() || t.clients[0].room?.rematch).toBeFalsy();
+  });
 });
