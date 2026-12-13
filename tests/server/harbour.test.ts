@@ -167,6 +167,20 @@ describe('the harbour', () => {
       await w.advance(code, HOST_GRACE_MS + 1000);
       expect(room(sc).host).toBe(c.user);
     }
+    // The host clicks Leave in a harbour with another player present: host passes immediately (not after 60s).
+    {
+      const w = await new World(20).init();
+      const a = await w.guest('Ann');
+      const c = await w.guest('Cal');
+      const code = await w.createRoom(a.token);
+      const sa = await w.connect(code, { token: a.token });
+      const sc = await w.connect(code, { token: c.token });
+      await w.send(code, sc, { t: 'claim', seat: 1 });
+      await w.send(code, sa, { t: 'leave' });
+      await w.settle(code);
+      await w.advance(code, 500);
+      expect(room(sc).host).toBe(c.user);
+    }
   });
 
   it('the host may sail without someone ready, once asked; a smaller table moves people up, and only a change to the game unreadies them', async () => {

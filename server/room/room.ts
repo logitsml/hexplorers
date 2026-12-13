@@ -153,6 +153,8 @@ interface OpenRow {
   allGoneSince: number | null;
   turnSince: { key: string; at: number } | null;
   pause: Pause | null;
+  /** When the host left during play, carried with the turn so a hibernation doesn't lose the grace. */
+  hostGoneAt?: number;
   /** What each seat was last told it owes ('live': told once while away from a live table). */
   told?: (string | null)[];
   /**
@@ -553,6 +555,7 @@ export class Room {
     const open = row ? { ...row, turn: table.state.turn } : { ...Room.freshOpen(0, n), turn: table.state.turn };
     open.lastN = lastN.map((x, i) => Math.max(x, row?.lastN[i] ?? 0));
     this.open = open;
+    if (open.hostGoneAt !== undefined) this.hostGoneAt = open.hostGoneAt;
     this.storedOpen = row === stored ? JSON.stringify(open) : stored ? JSON.stringify(stored) : null;
     this.storedEntries = stored && stored.turn === open.turn ? stored.entries.length : 0;
     const lastEntry = [...lastClosed, ...open.entries].at(-1);
@@ -1099,7 +1102,7 @@ export class Room {
       if (this.allGone()) this.open.allGoneSince = now;
     }
     if (a.w && this.table && this.watchers().length === 0) this.table.drop('w');
-    if (a.u === m.host && !this.live().some((x) => x.a.u === m.host)) this.setHostGone(now);
+    if (a.u === m.host && this.hostGoneAt === null && !this.live().some((x) => x.a.u === m.host)) this.setHostGone(now);
     const empty = this.live().length === 0;
     if (empty && m.phase === 'harbour') {
       m.idleSince = now;
@@ -1378,7 +1381,13 @@ export class Room {
   private setHostGone(at: number | null) {
     this.hostGoneAt = at;
     const m = this.meta;
-    if (!m || (m.hostGoneAt ?? null) === at || (at !== null && m.phase !== 'harbour')) return;
+    if (!m) return;
+    if (m.phase === 'playing') {
+      if (at === null) delete this.open.hostGoneAt;
+      else this.open.hostGoneAt = at;
+      return;
+    }
+    if ((m.hostGoneAt ?? null) === at || (at !== null && m.phase !== 'harbour')) return;
     if (at === null) delete m.hostGoneAt;
     else m.hostGoneAt = at;
     this.saveRoom();
@@ -1540,7 +1549,8 @@ export class Room {
     const r = this.commit(seat, msg.a, { n: msg.n });
     if (!r.ok) return this.nack(ws, msg.n, 'rule', r.error, msg.n);
     this.open.expiries[seat] = 0;
-    this.out!.acted.set(seat, (this.out!.acted.get(seat) ?? 0) + 1);
+    // Reversible no-op moves (undo, cancelling an offer) must not farm extra turn time.
+    if (msg.a.type !== 'undo' && msg.a.type !== 'cancelTrade') this.out!.acted.set(seat, (this.out!.acted.get(seat) ?? 0) + 1);
     this.advance();
   }
 
@@ -1641,6 +1651,20 @@ export class Room {
     t.botTakes(seat);
     this.open.entries.push({ c: seat, bot: true, t: this.rt.now() });
     this.open.clocks = { clocks: this.open.clocks.clocks.filter((c) => c.seat !== seat) };
+    // Drop any unpassed pause vote this seat held so a bot-run seat never keeps a stale request open.
+    const p = this.open.pause;
+    if (p && !p.on && p.votes.includes(seat)) {
+      p.votes = p.votes.filter((x) => x !== seat);
+      if (p.votes.length === 0) this.open.pause = null;
+      else {
+        const people = this.people().filter((x) => !x.away).length;
+        if (people > 0 && p.votes.length * 2 > people) {
+          p.on = true;
+          p.at = this.rt.now();
+          this.notice('all', 'paused', p.by);
+        }
+      }
+    }
     if (why === 'away') this.notice('all', 'away', seat);
     this.presence();
   }
@@ -1689,7 +1713,10 @@ export class Room {
       }
       this.open.pause = p;
     } else if (p) {
-      if (p.on) this.notice('all', 'resumed', a.s);
+      if (p.on) {
+        this.resetGoneGrace(now);
+        this.notice('all', 'resumed', a.s);
+      }
       this.open.pause = null;
     }
     this.broadcastRoom();
@@ -1958,28 +1985,57 @@ export class Room {
     const p = this.open.pause;
     if (p?.on && now >= p.at + PAUSE_MAX_MS) {
       this.open.pause = null;
+      this.resetGoneGrace(now);
       this.notice('all', 'resumed');
       this.broadcastRoom();
     }
     if (!this.open.pause?.on && !this.allGone()) {
       for (const c of expired(this.open.clocks, now)) this.timeout(c);
-      const gone = this.goneDue();
-      if (gone && now >= gone.at) {
-        this.toBot(gone.seat, 'away');
-        this.broadcastRoom();
+      for (let i = 0; i < this.seats.length && !this.table.over; i++) {
+        const gone = this.goneDue();
+        if (!gone || now < gone.at) break;
+        if (gone.tradeOffer !== undefined) {
+          if (this.table.state.trade?.id !== gone.tradeOffer) break;
+          if (!this.commit(gone.seat, { type: 'respondTrade', accept: false, offer: gone.tradeOffer }, { by: 'timer' }).ok) break;
+        } else {
+          this.toBot(gone.seat, 'away');
+          this.broadcastRoom();
+        }
       }
     }
     this.advance();
   }
 
-  /** The turn's player is a person who isn't here: when they go to a bot. */
-  private goneDue(): { seat: PlayerId; at: number } | null {
+  /** Give every offline player a fresh reconnect grace window from when play resumes. */
+  private resetGoneGrace(now: number) {
+    for (const s of this.people()) {
+      if (!this.online(s.seat) && this.open.goneAt[s.seat] != null) this.open.goneAt[s.seat] = now;
+    }
+    if (this.open.turnSince) this.open.turnSince.at = Math.max(this.open.turnSince.at, now);
+  }
+
+  /**
+   * An active person who isn't here and is holding up the table: when they go to a bot (or, for an
+   * unanswered trade offer, when it is declined for them). Never boots the turn's player while
+   * others owe out-of-turn decisions.
+   */
+  private goneDue(): { seat: PlayerId; at: number; tradeOffer?: number } | null {
     const t = this.table;
     if (!t) return null;
-    const seat = t.state.currentPlayer;
-    if (!this.personAt(seat) || this.online(seat)) return null;
-    const since = Math.max(this.open.goneAt[seat] ?? this.rt.now(), this.open.turnSince?.key === owed(t.state)[0]?.key ? this.open.turnSince.at : 0);
-    return { seat, at: since + AFK_GONE_MS };
+    const due = owed(t.state).filter((o) => this.personAt(o.seat));
+    const decisions = due.filter((o) => o.kind === 'decision');
+    const active = decisions.length > 0 ? decisions : due;
+    const now = this.rt.now();
+    let best: { seat: PlayerId; at: number; tradeOffer?: number } | null = null;
+    for (const o of active) {
+      if (this.online(o.seat)) continue;
+      const base = o.kind === 'turn' && this.open.turnSince?.key === o.key ? this.open.turnSince.at : 0;
+      const since = Math.max(this.open.goneAt[o.seat] ?? now, base);
+      const at = since + AFK_GONE_MS;
+      const tradeOffer = o.key.startsWith('x') ? t.state.trade?.id : undefined;
+      if (!best || at < best.at) best = { seat: o.seat, at, ...(tradeOffer !== undefined && { tradeOffer }) };
+    }
+    return best;
   }
 
   /** A clock ran out: a bot plays that seat's move (and after AFK_EXPIRIES in a row, the seat). */
@@ -2004,12 +2060,18 @@ export class Room {
       return;
     }
     if (c.kind === 'decision') {
-      const action = t.botMoveFor(seat);
-      if (action) this.commit(seat, action, { by: 'timer' });
+      // Finish every step of the same decision in one expiry (e.g. a two-card Unrest or Dowry), so
+      // a single missed prompt never ticks expiries twice and sends the seat straight to a bot.
+      for (let i = 0; i < 20 && !t.over && owed(t.state).some((o) => o.seat === seat && o.key === c.key); i++) {
+        const action = t.botMoveFor(seat);
+        if (!action) break;
+        if (!this.commit(seat, action, { by: 'timer' }).ok) break;
+      }
       return;
     }
     // The turn: whatever it still owes (a roll, the robber, a placement) as a bot would, then the turn ends.
     const turn = t.state.turn;
+    const setupIndex = t.state.setupIndex;
     for (let i = 0; i < 30 && !t.over && t.state.currentPlayer === seat && t.state.turn === turn; i++) {
       const s = t.state;
       let action: Action | null;
@@ -2020,6 +2082,7 @@ export class Room {
       if (!r.ok) break;
       // (A decision that is someone else's now: their own clock runs for it.)
       if (owed(t.state).some((o) => o.seat !== seat && o.kind === 'decision')) break;
+      if (t.state.setupIndex !== setupIndex) break;
       if (t.state.phase === 'setupSettlement' || t.state.phase === 'setupRoad') {
         if (t.state.currentPlayer !== seat) break;
       }

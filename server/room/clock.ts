@@ -6,7 +6,7 @@
 // nobody up for long.
 
 import type { GameState, PlayerId } from '../../src/engine';
-import { TIMERS, type RoomSettings, type Timers } from '../../src/net/protocol';
+import { SEEN_CAP_MS, TIMERS, type RoomSettings, type Timers } from '../../src/net/protocol';
 
 export type ClockKind = 'turn' | 'decision';
 
@@ -93,7 +93,7 @@ export function nextClocks(prev: ClockState, x: ClockInput): ClockState {
     const full = (kind === 'turn' ? preset.turn : preset.decision) * 1000;
     const old = prev.clocks.find((c) => c.seat === o.seat && c.key === o.key);
     const c: Clock = old ? { ...old } : { seat: o.seat, key: o.key, kind, left: full, since: null };
-    if (kind === 'turn' && old) c.left += (x.acted.get(o.seat) ?? 0) * preset.bonus * 1000;
+    if (kind === 'turn' && old) c.left = Math.min(full * 2, c.left + (x.acted.get(o.seat) ?? 0) * preset.bonus * 1000);
     // A turn waits (its clock stopped) while others owe their answers; everything waits while stopped.
     const run = !x.stopped && !(kind === 'turn' && others);
     if (run && c.since === null) {
@@ -122,7 +122,7 @@ export function release(cs: ClockState, seen: number, now: number): ClockState |
     if (c.seq === undefined || c.since === null || c.seq > seen) return c;
     changed = true;
     const since = Math.min(c.since, now);
-    const r: Clock = { ...c, since, slack: (c.slack ?? 0) + (c.since - since) };
+    const r: Clock = { ...c, since, slack: Math.min(SEEN_CAP_MS, (c.slack ?? 0) + (c.since - since)) };
     delete r.seq;
     return r;
   });

@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { RESOURCES, emptyCards, type Action, type CardCounts } from '../../src/engine';
 import { viewHash } from '../../src/engine/wire';
-import { AFK_EXPIRIES, AFK_GONE_MS, TIMERS } from '../../src/net/protocol';
+import { AFK_EXPIRIES, AFK_GONE_MS, PAUSE_MAX_MS, SEEN_CAP_MS, TIMERS } from '../../src/net/protocol';
+import { nextClocks, release, nextDue, emptyClocks } from '../../server/room/clock';
 import { play, serverState, serverView, startTable, type Client, type TestTable } from './harness';
 
 describe('timers and being away', () => {
@@ -83,5 +84,129 @@ describe('timers and being away', () => {
     await act(c, { type: 'endTurn' });
     await t.world.advance(t.code, 10_000);
     expect(serverState(t)).toMatchObject({ currentPlayer: second, phase: 'roll' });
+  });
+
+  it('does not boot the turn player while another seat owes a decision, and gives a grace window after unpause', { timeout: 120_000 }, async () => {
+    // Active player drops while waiting on another seat's trade/decision -> must NOT be booted while waiting.
+    const t = await startTable({ seed: 11, humans: 3, seats: 3, settings: { timer: 'relaxed' } });
+    await play(t, { until: () => { const s = serverState(t); return s.turn >= 3 && s.phase === 'main' && !s.trade && s.pending.length === 0; } });
+    const cur = serverState(t).currentPlayer;
+    const other = (cur + 1) % 3;
+    const seat = (p: number) => t.clients.find((c) => c.seat === p)!;
+    const give = RESOURCES.find((r) => serverState(t).players[cur].hand[r] > 0)!;
+    const get = RESOURCES.find((r) => r !== give)!;
+    for (const x of t.clients) x.read();
+    await t.world.send(t.code, seat(cur).sock, { t: 'act', n: ++seat(cur).n, at: seat(cur).seq, a: { type: 'offerTrade', give: { ...emptyCards(), [give]: 1 }, get: { ...emptyCards(), [get]: 1 } } });
+    for (const x of t.clients) x.read();
+    // Active player drops while other seats have 45s to answer.
+    seat(cur).sock.close(1001, 'sleep');
+    await t.world.settle(t.code);
+    await t.world.advance(t.code, AFK_GONE_MS + 2000);
+    seat(other).read();
+    expect(seat(other).room!.seats[cur].away).toBeFalsy();
+
+    // Unpause grace window: reconnect cur, cancel trade, pause, drop cur, wait past AFK_GONE_MS, then unpause -> must NOT boot immediately.
+    seat(cur).sock = await t.world.connect(t.code, { token: t.tokens[cur] });
+    for (const x of t.clients) x.read();
+    if (serverState(t).trade) {
+      await t.world.send(t.code, seat(cur).sock, { t: 'act', n: ++seat(cur).n, at: seat(cur).seq, a: { type: 'cancelTrade', offer: serverState(t).trade!.id } });
+    }
+    await t.world.send(t.code, seat(cur).sock, { t: 'pause', on: true });
+    await t.world.send(t.code, seat(other).sock, { t: 'pause', on: true });
+    for (const x of t.clients) x.read();
+    expect(seat(other).room!.pause?.on).toBe(true);
+    seat(cur).sock.close(1001, 'sleep');
+    await t.world.settle(t.code);
+    await t.world.advance(t.code, AFK_GONE_MS + 5000);
+    // Unpause manually: cur must get a fresh AFK_GONE_MS grace period instead of being booted at once.
+    await t.world.send(t.code, seat(other).sock, { t: 'pause', on: false });
+    await t.world.advance(t.code, 5000);
+    seat(other).read();
+    expect(seat(other).room!.seats[cur].away).toBeFalsy();
+  });
+
+  it('stops a setup snake-draft timeout after the first placement pair instead of playing both setup turns', { timeout: 120_000 }, async () => {
+    const t = await startTable({ seed: 7, humans: 3, seats: 3, settings: { timer: 'brisk' } });
+    // Play seats 0 and 1's first placements until the snake turnaround seat (setupIndex === 2).
+    await play(t, { until: () => serverState(t).setupIndex === 2 });
+    const turnSeat = serverState(t).currentPlayer;
+    for (const c of t.clients) {
+      c.read();
+      await c.sendSeen(t);
+    }
+    // Let turnSeat time out on setupIndex 2: it should place settlement+road #1 (advancing to setupIndex 3), NOT #2!
+    await t.world.advance(t.code, (TIMERS.brisk!.turn + 15) * 1000);
+    expect(serverState(t).setupIndex).toBe(3);
+    expect(serverState(t).currentPlayer).toBe(turnSeat);
+    expect(serverState(t).phase).toBe('setupSettlement');
+  });
+
+  it('resolves a multi-card out-of-turn Guilds decision in one expiry and prunes away voters from unpassed pause votes', { timeout: 120_000 }, async () => {
+    const t = await startTable({ seed: 7, humans: 3, seats: 3, settings: { timer: 'brisk', preset: 'custom', modules: ['guilds', 'garrisons', 'fleet'] } });
+    await play(t, { until: () => { const s = serverState(t); return s.turn >= 2 && s.phase === 'main' && !s.trade && s.pending.length === 0; } });
+    const cur = serverState(t).currentPlayer;
+    const victim = (cur + 1) % 3;
+    const third = (cur + 2) % 3;
+    const seat = (p: number) => t.clients.find((c) => c.seat === p)!;
+    // Unpassed pause vote by victim, then victim goes away via leave -> vote must be cleared.
+    await t.world.send(t.code, seat(victim).sock, { t: 'pause', on: true });
+    for (const x of t.clients) x.read();
+    expect(seat(cur).room!.pause).toBeTruthy();
+    await t.world.send(t.code, seat(victim).sock, { t: 'leave' });
+    await t.world.settle(t.code);
+    for (const x of t.clients) x.read();
+    expect(seat(cur).room!.pause).toBeFalsy();
+    // Reconnect victim and take helm back, then inject a 2-card guilds/discard decision on victim.
+    seat(victim).sock = await t.world.connect(t.code, { token: t.tokens[victim] });
+    await t.world.send(t.code, seat(victim).sock, { t: 'back' });
+    for (const x of t.clients) x.read();
+    const s = serverState(t);
+    s.players[victim].hand.brick += 3;
+    s.pending.push({ kind: 'guilds/discard', players: [victim], data: { kind: 'guilds/discard', left: 2 } });
+    await t.world.advance(t.code, 100);
+    // Trigger tick via a harmless wants message so clocks recognize the pending decision.
+    await t.world.send(t.code, seat(third).sock, { t: 'wants', looking: ['brick'], spare: [] });
+    for (const c of t.clients) { c.read(); await c.sendSeen(t); }
+    await t.world.advance(t.code, (TIMERS.brisk!.decision + 15) * 1000);
+    seat(cur).read();
+    expect(serverState(t).pending).toEqual([]);
+    expect(seat(cur).notices.filter((n) => n.kind === 'timeout' && n.seat === victim)).toHaveLength(1);
+    expect(seat(cur).room!.seats[victim].away).toBeFalsy();
+  });
+
+  it('caps turn-clock bonus growth and caps post-batch release slack to SEEN_CAP_MS', async () => {
+    const t = await startTable({ seed: 7, humans: 2, seats: 3, settings: { timer: 'standard' } });
+    const s = serverState(t);
+    const full = TIMERS.standard!.turn * 1000;
+    let cs = nextClocks(emptyClocks(), {
+      state: s,
+      settings: { ...t.clients[0].room!.settings, timer: 'standard' },
+      people: () => true,
+      acted: new Map(),
+      startAt: 50_000,
+      seq: 1,
+      now: 1000,
+      stopped: false,
+    });
+    // Releasing after a 49s bot batch must cap alarm slack at SEEN_CAP_MS, not leave 49s of dead air.
+    const released = release(cs, 1, 2000)!;
+    expect(released).not.toBeNull();
+    const due = nextDue(released)!;
+    expect(due - (2000 + full)).toBeLessThanOrEqual(SEEN_CAP_MS);
+    // Repeated actions cannot grow c.left past 2x the turn length.
+    for (let i = 0; i < 50; i++) {
+      cs = nextClocks(released, {
+        state: s,
+        settings: { ...t.clients[0].room!.settings, timer: 'standard' },
+        people: () => true,
+        acted: new Map([[s.currentPlayer, 50]]),
+        startAt: 2000,
+        seq: 1,
+        now: 2000,
+        stopped: false,
+      });
+    }
+    expect(cs.clocks[0].left).toBeLessThanOrEqual(full * 2);
+    void PAUSE_MAX_MS;
   });
 });
