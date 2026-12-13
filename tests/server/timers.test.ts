@@ -210,3 +210,47 @@ describe('timers and being away', () => {
     void PAUSE_MAX_MS;
   });
 });
+
+describe('being gone on a decision or with an offer open', () => {
+  it('gives someone long gone the grace on a decision they come to owe, as on a turn', async () => {
+    const t = await startTable({ seed: 7, humans: 3, seats: 3, settings: { timer: 'relaxed', preset: 'custom', modules: ['guilds', 'garrisons', 'fleet'] } });
+    await play(t, { until: () => { const s = serverState(t); return s.turn >= 2 && s.phase === 'main' && !s.trade && s.pending.length === 0; } });
+    const cur = serverState(t).currentPlayer;
+    const gone = (cur + 1) % 3;
+    const seat = (p: number) => t.clients.find((c) => c.seat === p)!;
+    seat(gone).sock.close(1001, 'sleep');
+    await t.world.settle(t.code);
+    await t.world.advance(t.code, AFK_GONE_MS + 5000);
+    // (Gone well past the grace, but owing nothing: the table doesn't wait on them.)
+    const s = serverState(t);
+    s.players[gone].hand.brick += 3;
+    s.pending.push({ kind: 'guilds/discard', players: [gone], data: { kind: 'guilds/discard', left: 2 } } as never);
+    await t.world.send(t.code, seat((cur + 2) % 3).sock, { t: 'wants', looking: ['brick'], spare: [] });
+    await t.world.advance(t.code, 1000);
+    seat(cur).read();
+    expect(seat(cur).room!.seats[gone].away).toBeFalsy();
+    // (The relaxed clock's 45 s is longer: the grace runs out first.)
+    await t.world.advance(t.code, AFK_GONE_MS);
+    seat(cur).read();
+    expect(seat(cur).room!.seats[gone].away).toBe(true);
+  });
+
+  it('hands a gone proposer to a bot with their offer left open, timers off', async () => {
+    const t = await startTable({ seed: 11, humans: 3, seats: 3, settings: { timer: 'off' } });
+    await play(t, { until: () => { const s = serverState(t); return s.turn >= 3 && s.phase === 'main' && !s.trade && s.pending.length === 0; } });
+    const cur = serverState(t).currentPlayer;
+    const seat = (p: number) => t.clients.find((c) => c.seat === p)!;
+    const give = RESOURCES.find((r) => serverState(t).players[cur].hand[r] > 0)!;
+    const get = RESOURCES.find((r) => r !== give)!;
+    for (const x of t.clients) x.read();
+    await t.world.send(t.code, seat(cur).sock, { t: 'act', n: ++seat(cur).n, at: seat(cur).seq, a: { type: 'offerTrade', give: { ...emptyCards(), [give]: 1 }, get: { ...emptyCards(), [get]: 1 } } });
+    for (const x of t.clients) x.read();
+    expect(serverState(t).trade).toBeTruthy();
+    seat(cur).sock.close(1001, 'sleep');
+    await t.world.settle(t.code);
+    for (let i = 0; i < 3; i++) await t.world.advance(t.code, AFK_GONE_MS);
+    const other = seat((cur + 1) % 3);
+    other.read();
+    expect(other.room!.seats[cur].away).toBe(true);
+  });
+});

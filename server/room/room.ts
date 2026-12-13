@@ -29,7 +29,7 @@ import type { CustomMap } from '../../src/engine/maps/custom';
 import { avatarOf, pickCrew } from '../../src/game/names';
 import {
   AFK_EXPIRIES, AFK_GONE_MS, BOT_THINK_MAX, BOT_THINK_MIN, CHAT_BURST, CHAT_KEEP, CHAT_MAX, HAIL_AFTER_MS, HARBOUR_IDLE_MS, NAME_MAX, NUDGE_GAP_MS, OVER_KEEP_MS, PING, PONG, PROTO,
-  RATE_BURST, RATE_PER_SECOND, REACT_GAP_MS, RESYNC_BATCH_MAX, SEEN_CAP_MS,
+  RATE_BURST, RATE_PER_SECOND, REACT_GAP_MS, RESYNC_BATCH_MAX, SEEN_CAP_MS, TIMERS,
   type ChatLine, type ClientMsg, type GameRecord, type NackCode, type NoticeKind, type Results, type RoomInfo, type RoomPhase, type RoomSettings, type SeatInfo, type SeatKind, type ServerMsg, type Timers,
 } from '../../src/net/protocol';
 import { b64url, diceCommit, fromB64url, gameKey, gunzip, gzip, hmacSha256, newKey, NONCE_RE, randomUint32, sameBytes, fromHex } from '../../src/net/codes';
@@ -155,6 +155,8 @@ interface OpenRow {
   pause: Pause | null;
   /** When the host left during play, carried with the turn so a hibernation doesn't lose the grace. */
   hostGoneAt?: number;
+  /** When each out-of-turn decision began, as turnSince is for the turn (for being gone on one). */
+  decisionSince?: Record<string, number>;
   /** What each seat was last told it owes ('live': told once while away from a live table). */
   told?: (string | null)[];
   /**
@@ -1971,8 +1973,14 @@ export class Room {
     // (A clock restarted on records everyone has already shown, after a pause, starts now.)
     this.releaseSeen();
     // When the turn's player's turn began (for being gone on it).
-    const turn = owed(t.state)[0];
+    const owes = owed(t.state);
+    const turn = owes[0];
     if (turn && this.open.turnSince?.key !== turn.key) this.open.turnSince = { key: turn.key, at: startAt };
+    // And when each decision others owe began: someone long gone who comes to owe one has its
+    // grace from then, as on their turn, not none.
+    const decisionSince: Record<string, number> = {};
+    for (const o of owes) if (o.kind === 'decision') decisionSince[o.key] = this.open.decisionSince?.[o.key] ?? startAt;
+    this.open.decisionSince = decisionSince;
     const timers = timersView(this.open.clocks, now, stopped);
     if (sameTimers(this.lastTimers, timers)) return;
     this.lastTimers = timers;
@@ -2029,6 +2037,8 @@ export class Room {
       if (!this.online(s.seat) && this.open.goneAt[s.seat] != null) this.open.goneAt[s.seat] = now;
     }
     if (this.open.turnSince) this.open.turnSince.at = Math.max(this.open.turnSince.at, now);
+    const ds = this.open.decisionSince;
+    if (ds) for (const k of Object.keys(ds)) ds[k] = Math.max(ds[k], now);
   }
 
   /**
@@ -2040,13 +2050,18 @@ export class Room {
     const t = this.table;
     if (!t) return null;
     const due = owed(t.state).filter((o) => this.personAt(o.seat));
-    const decisions = due.filter((o) => o.kind === 'decision');
+    // (An offer's answers hold the turn's player only while their clocks run them out: anyone may
+    // leave an offer be, so with no timers, an open offer and its proposer gone, the table would
+    // wait on no one.)
+    const timed = TIMERS[this.meta!.settings.timer] !== null;
+    const decisions = due.filter((o) => o.kind === 'decision' && (timed || !o.key.startsWith('x')));
     const active = decisions.length > 0 ? decisions : due;
     const now = this.rt.now();
     let best: { seat: PlayerId; at: number; tradeOffer?: number } | null = null;
     for (const o of active) {
       if (this.online(o.seat)) continue;
-      const base = o.kind === 'turn' && this.open.turnSince?.key === o.key ? this.open.turnSince.at : 0;
+      // (A decision not yet stamped, in a room from before decisionSince, starts its grace now.)
+      const base = o.kind === 'turn' ? (this.open.turnSince?.key === o.key ? this.open.turnSince.at : 0) : (this.open.decisionSince?.[o.key] ?? now);
       const since = Math.max(this.open.goneAt[o.seat] ?? now, base);
       const at = since + AFK_GONE_MS;
       const tradeOffer = o.key.startsWith('x') ? t.state.trade?.id : undefined;

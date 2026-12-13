@@ -216,11 +216,12 @@ export function viewHash(w: WireView): string {
     }
   };
   const feedQuoted = (s: string) => {
-    // Fast path for plain ASCII identifiers/strings with no characters requiring JSON escaping.
+    // Fast path for strings with nothing JSON escapes. (A surrogate goes the slow way: JSON escapes
+    // a lone one, as a name cut short mid-emoji has, and the hash must match canonical()'s.)
     let plain = true;
     for (let i = 0; i < s.length; i++) {
       const c = s.charCodeAt(i);
-      if (c < 0x20 || c === 0x22 || c === 0x5c) {
+      if (c < 0x20 || c === 0x22 || c === 0x5c || (c >= 0xd800 && c <= 0xdfff)) {
         plain = false;
         break;
       }
