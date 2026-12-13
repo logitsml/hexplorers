@@ -76,21 +76,28 @@ export function FlatBoard() {
   const root = useRef<HTMLDivElement>(null);
   const up = !!layout && !!phase && !!view && screen === 'game';
   useMapGestures(root, up);
-  if (!layout || !phase || !view || screen !== 'game') return null;
+  const board = view?.board ?? null;
+  const hidden = view?.ext.sea?.fog?.hidden;
+  const downKey = hidden ? hidden.join(',') : '';
+  // Shared across Ground, Harbours and Marks so the port positions are worked out once per board or fog reveal.
+  const harbours = useMemo(() => (board ? harbourSpots(board, hidden ?? NONE) : []), [board, downKey]);
   const pieces = live ?? view;
+  const joins = useMemo(() => (board && pieces ? roadJoins(board, pieces) : []), [board, pieces?.buildings, pieces?.routes]);
+  const held = useMemo(() => (view && pieces ? heldHarbours(view, pieces.buildings) : ''), [view?.board, view?.players, pieces?.buildings]);
+  if (!layout || !phase || !view || !pieces || screen !== 'game') return null;
   return (
     <div ref={root} className={`flat-board ${phase}`} style={{ ...scaleOf(layout), touchAction: 'none' }}>
       {/* The surface a drag or a pinch can start on anywhere, the sea beyond the island included (under the tiles and targets, which take taps); only while the map is up, not as it fades to the island. */}
       <div className="flat-pan" style={{ position: 'absolute', inset: 0, pointerEvents: phase === 'shown' ? 'auto' : 'none' }} />
       <div className="flat-sea" style={{ ['--sx' as string]: `${layout.cx}px`, ['--sy' as string]: `${layout.cy}px` } as CSSProperties} />
       <div className="flat-svg flat-ground">
-        <Ground state={view} board={view.board} layout={layout} robber={pieces.robberHex ?? -1} />
+        <Ground state={view} board={view.board} layout={layout} robber={pieces.robberHex ?? -1} harbours={harbours} />
       </div>
       <svg className="flat-svg" width="100%" height="100%" aria-label="The island as a flat map" role="img">
-        <Harbours board={view.board} layout={layout} down={view.ext.sea?.fog?.hidden ?? NONE} held={heldHarbours(view, pieces.buildings)} />
+        <Harbours board={view.board} layout={layout} harbours={harbours} held={held} />
         <Fleet state={view} layout={layout} />
-        <Pieces state={view} pieces={pieces} layout={layout} />
-        <Marks state={view} layout={layout} />
+        <Pieces state={view} pieces={pieces} layout={layout} joins={joins} />
+        <Marks state={view} layout={layout} harbours={harbours} joins={joins} />
         <Spots board={view.board} layout={layout} />
       </svg>
       <FlatDice layout={layout} />
@@ -406,29 +413,29 @@ function useLifted(hidden: number[] | undefined) {
 }
 
 /** Sea, coast and tiles: redrawn when the board, the layout or what a hex bears changes. */
-const Ground = memo(function Ground({ state, board, layout, robber }: { state: GameState; board: Board; layout: Layout; robber: number }) {
-  // (The projection and each hex's corners are kept while the board and the layout are: the
-  // drawings below are memoised, and fresh corners would redraw every one on every move.)
-  const P = useMemo(() => proj(layout), [layout]);
-  const { k } = layout;
-  const shape = useMemo(
-    () =>
-      board.hexes.map((h) => {
-        const corners = hexCorners(board, h.id, P);
-        return { at: P(h.x, h.z), corners, outline: pts(corners) };
-      }),
-    [board, P],
-  );
-  const pulse = useRolledHexes(state);
-  // The rivers are the island's own, as planned for its tiles (render/board/riverCourse.ts).
-  const stretches = useMemo(() => riverStretches(session.world?.tiles?.tiles), [board, session.world?.tiles]);
-  const hidden = state.ext.sea?.fog?.hidden;
-  const lifted = useLifted(hidden);
-  // (The state this view holds still has what is face down: it's drawn as open water, never as what it is.)
-  const downKey = hidden ? hidden.join(',') : '';
-  const down = useMemo(() => new Set(hidden ?? []), [downKey]);
-  const harbours = useMemo(() => harbourSpots(board, [...down]), [board, down]);
-  const land = useMemo(() => landHexes(board).filter((h) => !down.has(h.id)), [board, down]);
+const Ground = memo(
+  function Ground({ state, board, layout, robber, harbours }: { state: GameState; board: Board; layout: Layout; robber: number; harbours: ReturnType<typeof harbourSpots> }) {
+    // (The projection and each hex's corners are kept while the board and the layout are: the
+    // drawings below are memoised, and fresh corners would redraw every one on every move.)
+    const P = useMemo(() => proj(layout), [layout]);
+    const { k } = layout;
+    const shape = useMemo(
+      () =>
+        board.hexes.map((h) => {
+          const corners = hexCorners(board, h.id, P);
+          return { at: P(h.x, h.z), corners, outline: pts(corners) };
+        }),
+      [board, P],
+    );
+    const pulse = useRolledHexes();
+    // The rivers are the island's own, as planned for its tiles (render/board/riverCourse.ts).
+    const stretches = useMemo(() => riverStretches(session.world?.tiles?.tiles), [board, session.world?.tiles]);
+    const hidden = state.ext.sea?.fog?.hidden;
+    const lifted = useLifted(hidden);
+    // (The state this view holds still has what is face down: it's drawn as open water, never as what it is.)
+    const downKey = hidden ? hidden.join(',') : '';
+    const down = useMemo(() => new Set(hidden ?? []), [downKey]);
+    const land = useMemo(() => landHexes(board).filter((h) => !down.has(h.id)), [board, down]);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const downAt = useRef<Pt | null>(null);
   // (A press still being held when the map goes mustn't show a tile's details afterwards.)
@@ -596,7 +603,21 @@ const Ground = memo(function Ground({ state, board, layout, robber }: { state: G
       </svg>
     </>
   );
-});
+  },
+  // Trades, card draws and turn steps leave every tile unchanged: only redraw Ground when the
+  // board, layout, robber, fog, pollution, invasion or the pieces that touch wells/sea edges move.
+  (a, b) =>
+    a.board === b.board &&
+    a.layout === b.layout &&
+    a.robber === b.robber &&
+    a.harbours === b.harbours &&
+    a.state.ext.sea?.fog?.hidden === b.state.ext.sea?.fog?.hidden &&
+    a.state.ext.sea?.fog?.drawn === b.state.ext.sea?.fog?.drawn &&
+    a.state.ext.oil?.lost === b.state.ext.oil?.lost &&
+    a.state.ext.invasion === b.state.ext.invasion &&
+    a.state.routes === b.state.routes &&
+    a.state.buildings === b.state.buildings,
+);
 
 export const NumberDisc = memo(function NumberDisc({ x, y, r, k, n, struck = false, hit = false }: { x: number; y: number; r: number; k: number; n: number; struck?: boolean; hit?: boolean }) {
   const red = n === 6 || n === 8;
@@ -620,19 +641,17 @@ export const NumberDisc = memo(function NumberDisc({ x, y, r, k, n, struck = fal
 });
 
 /** The tiles a roll paid out (and the number that paid them), lit for a moment once the dice have landed. */
-function useRolledHexes(state: GameState) {
+function useRolledHexes() {
   const roll = useUI((s) => s.diceRoll);
   const speed = useUI(speedOf);
   const [hot, setHot] = useState<{ ids: Set<number>; total: number } | null>(null);
-  const latest = useRef(state);
-  latest.current = state;
   useEffect(() => {
     if (!roll) return;
     const total = roll.dice[0] + roll.dice[1];
     if (total === 7) return;
     const show = setTimeout(() => {
-      const s = latest.current;
-      setHot({ ids: new Set(s.board.hexes.filter((h) => numbersOf(s, h).includes(total)).map((h) => h.id)), total });
+      const s = useUI.getState().view;
+      if (s) setHot({ ids: new Set(s.board.hexes.filter((h) => numbersOf(s, h).includes(total)).map((h) => h.id)), total });
     }, (SETTLED * 1000) / speed);
     const hide = setTimeout(() => setHot(null), (SETTLED * 1000) / speed + 1600);
     return () => {
@@ -652,13 +671,13 @@ const heldHarbours = (s: GameState, buildings: GameState['buildings']) =>
     })
     .join(',');
 
-const Harbours = memo(function Harbours({ board, layout, down, held }: { board: Board; layout: Layout; down: number[]; held: string }) {
+const Harbours = memo(function Harbours({ board, layout, harbours, held }: { board: Board; layout: Layout; harbours: ReturnType<typeof harbourSpots>; held: string }) {
   const P = proj(layout);
   const { k } = layout;
   const owner = new Map(held ? held.split(',').map((x) => [Number(x.split(':')[0]), x.split(':')[1]] as const) : []);
   return (
     <g className="flat-harbours" aria-hidden>
-      {harbourSpots(board, down).map(({ port, x: bx, z: bz }) => {
+      {harbours.map(({ port, x: bx, z: bz }) => {
         const [a, b] = port.vertices.map((v) => board.vertices[v]);
         const [x, y] = P(bx, bz);
         const pier = (v: typeof a) => {
@@ -860,23 +879,23 @@ function Robber({ hex, layout, x, y, k }: { hex: number; layout: Layout; x: numb
   );
 }
 
-function Pieces({ state, pieces, layout }: { state: GameState; pieces: Pick<GameState, 'buildings' | 'routes' | 'robberHex'>; layout: Layout }) {
-  const P = proj(layout);
-  const { k } = layout;
-  const board = state.board;
-  const colors = state.players.map((p) => p.color);
-  // What stood here when the map came in is simply there; what's placed after lands.
-  const born = useRef<Set<string> | null>(null);
-  const keys = [...pieces.routes.flatMap((r, e) => (r === null ? [] : [`r${e}`])), ...pieces.buildings.flatMap((b, v) => (b ? [`b${v}-${b.kind}`] : []))];
-  born.current ??= new Set(keys);
-  const fresh = (key: string) => !born.current!.has(key);
-  const robber = pieces.robberHex === null ? null : board.hexes[pieces.robberHex];
-  const [rx, ry] = robber ? P(robber.x - 0.5, robber.z + 0.05) : [0, 0];
-  // (A wagon is drawn over the middle of its edge: on a cracked road the crack moves towards one end
-  // and the wagon towards the other, so both show. See Marks.)
-  const wagons = new Set((state.ext.caravans?.trains ?? []).flatMap((t) => t.edges));
-  const joins = roadJoins(board, pieces);
-  const joined = new Set(joins.flatMap((j) => j.edges.map((e) => `${e}:${j.v}`)));
+const Pieces = memo(
+  function Pieces({ state, pieces, layout, joins }: { state: GameState; pieces: Pick<GameState, 'buildings' | 'routes' | 'robberHex'>; layout: Layout; joins: { v: number; edges: number[] }[] }) {
+    const P = proj(layout);
+    const { k } = layout;
+    const board = state.board;
+    const colors = state.players.map((p) => p.color);
+    // What stood here when the map came in is simply there; what's placed after lands.
+    const born = useRef<Set<string> | null>(null);
+    const keys = [...pieces.routes.flatMap((r, e) => (r === null ? [] : [`r${e}`])), ...pieces.buildings.flatMap((b, v) => (b ? [`b${v}-${b.kind}`] : []))];
+    born.current ??= new Set(keys);
+    const fresh = (key: string) => !born.current!.has(key);
+    const robber = pieces.robberHex === null ? null : board.hexes[pieces.robberHex];
+    const [rx, ry] = robber ? P(robber.x - 0.5, robber.z + 0.05) : [0, 0];
+    // (A wagon is drawn over the middle of its edge: on a cracked road the crack moves towards one end
+    // and the wagon towards the other, so both show. See Marks.)
+    const wagons = new Set((state.ext.caravans?.trains ?? []).flatMap((t) => t.edges));
+    const joined = new Set(joins.flatMap((j) => j.edges.map((e) => `${e}:${j.v}`)));
   const w = roadWidth(k);
   // The longest route, its award holder's winning route, in a soft gold halo under it (as it shimmers on the island).
   const longest = state.longestRoadHolder === null ? [] : longestRoadEdges(state, state.longestRoadHolder).filter((e) => pieces.routes[e]?.kind === 'road');
@@ -924,7 +943,17 @@ function Pieces({ state, pieces, layout }: { state: GameState; pieces: Pick<Game
       {robber && <Robber hex={robber.id} layout={layout} x={rx} y={ry} k={k} />}
     </g>
   );
-}
+  },
+  (a, b) =>
+    a.layout === b.layout &&
+    a.joins === b.joins &&
+    a.state.board === b.state.board &&
+    a.pieces.buildings === b.pieces.buildings &&
+    a.pieces.routes === b.pieces.routes &&
+    a.pieces.robberHex === b.pieces.robberHex &&
+    a.state.longestRoadHolder === b.state.longestRoadHolder &&
+    a.state.ext.caravans?.trains === b.state.ext.caravans?.trains,
+);
 
 /**
  * The expansions' pieces on the map, as plain marks until they have drawings of their own (the
@@ -932,17 +961,17 @@ function Pieces({ state, pieces, layout }: { state: GameState; pieces: Pick<Game
  * black sail, wardens as their owner's shields (one notch a rank, filled when mustered), wagons
  * as brown bars (a sail at sea), and rings, flags and chimneys on walled cities, seats and foundries.
  */
-function Marks({ state, layout }: { state: GameState; layout: Layout }) {
-  const P = proj(layout);
-  const { k } = layout;
-  const board = state.board;
-  const colors = state.players.map((p) => p.color);
-  const raiders = state.ext.invasion?.raiders ?? [];
-  const harbours = harbourSpots(board, state.ext.sea?.fog?.hidden ?? NONE);
-  const corsair = state.ext.sea?.corsair ?? null;
-  const trader = state.ext.guilds?.trader ?? null;
-  const trains = state.ext.caravans?.trains ?? [];
-  const joinedEnds = new Set(roadJoins(board, state).flatMap((j) => j.edges.map((e) => `${e}:${j.v}`)));
+const Marks = memo(
+  function Marks({ state, layout, harbours, joins }: { state: GameState; layout: Layout; harbours: ReturnType<typeof harbourSpots>; joins: { v: number; edges: number[] }[] }) {
+    const P = proj(layout);
+    const { k } = layout;
+    const board = state.board;
+    const colors = state.players.map((p) => p.color);
+    const raiders = state.ext.invasion?.raiders ?? [];
+    const corsair = state.ext.sea?.corsair ?? null;
+    const trader = state.ext.guilds?.trader ?? null;
+    const trains = state.ext.caravans?.trains ?? [];
+    const joinedEnds = new Set(joins.flatMap((j) => j.edges.map((e) => `${e}:${j.v}`)));
   const sail = (x: number, y: number, s: number, fill: string) => <path d={`M${x - s * 0.6} ${y + s * 0.25} h${s * 1.2} l${-s * 0.25} ${s * 0.35} h${-s * 0.7} Z M${x} ${y + s * 0.2} V${y - s * 0.75} L${x + s * 0.55} ${y + s * 0.1} Z`} fill={fill} stroke={INK} strokeWidth={Math.max(1, s * 0.08)} strokeLinejoin="round" />;
   return (
     <g className="flat-marks" pointerEvents="none">
@@ -958,7 +987,7 @@ function Marks({ state, layout }: { state: GameState; layout: Layout }) {
         const [hx, hy] = P(h.x, h.z);
         // On its hex's middle, unless that is where a harbour's badge or the hex's disc is: then to the side with most room.
         const avoid: Avoid[] = [];
-        for (const b of harbourSpots(board, state.ext.sea?.fog?.hidden ?? NONE)) avoid.push({ x: b.x - h.x, z: b.z - h.z, r: harbourRadius(k) / k });
+        for (const b of harbours) avoid.push({ x: b.x - h.x, z: b.z - h.z, r: harbourRadius(k) / k });
         if (numbersOf(state, h).length > 0) avoid.push({ x: 0, z: 0, r: 0.29 });
         h.edges.forEach((e) => {
           const ed = board.edges[e];
@@ -1052,7 +1081,22 @@ function Marks({ state, layout }: { state: GameState; layout: Layout }) {
       })}
     </g>
   );
-}
+  },
+  (a, b) =>
+    a.layout === b.layout &&
+    a.harbours === b.harbours &&
+    a.joins === b.joins &&
+    a.state.board === b.state.board &&
+    a.state.buildings === b.state.buildings &&
+    a.state.routes === b.state.routes &&
+    a.state.robberHex === b.state.robberHex &&
+    a.state.wardens === b.state.wardens &&
+    a.state.ext.invasion === b.state.ext.invasion &&
+    a.state.ext.sea === b.state.ext.sea &&
+    a.state.ext.guilds?.trader === b.state.ext.guilds?.trader &&
+    a.state.ext.caravans === b.state.ext.caravans &&
+    a.state.ext.oil?.lost === b.state.ext.oil?.lost,
+);
 
 /** A city wall: a low stone rampart with battlements at the building's foot, under it rather than round it. */
 function WallBase({ x, y, s }: { x: number; y: number; s: number }) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
+import { useShallow } from 'zustand/react/shallow';
 import { Morph } from './Morph';
 import { speedOf, useUI } from '../game/store';
 import { session } from '../app/session';
@@ -96,7 +97,6 @@ export function EventDieIcon({ face }: { face: EventFace }) {
  */
 export function RollIndicator() {
   const roll = useUI((s) => s.diceRoll);
-  const view = useUI((s) => s.view);
   const me = useUI((s) => s.me);
   const speed = useUI(speedOf);
   const reduce = !!useReducedMotionConfig();
@@ -125,7 +125,13 @@ export function RollIndicator() {
       clearTimeout(done);
     };
   }, [roll, reduce]);
-  const player = shown && view ? view.players[shown.player] : undefined;
+  const who = shown?.player;
+  const player = useUI(
+    useShallow((s) => {
+      const p = who !== undefined && s.view ? s.view.players[who] : undefined;
+      return p ? { name: p.name, color: p.color } : undefined;
+    }),
+  );
   const total = shown && !rolling ? shown.dice[0] + shown.dice[1] : null;
   const [a, b] = rolling ? spin : (shown?.dice ?? [0, 0]);
   const event = (rolling ? roll : shown)?.event;

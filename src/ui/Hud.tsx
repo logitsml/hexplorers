@@ -108,7 +108,7 @@ function Thinking() {
  * A player's panel. `anchor` false is the copy that opens from a phone's player chip: it carries
  * in words what the big HUD only says in tooltips (hidden points, the seat's mark).
  */
-export function PlayerPanel({ state, id, me, thinking, anchor = true }: { state: GameState; id: PlayerId; me: PlayerId | null; thinking: boolean; anchor?: boolean }) {
+export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, anchor = true }: { state: GameState; id: PlayerId; me: PlayerId | null; thinking: boolean; anchor?: boolean }) {
   const p = state.players[id];
   const hand = useHand(id);
   const pal = PLAYER_PALETTE[p.color];
@@ -225,7 +225,7 @@ export function PlayerPanel({ state, id, me, thinking, anchor = true }: { state:
       )}
     </motion.div>
   );
-}
+});
 
 /**
  * A seat's points by where they come from: "2 settlements, 1 city, Longest Route +2, 1 guild seat

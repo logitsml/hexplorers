@@ -5,6 +5,7 @@
 // figures, not an alarm; nothing pulses.
 
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { session } from '../../app/session';
 import { sfx } from '../../audio/sfx';
 import { cardKinds, type Card, type PlayerId } from '../../engine';
@@ -97,9 +98,11 @@ function WantTags({ wants }: { wants: Wants }) {
   );
 }
 
+const EMPTY_CARDS: Card[] = [];
+
 /** Your own Looking for / Spare: a toggle for each card on each list, sent as it changes. */
 function WantsEditor({ wants, onDone }: { wants: Wants | undefined; onDone: () => void }) {
-  const kinds = useUI((s) => (s.view ? cardKinds(s.view) : []));
+  const kinds = useUI(useShallow((s) => (s.view ? cardKinds(s.view) : EMPTY_CARDS)));
   // (What you chose shows at once; the room's word follows.)
   const [mine, setMine] = useState<Wants | undefined>(wants);
   useEffect(() => setMine(wants), [wants?.looking.join(), wants?.spare.join()]);

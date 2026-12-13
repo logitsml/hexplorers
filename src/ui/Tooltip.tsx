@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { session } from '../app/session';
 import { useUI } from '../game/store';
 import { RESOURCES, publicVictoryPoints, totalVictoryPoints, type GameState, type Resource } from '../engine';
@@ -25,6 +25,8 @@ export function TileTooltip() {
   const target = useRef<HoverInfo | null>(null);
   const view = useUI((s) => s.view);
   const me = useUI((s) => s.me);
+  const spectating = useUI((s) => s.replay !== null || !!s.online?.watch || !!s.view?.players[s.me]?.isBot);
+  const mySeat = spectating || !!session.presenter?.spectating ? null : me;
   const show = useUI((s) => s.settings.showProbabilities);
   const robbing = useUI((s) => s.interaction.kind === 'robber');
   useEffect(() => {
@@ -52,8 +54,9 @@ export function TileTooltip() {
   const hex = seenHex(view, hover.hex);
   const robbed = view.robberHex === hex.id;
   const here = playersOn(view, hex.id);
+  const contentKey = `hex:${hex.id}:${hex.hidden ? 1 : 0}:${hex.numbers.join(',')}:${robbed ? 1 : 0}:${robbing ? 1 : 0}:${show ? 1 : 0}:${here.map((x) => `${x.player}-${x.settlements}-${x.cities}`).join(',')}`;
   return (
-    <Floating hover={hover}>
+    <Floating hover={hover} contentKey={contentKey}>
       <b className="title-font">{hex.label}</b>
       {hex.resource && <span style={{ color: 'var(--ink-soft)' }}> · {CARD_NAMES[hex.resource]}</span>}
       {hex.hidden && <div style={{ color: 'var(--ink-soft)' }}>A route that reaches it turns it up</div>}
@@ -68,12 +71,12 @@ export function TileTooltip() {
           <div className="tt-head">{robbing && !robbed ? 'The robber here would block' : 'Buildings here'}</div>
           {here.map(({ player, settlements, cities }) => {
             const p = view.players[player];
-            const vp = player === me ? totalVictoryPoints(view, player) : publicVictoryPoints(view, player);
+            const vp = player === mySeat ? totalVictoryPoints(view, player) : publicVictoryPoints(view, player);
             const pieces = [cities && `${cities} ${cities === 1 ? 'town' : 'towns'}`, settlements && `${settlements} house${settlements === 1 ? '' : 's'}`].filter(Boolean).join(', ');
             return (
               <div key={player} className="tt-player">
                 <SeatMark seat={player} color={PLAYER_PALETTE[p.color].ui} size={10} />
-                <span className="tt-name">{player === me ? 'You' : p.name}</span>
+                <span className="tt-name">{player === mySeat ? 'You' : p.name}</span>
                 <span className="tt-vp">{vp} VP</span>
                 <span className="tt-pieces">{pieces}</span>
               </div>
@@ -90,7 +93,7 @@ export function TileTooltip() {
  * the pointer where it would run off the window, and kept inside it. Measured after each render,
  * so a longer note never pokes out of a corner.
  */
-function Floating({ hover: shown, children }: { hover: HoverInfo; children: ReactNode }) {
+function Floating({ hover: shown, contentKey, children }: { hover: HoverInfo; contentKey: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const size = useRef({ w: 0, h: 0, zoom: 1 });
   // Placed where the pointer is now (TileTooltip moves it, as the pointer goes, without a redraw).
@@ -124,7 +127,7 @@ function Floating({ hover: shown, children }: { hover: HoverInfo; children: Reac
     const r = el.getBoundingClientRect();
     size.current = { w: r.width, h: r.height, zoom };
     place();
-  });
+  }, [contentKey, shown.touch]);
   useEffect(() => {
     placeTooltip.current = place;
     return () => {
@@ -150,7 +153,7 @@ function SpotInfo({ state, vertex, hover }: { state: GameState; vertex: number; 
   }
   const port = v.port;
   return (
-    <Floating hover={hover}>
+    <Floating hover={hover} contentKey={`spot:${vertex}:${total}:${port ?? ''}`}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline' }}>
         <b className="title-font">This spot</b>
         <span style={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{total} dots</span>
@@ -188,29 +191,41 @@ function SpotInfo({ state, vertex, hover }: { state: GameState; vertex: number; 
  * busiest tiles first. Read with the list's own navigation; it isn't announced as it changes.
  */
 export function IslandText() {
-  const view = useUI((s) => s.view);
+  const board = useUI((s) => s.view?.board);
+  const buildings = useUI((s) => s.view?.buildings);
+  const robberHex = useUI((s) => s.view?.robberHex);
+  const hidden = useUI((s) => s.view?.ext.sea?.fog?.hidden);
+  const drawn = useUI((s) => s.view?.ext.sea?.fog?.drawn);
+  const lost = useUI((s) => s.view?.ext.oil?.lost);
   const me = useUI((s) => s.me);
-  if (!view) return null;
-  // (Each tile as the table sees it, so a face-down one is only "Unexplored".)
-  const tiles = view.board.hexes.map((h) => seenHex(view, h.id)).sort((a, b) => b.pips - a.pips);
+  const spectating = useUI((s) => s.replay !== null || !!s.online?.watch || !!s.view?.players[s.me]?.isBot);
+  const mySeat = spectating || !!session.presenter?.spectating ? null : me;
+  // Rebuilt only when the island itself changes (buildings, robber, fog reveals or oil loss),
+  // rather than on every card draw, trade or turn step.
+  const items = useMemo(() => {
+    const view = useUI.getState().view;
+    if (!view || !board) return null;
+    // (Each tile as the table sees it, so a face-down one is only "Unexplored".)
+    const tiles = board.hexes.map((h) => seenHex(view, h.id)).sort((a, b) => b.pips - a.pips);
+    return tiles.map((h) => {
+      const here = playersOn(view, h.id)
+        .map(({ player, settlements, cities }) => `${player === mySeat ? 'you' : view.players[player].name} (${[cities && `${cities} ${cities === 1 ? 'town' : 'towns'}`, settlements && `${settlements} house${settlements === 1 ? '' : 's'}`].filter(Boolean).join(', ')})`)
+        .join('; ');
+      return (
+        <li key={h.id}>
+          {h.label}
+          {h.resource ? `, ${CARD_NAMES[h.resource]}` : ''}
+          {h.hidden ? '' : h.numbers.length > 0 ? `, number ${h.numbers.join(' or ')} (${h.pips} rolls in 36)` : ', no number'}
+          {robberHex === h.id ? ', the robber is here' : ''}
+          {here ? `. Built here: ${here}` : ''}
+        </li>
+      );
+    });
+  }, [board, buildings, robberHex, hidden, drawn, lost, mySeat]);
+  if (!items) return null;
   return (
     <section className="sr-only" aria-label="The island, tile by tile">
-      <ul>
-        {tiles.map((h) => {
-          const here = playersOn(view, h.id)
-            .map(({ player, settlements, cities }) => `${player === me ? 'you' : view.players[player].name} (${[cities && `${cities} ${cities === 1 ? 'town' : 'towns'}`, settlements && `${settlements} house${settlements === 1 ? '' : 's'}`].filter(Boolean).join(', ')})`)
-            .join('; ');
-          return (
-            <li key={h.id}>
-              {h.label}
-              {h.resource ? `, ${CARD_NAMES[h.resource]}` : ''}
-              {h.hidden ? '' : h.numbers.length > 0 ? `, number ${h.numbers.join(' or ')} (${h.pips} rolls in 36)` : ', no number'}
-              {view.robberHex === h.id ? ', the robber is here' : ''}
-              {here ? `. Built here: ${here}` : ''}
-            </li>
-          );
-        })}
-      </ul>
+      <ul>{items}</ul>
     </section>
   );
 }

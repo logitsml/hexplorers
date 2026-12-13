@@ -22,7 +22,9 @@ function useCut(ref: React.RefObject<HTMLDivElement | null>): Cut {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let raf = 0;
     const check = () => {
+      raf = 0;
       const bottom = el.scrollTop + el.clientHeight;
       const below = el.scrollHeight - bottom > 6;
       // (A panel counts as hidden once its top is under the fade, where nothing of it reads.)
@@ -31,25 +33,31 @@ function useCut(ref: React.RefObject<HTMLDivElement | null>): Cut {
       const next = { above: el.scrollTop > 6, below, hidden };
       setCut((was) => (was.above === next.above && was.below === next.below && was.hidden === next.hidden ? was : next));
     };
-    const sizes = new ResizeObserver(check);
+    // Coalesce burst resize, scroll and child mutations to one measurement per animation frame.
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(check);
+    };
+    const sizes = new ResizeObserver(schedule);
     const watch = () => {
       sizes.disconnect();
       sizes.observe(el);
       for (const c of el.children) sizes.observe(c);
     };
-    // (A panel coming or going changes the content without changing the column's box.)
+    // Direct children coming or going change what ResizeObserver watches; height changes inside
+    // any child are already caught by its observer without watching every text tick in the subtree.
     const tree = new MutationObserver(() => {
       watch();
-      check();
+      schedule();
     });
     watch();
-    tree.observe(el, { childList: true, subtree: true, characterData: true });
-    el.addEventListener('scroll', check, { passive: true });
+    tree.observe(el, { childList: true });
+    el.addEventListener('scroll', schedule, { passive: true });
     check();
     return () => {
+      cancelAnimationFrame(raf);
       sizes.disconnect();
       tree.disconnect();
-      el.removeEventListener('scroll', check);
+      el.removeEventListener('scroll', schedule);
     };
   }, [ref]);
   return cut;

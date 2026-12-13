@@ -3,7 +3,7 @@
 // turn's actions. What the big HUD shows at all times (the supply, the log, each player's full
 // panel, the build costs) is a tap away instead.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { COSTS, RESOURCES, cardKinds, devCardsInGame, publicVictoryPoints, totalVictoryPoints, type GameState, type PlayerId, type Resource } from '../engine';
 import { useShallow } from 'zustand/react/shallow';
@@ -291,7 +291,7 @@ export function CompactActions() {
   const armed = useUI((s) => s.endArmed);
   const [sheet, setSheet] = useState<'build' | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  const info = view ? availability() : null;
+  const info = useMemo(() => (view ? availability() : null), [view, me, busy]);
   const why = useReasons();
   // Leave a build mode whose cost was just traded or spent away (as the big HUD does).
   useEffect(() => {
@@ -311,7 +311,7 @@ export function CompactActions() {
   useEffect(() => {
     if (!info?.main) setSheet(null);
   }, [info?.main]);
-  const extras = view ? extraBuilds(view, me) : [];
+  const extras = useMemo(() => (view ? extraBuilds(view, me) : []), [view, me]);
   if (!view || !info) return null;
   const k = interaction.kind;
   const placing = k === 'road' || k === 'settlement' || k === 'city' ? k : null;
