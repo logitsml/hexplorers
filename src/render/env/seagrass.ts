@@ -78,8 +78,8 @@ export class Seagrass {
     // Backlit olive-emerald translucency & caustic light dapple through shallow sunlit water.
     mat.emissiveNode = Fn(() => {
       const h = clamp(positionGeometry.y.div(0.35), 0, 1);
-      const dapple = sin(positionWorld.x.mul(5.2).add(time.mul(1.1))).mul(sin(positionWorld.z.mul(4.7).sub(time.mul(0.85)))).mul(0.35).add(0.65);
-      return vec3(0.035, 0.11, 0.055).mul(h.mul(0.75).add(0.25)).mul(dapple).mul(this.daylight).mul(cloudShadeHere);
+      const dapple = sin(positionWorld.x.mul(5.2).add(time.mul(1.1))).mul(sin(positionWorld.z.mul(4.7).sub(time.mul(0.85)))).mul(0.32).add(0.68);
+      return vec3(0.014, 0.048, 0.025).mul(h.mul(0.75).add(0.25)).mul(dapple).mul(this.daylight).mul(cloudShadeHere);
     })();
     this.mesh = instancedMesh(geo, mat, MAX);
     this.mesh.frustumCulled = false;
@@ -113,8 +113,8 @@ export class Seagrass {
       const depth = 0.42 + shelf * 3.2;
       const y = SEA_LEVEL - depth;
       const k = 0.8 + rnd() * 0.9;
-      // Tallest blade is ~0.38 (+ sway); keep every tip well under the surface.
-      const sy = Math.min(k * (0.8 + rnd() * 0.7), (depth - 0.14) / 0.42);
+      // Tallest blade is ~0.38 (+ sway); keep every tip well under the surface so meadows nestle beneath the reef.
+      const sy = Math.min(k * (0.62 + rnd() * 0.48), (depth - 0.2) / 0.48);
       if (sy < 0.3) continue;
       q.setFromAxisAngle(up, rnd() * Math.PI * 2);
       m.compose(v.set(x, y - 0.01, z), q, sc.set(k, sy, k));

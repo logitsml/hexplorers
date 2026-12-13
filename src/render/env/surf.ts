@@ -78,12 +78,12 @@ export const underwaterCaustics = (worldPos: Node<'vec3'>, sunDir: Node<'vec3'>,
       const p1 = q.mul(4.2).add(drift.mul(2.4));
       const w1 = sin(p1.x.add(sin(p1.y.mul(1.18).add(t1)).mul(1.25)).add(t2));
       const w2 = sin(p1.y.mul(0.96).sub(p1.x.mul(0.54)).add(sin(p1.x.mul(1.24).sub(t1.mul(0.82))).mul(1.2)).sub(t2.mul(1.1)));
-      return pow(float(1).sub(abs(w1.add(w2).mul(0.5))), 3.4);
+      return pow(float(1).sub(abs(w1.add(w2).mul(0.5))), 2.8);
     };
     const fine = (q: Node<'vec2'>) => {
       const p2 = vec2(q.x.mul(0.72).sub(q.y.mul(0.69)), q.x.mul(0.69).add(q.y.mul(0.72))).mul(6.1).sub(drift.mul(1.9));
       const w3 = sin(p2.x.add(sin(p2.y.mul(1.12).sub(t2)).mul(1.15)).add(t1.mul(0.9)));
-      return pow(float(1).sub(abs(w3)), 4.0);
+      return pow(float(1).sub(abs(w3)), 3.2);
     };
     const sunFade = smoothstep(-0.02, 0.22, sunDir.y);
     const f = fine(proj).mul(0.45);
@@ -99,5 +99,5 @@ export const underwaterCaustics = (worldPos: Node<'vec3'>, sunDir: Node<'vec3'>,
       const v = primary(proj).mul(0.72).add(f).clamp(0, 1);
       col.assign(vec3(v, v, v));
     });
-    return col.mul(sunColor).mul(vec3(1.0, 0.98, 0.90)).mul(daylight).mul(sunFade).mul(shade).mul(0.42);
+    return col.mul(sunColor).mul(vec3(1.0, 0.98, 0.90)).mul(daylight).mul(sunFade).mul(shade).mul(0.28);
   })();

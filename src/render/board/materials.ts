@@ -743,7 +743,7 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
       const hF = fract(sin(dot(cF, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
       const fF = normalize(normalWorld.add(vec3(fract(hF.mul(13.7)).sub(0.5), 0, fract(hF.mul(29.3)).sub(0.5)).mul(0.6)));
       const gF = pow(max(dot(H, fF), 0), 120).mul(step(0.93, hF)).mul(fade240).mul(3.0);
-      sparkle.addAssign(vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b).mul(vec3(0.94, 0.97, 1.04)).mul(gM.add(gF)).mul(snow).mul(cloudShadeHere));
+      sparkle.addAssign(vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b).mul(vec3(0.94, 0.97, 1.04)).mul(gM.add(gF)).mul(snow).mul(cloudShade(p)));
     });
     // Analytical Fresnel sky mirror reflection + sun glint on rainwater puddles (0ms in dry weather).
     const puddleMirror = vec3(0, 0, 0).toVar();
@@ -754,7 +754,7 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
       const fr = float(0.04).add(float(0.96).mul(pow(float(1).sub(ndv), 4)));
       const skyMirror = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(mix(float(0.32), float(0.14), effects.night));
       const rSun = reflect(view.negate(), pN);
-      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 96)).mul(0.65).mul(cloudShadeHere);
+      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 96)).mul(0.65).mul(cloudShade(p));
       puddleMirror.assign(skyMirror.add(sunGlint).mul(pool.x).mul(standing.oneMinus()));
     });
     // (No sunflecks on a polluted tile: its canopy is dying or gone.)
@@ -870,7 +870,7 @@ function makeBeachMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     // Underwater caustics continue from the seabed onto submerged shallow beach sand (0ms above water).
     If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
       const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
-      base.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.85));
+      base.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShade(p)).mul(subFade).mul(0.85));
     });
     return base;
   })();
@@ -1008,7 +1008,7 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wetFace).mul(splash.oneMinus()).mul(0.16));
     If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
       const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
-      out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.75));
+      out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShade(p)).mul(subFade).mul(0.75));
     });
     return out;
   })();
@@ -1299,7 +1299,7 @@ function makeRockMaterial(effects: TileEffects, mossy: boolean, shore: boolean) 
         out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wet).mul(0.15));
         If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
           const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
-          out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.8));
+          out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShade(p)).mul(subFade).mul(0.8));
         });
         return out;
       })()

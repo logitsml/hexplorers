@@ -52,7 +52,7 @@ import {
 import { bumpedNormal, type TileEffects } from '../board/materials';
 import { DETAIL_LAYER, SEA_LEVEL, type SdfField } from '../board/layout';
 import { METRES_PER_UNIT, N as SIM_N, type OceanSim } from './oceanSim';
-import { cloudShadeHere } from './clouds';
+import { cloudShade, cloudShadeHere } from './clouds';
 import { rainRings as sharedRainRings, surfPhase, surfSetFromWarp, surfWarp, underwaterCaustics } from './surf';
 import { gust as windGust, windDir } from './wind';
 import { seaDepth, seaSafeUV } from '../util/sceneDepth';
@@ -602,7 +602,7 @@ export class Ocean {
         const J = jxx.add(1).mul(jzz.add(1)).sub(jxz.mul(jxz));
         const fresh = clamp(float(0.42).sub(J).mul(2.6), 0, 1);
         const cover = clamp(max(persistent.mul(0.85), fresh), 0, 1).mul(shoreF);
-        bubbleCloud = smoothstep(0.04, 0.5, persistent).mul(shoreF);
+        bubbleCloud = smoothstep(0.18, 0.72, persistent).mul(shoreF);
         whitecap = Fn(() => {
           const w = float(0).toVar();
           If(cover.greaterThan(0.02), () => {
@@ -703,19 +703,20 @@ export class Ocean {
         const muddy = silted.mul(silt.w).mul(mix(float(1), smoothstep(0.004, 0.07, thickness), smoothstep(0.04, -0.12, sdfF)));
         const inscatter = tint.mul(vec3(1).sub(T)).mul(smoothstep(0.0, 0.035, thickness).mul(0.82).add(0.18));
         const clear = refr.mul(T).mul(vec3(0.88, 0.98, 0.99)).add(inscatter);
-        // Aerated turquoise freshwater plumes below coastal waterfalls (sdfTex.a) + subsurface bubble trails.
-        const aerated = mix(clear, vec3(0.18, 0.44, 0.46), plumeF.mul(0.58)).add(vec3(0.09, 0.24, 0.25).mul(bubbleCloud).mul(0.45));
+        // Aerated turquoise freshwater plumes below coastal waterfalls (sdfTex.a) + subtle bubble trails right under breaking whitecaps.
+        const aerated = mix(clear, vec3(0.18, 0.44, 0.46), plumeF.mul(0.58)).add(vec3(0.07, 0.20, 0.21).mul(bubbleCloud).mul(0.11));
         const col = mix(aerated, silt.xyz, muddy.mul(0.85));
-        // Backlit subsurface turquoise wave-crest scattering (distorted by wave normal and thin crest pinching).
+        // Backlit subsurface turquoise wave-crest scattering: emerges at grazing sun-facing angles
+        // without creating cyan stripes when looking steeply down into deep water.
         const view = normalize(cameraPosition.sub(positionWorld));
+        const grazing = pow(float(1).sub(max(dot(vec3(0, 1, 0), view), 0)), 1.35);
         const backDir = normalize(this.sunDir.negate().add(worldNormal.mul(0.55)));
-        const back = pow(max(dot(view, backDir), 0), 3.0);
-        const crestH = smoothstep(-0.015, 0.065, positionWorld.y.sub(SEA_LEVEL));
-        const crestMask = max(crestH, crestPinch.mul(0.85));
+        const back = pow(max(dot(view, backDir), 0), 3.2);
+        const crestH = smoothstep(-0.01, 0.07, positionWorld.y.sub(SEA_LEVEL));
+        const crestMask = max(crestH, crestPinch.mul(0.75));
         const sunElevVis = smoothstep(-0.02, 0.2, this.sunDir.y);
         const lowSunBoost = float(1).add(float(1).sub(this.sunDir.y.clamp(0, 1)).mul(0.45));
-        const fwdScatter = max(dot(worldNormal, this.sunDir), 0).mul(0.12).mul(depthApprox.oneMinus().mul(0.6).add(0.4));
-        const sssCol = vec3(0.04, 0.48, 0.42).mul(back.mul(0.55).add(fwdScatter)).mul(crestMask).mul(this.sunColor).mul(shade).mul(sunElevVis).mul(lowSunBoost).mul(silted.oneMinus());
+        const sssCol = vec3(0.04, 0.45, 0.40).mul(back.mul(0.52)).mul(grazing).mul(crestMask).mul(this.sunColor).mul(shade).mul(sunElevVis).mul(lowSunBoost).mul(silted.oneMinus());
         const lifted = col.add(sssCol);
         // The swell seen from above. From the game's steep view the sky's reflection is a few
         // percent of the light off the water, so the waves' pattern, which lives in it, all but
@@ -1042,7 +1043,7 @@ export class Ocean {
       // Refracted Voronoi cellular caustics (with Ultra RGB dispersion) only in clear shallows.
       const out = vec3(0, 0, 0).toVar();
       If(near.greaterThan(0.001), () => {
-        out.assign(underwaterCaustics(positionWorld, this.sunDir, vec3(this.sunColor.r, this.sunColor.g, this.sunColor.b), this.daylight, shade).mul(near));
+        out.assign(underwaterCaustics(positionWorld, this.sunDir, vec3(this.sunColor.r, this.sunColor.g, this.sunColor.b), this.daylight, cloudShade(positionWorld)).mul(near));
       });
       return out;
     })();
