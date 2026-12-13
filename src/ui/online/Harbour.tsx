@@ -81,6 +81,22 @@ export default function Harbour() {
     setProfile(p);
     saveProfile(p);
   };
+  // Subtle lobby cues as friends come aboard or the crew finishes readying up (silent on first render).
+  const harbourCue = useRef<{ humans: number; allReady: boolean } | null>(null);
+  useEffect(() => {
+    if (!room) {
+      harbourCue.current = null;
+      return;
+    }
+    const humans = room.seats.filter((s) => s.kind === 'human');
+    const others = humans.filter((s) => !(room.host === s.user || room.host === String(s.seat)));
+    const allReady = humans.length > 1 && others.length > 0 && others.every((s) => s.ready);
+    const prev = harbourCue.current;
+    harbourCue.current = { humans: humans.length, allReady };
+    if (!prev) return;
+    if (allReady && !prev.allReady) sfx.play('bell', { volume: 0.48 });
+    else if (humans.length > prev.humans) sfx.play('step', { volume: 0.48 });
+  }, [room]);
   // Leaving a seat others can see asks once: the button says so, and a second press leaves.
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {

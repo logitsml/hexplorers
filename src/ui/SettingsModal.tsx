@@ -1,6 +1,6 @@
 // Settings, in five tabs. Loaded on demand (see Modals.tsx).
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_SETTINGS, useUI, type Settings } from '../game/store';
 import { keyLabel, keysOf } from '../game/bindings';
 import { RESOURCES, type Resource } from '../engine/types';
@@ -11,6 +11,7 @@ import { Morph } from './Morph';
 import { ControlsSettings } from './ControlsSettings';
 import { Modal, TabPanel, Tabs, closeBack } from './ModalFrame';
 import { applyVolume, setMuted } from '../audio/mute';
+import { sfx } from '../audio/sfx';
 import { applyDisplaySettings, effectiveScale, reducedMotion } from '../app/display';
 import { deviceQuality, rememberedQuality } from '../app/deviceQuality';
 import type { Quality } from '../render/core/stage';
@@ -72,6 +73,7 @@ export function SettingsModal() {
     lastSettingsTab = t;
     setTab(t);
   };
+  const previewAt = useRef(0);
   // Only what actually changes is applied: choosing the quality already drawn (or Reset when
   // nothing differs) would otherwise pause play and rebuild every shader for nothing.
   const upd = (p: Partial<Settings>) => {
@@ -87,7 +89,18 @@ export function SettingsModal() {
         })();
       else if (p.quality) void session.applyQuality(p.quality, settings.quality);
     }
-    if (changed('sound') || changed('music')) setTimeout(applyVolume, 0);
+    if (changed('sound') || changed('music')) {
+      applyVolume();
+      // Give a gentle click preview while dragging the Effects slider so players can gauge loudness live.
+      if (changed('sound') && !muted && next.sound > 0) {
+        const now = performance.now();
+        if (now - previewAt.current > 140) {
+          previewAt.current = now;
+          sfx.unlock();
+          sfx.play('click');
+        }
+      }
+    }
     // (A change made here comes on in a few seconds, not at the game's own slow pace.)
     if (changed('timeOfDay')) session.world?.setTimeMode(next.timeOfDay, true);
     if (changed('blur')) session.world?.stage.setBlur(next.blur);

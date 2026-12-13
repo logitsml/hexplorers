@@ -354,7 +354,7 @@ function useTableNews() {
       if (!fresh.length && !reacts.length) return;
       seenNotice = s.notices.at(-1)?.id ?? seenNotice;
       seenReact = s.reactions.at(-1)?.id ?? seenReact;
-      if (fresh.some((n) => n.kind === 'nudged' && !n.local)) sfx.play('chime');
+      if (fresh.some((n) => n.kind === 'nudged' && !n.local)) sfx.play('bell', { volume: 0.78 });
       const view = useUI.getState().view;
       const me = s.watch ? null : (s.you?.seat ?? null);
       const said = [

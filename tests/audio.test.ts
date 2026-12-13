@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyVolume, setMuted } from '../src/audio/mute';
-import { sfx } from '../src/audio/sfx';
+import { SFX_NAMES, sfx, specLevel } from '../src/audio/sfx';
+import { RECIPES } from '../src/audio/sounds';
 import { useUI } from '../src/game/store';
 
-describe('audio routing and fast-play lifecycle', () => {
+describe('audio routing, palette normalization and fast-play lifecycle', () => {
   afterEach(() => {
     setMuted(false);
     sfx.setFastMode(1, false);
@@ -39,5 +40,18 @@ describe('audio routing and fast-play lifecycle', () => {
     expect(sfxVol).toBeCloseTo(0.8, 4);
     expect(ambVol).toBeCloseTo(0.425, 4);
     expect(musicVol).toBeCloseTo(0.5, 4);
+  });
+
+  it('keeps every sound spec level normalized at or below 1.0 with a matching recipe', () => {
+    expect(SFX_NAMES.length).toBeGreaterThanOrEqual(47);
+    for (const name of SFX_NAMES) {
+      expect(typeof RECIPES[name]).toBe('function');
+      const level = specLevel(name);
+      expect(level).toBeGreaterThan(0);
+      expect(level).toBeLessThanOrEqual(1.0);
+    }
+    for (const added of ['defeat', 'warden', 'step', 'plop', 'bell'] as const) {
+      expect(SFX_NAMES).toContain(added);
+    }
   });
 });

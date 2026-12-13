@@ -344,7 +344,7 @@ export function applyTool(x: number, z: number, stroke = false) {
       say(`A map holds at most ${MAX_HEXES} hexes`);
       return;
     }
-    if (landed(st.edit((m) => setFog(m, cells, on), cells.map(([a, b]) => key(a, b)), undefined, merge))) done('whoosh', 0.5);
+    if (landed(st.edit((m) => setFog(m, cells, on), cells.map(([a, b]) => key(a, b)), undefined, merge))) done('step', 0.45);
     return;
   }
   if (tool.kind === 'well') {
@@ -424,7 +424,7 @@ export function applyTool(x: number, z: number, stroke = false) {
       say(`A map holds at most ${MAX_HOMES} home islands: tap a marked one to unmark it`);
       return;
     }
-    if (st.edit((m) => toggleHome(m, q, r), [key(q, r)], 'Home islands are marked on fixed land')) done('horn', 0.5);
+    if (st.edit((m) => toggleHome(m, q, r), [key(q, r)], 'Home islands are marked on fixed land')) done('warden', 0.55);
     return;
   }
   const piece = tool.kind;

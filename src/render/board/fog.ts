@@ -583,7 +583,6 @@ export class FogBank {
   private async part(x: number, z: number, hex: number, calm: boolean) {
     const w = this.world;
     const ocean = w.ocean;
-    sfx.play('whoosh', { at: { x, z }, volume: calm ? 0.25 : 0.45 });
     if (!calm) {
       // A ring of it blown out low over the water all round, as if a gust had come straight down...
       for (let i = 0; i < 30; i++) {

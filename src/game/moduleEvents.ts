@@ -308,7 +308,7 @@ export function tell(e: TableEvent, t: Teller): Telling {
     case 'guilds/eventDie':
       return said(line(e.player, e.face === 'ship' ? `Event die: a ship (red ${e.red})${s.options.modules.includes('fleet') ? ', the fleet advances' : ''}` : `Event die: ${TRACK_NAMES[e.face]} (red ${e.red})`), {
         // (A ship face with the raider fleet in play sounds its horn as the fleet advances.)
-        sound: e.face !== 'ship' ? { name: 'card', volume: 0.55 } : s.options.modules.includes('fleet') ? undefined : { name: 'creak', volume: 0.7 },
+        sound: e.face !== 'ship' ? { name: 'step', volume: 0.55, rate: 1.08 } : s.options.modules.includes('fleet') ? undefined : { name: 'creak', volume: 0.7 },
       });
     case 'guilds/drew': {
       const run = runEndingAt<typeof e>(t, (o) => o.type === 'guilds/drew' && o.player === e.player);
@@ -320,7 +320,7 @@ export function tell(e: TableEvent, t: Teller): Telling {
     case 'guilds/shown':
       return said(line(e.player, `${name(e.player)} showed ${VENTURES[e.card].name} (+1 VP)`), { sound: { name: 'devPlay' } });
     case 'guilds/improved':
-      return said(line(e.player, `${name(e.player)} improved ${TRACK_NAMES[e.track]} to ${e.level}${e.level === 3 ? ', gaining its ability' : ''}`), { sound: { name: 'offer', volume: 0.7 } });
+      return said(line(e.player, `${name(e.player)} improved ${TRACK_NAMES[e.track]} to ${e.level}${e.level === 3 ? ', gaining its ability' : ''}`), { sound: { name: 'bell', volume: 0.68 } });
     case 'guilds/seat': {
       const track = TRACK_NAMES[e.track];
       const was = e.was;
@@ -346,12 +346,12 @@ export function tell(e: TableEvent, t: Teller): Telling {
       return said(line(e.player, `${name(e.player)} lit a lighthouse on ${hexName(s, e.hex)}: the robber keeps clear until ${t.isMe(e.player) ? 'your' : 'their'} next turn`), { sound: { name: 'chime', at: hexAt(s, e.hex) }, glow: [e.hex] });
     case 'guilds/numbersSwapped':
       return said(line(e.player, `${name(e.player)} resurveyed: now ${hexName(s, e.hexes[0])} and ${hexName(s, e.hexes[1])}`), {
-        sound: { name: 'whoosh' },
+        sound: { name: 'step', rate: 1.06 },
         glow: [...e.hexes],
       });
     case 'guilds/routeRemoved': {
       return said(line(e.player, `${name(e.player)} removed ${e.owner === e.player ? (t.isMe(e.player) ? 'your own' : 'their own') : poss(e.owner)} ${e.kind}`), {
-        sound: { name: 'whoosh', at: edgeAt(s, e.edge) },
+        sound: { name: 'step', at: edgeAt(s, e.edge), rate: 0.88 },
       });
     }
     case 'guilds/raiderCaptured':
@@ -364,32 +364,32 @@ export function tell(e: TableEvent, t: Teller): Telling {
     // ---------------------------------------------------------------- Garrisons
     case 'garrisons/recruited':
       return said(line(e.player, `${name(e.player)} recruited a warden`), {
-        sound: { name: 'road', at: e.vertex !== null ? vertexAt(s, e.vertex) : e.edge !== null ? edgeAt(s, e.edge) : undefined },
+        sound: { name: 'warden', at: e.vertex !== null ? vertexAt(s, e.vertex) : e.edge !== null ? edgeAt(s, e.edge) : undefined },
       });
     case 'garrisons/promoted':
-      return said(line(e.player, `${name(e.player)} promoted a warden to rank ${e.rank}${e.free ? ' (free)' : ''}`), { sound: { name: 'offer', volume: 0.6 } });
+      return said(line(e.player, `${name(e.player)} promoted a warden to rank ${e.rank}${e.free ? ' (free)' : ''}`), { sound: { name: 'bell', volume: 0.65, rate: 1.06 } });
     case 'garrisons/mustered':
-      return said(line(e.player, `${name(e.player)} mustered ${e.wardens.length === 1 ? 'a warden' : plural(e.wardens.length, 'warden')}${e.free ? ' (free)' : ''}`), { sound: { name: 'road', volume: 0.6 } });
+      return said(line(e.player, `${name(e.player)} mustered ${e.wardens.length === 1 ? 'a warden' : plural(e.wardens.length, 'warden')}${e.free ? ' (free)' : ''}`), { sound: { name: 'warden', volume: 0.7 } });
     case 'garrisons/wall':
       return said(line(e.player, `${name(e.player)} built a town wall${e.free ? ' (free)' : ''}`), { sound: { name: 'stone', at: vertexAt(s, e.vertex) } });
     case 'garrisons/marched':
-      return said(line(e.player, `${Poss(e.player)} warden marched`), { sound: { name: 'whoosh', at: vertexAt(s, e.to), volume: 0.6 } });
+      return said(line(e.player, `${Poss(e.player)} warden marched`), { sound: { name: 'step', at: vertexAt(s, e.to), volume: 0.68 } });
     case 'garrisons/displaced': {
       const victim = `${poss(e.targetOwner)} warden`;
       return said(line(e.player, e.warden === null ? `${name(e.player)} turned ${victim} out of place` : `${Poss(e.player)} warden drove off ${victim}`), {
-        sound: { name: 'whoosh', at: vertexAt(s, e.from) },
+        sound: { name: 'step', at: vertexAt(s, e.from), rate: 0.9 },
       });
     }
     case 'garrisons/retreated':
       return line(e.player, `${Poss(e.player)} warden retreated`);
     case 'garrisons/removed':
       return said(line(e.player, e.reason === 'treachery' ? `${Poss(e.player)} warden was turned by treachery` : `${Poss(e.player)} warden had nowhere to go and left the board`), {
-        sound: { name: 'whoosh' },
+        sound: { name: 'step', rate: 0.85 },
       });
     case 'garrisons/chased':
-      return said(line(e.player, `${Poss(e.player)} warden chased the ${e.blocker} to ${hexName(s, e.to)}`), { sound: { name: 'whoosh', at: hexAt(s, e.to) } });
+      return said(line(e.player, `${Poss(e.player)} warden chased the ${e.blocker} to ${hexName(s, e.to)}`), { sound: { name: 'step', at: hexAt(s, e.to), rate: 1.05 } });
     case 'garrisons/placed':
-      return said(line(e.player, `${name(e.player)} placed a rank ${e.rank} warden`), { sound: { name: 'road', volume: 0.6 } });
+      return said(line(e.player, `${name(e.player)} placed a rank ${e.rank} warden`), { sound: { name: 'warden', volume: 0.7 } });
 
     // ---------------------------------------------------------------- Raider Fleet
     case 'fleet/advanced': {
@@ -455,25 +455,25 @@ export function tell(e: TableEvent, t: Teller): Telling {
     case 'invasion/supplyEmpty':
       return line(e.player, 'No raiders are left to land');
     case 'invasion/prisonersTraded':
-      return line(e.player, `${name(e.player)} traded ${prisonersPerPoint(s)} prisoners back for a victory point`);
+      return said(line(e.player, `${name(e.player)} traded ${prisonersPerPoint(s)} prisoners back for a victory point`), { sound: { name: 'award', volume: 0.82 } });
     case 'invasion/bought':
       return said(line(e.player, `${name(e.player)} bought a muster card`), { sound: { name: 'card' } });
     case 'invasion/drew':
       return line(e.player, e.wasted ? `The muster card is ${MUSTER_NAMES[e.card]}, which can do nothing: another is drawn` : `The muster card is ${MUSTER_NAMES[e.card]}`);
     case 'invasion/wardenRaised':
       return said(line(e.player, e.card === 'levy' ? `A levy raised a warden for ${obj(e.player)} at the castle` : `An outrider raised a warden for ${obj(e.player)}${nearHex(s, e.edge)}`), {
-        sound: { name: 'road', at: edgeAt(s, e.edge) },
+        sound: { name: 'warden', at: edgeAt(s, e.edge) },
       });
     case 'invasion/captured':
       return said(line(e.player, `${Poss(e.player)} ambush took a raider prisoner from ${hexName(s, e.hex)}`), { sound: { name: 'steal', at: hexAt(s, e.hex) } });
     case 'invasion/raidersLed':
-      return said(line(e.player, `A turncoat led ${e.moves.length === 1 ? 'a raider' : plural(e.moves.length, 'raider')} along the coast`), { sound: { name: 'whoosh' } });
+      return said(line(e.player, `A turncoat led ${e.moves.length === 1 ? 'a raider' : plural(e.moves.length, 'raider')} along the coast`), { sound: { name: 'step', rate: 0.92 } });
     case 'invasion/marched':
       return said(line(e.player, `${Poss(e.player)} warden marched${nearHex(s, e.to)}${e.paid ? ' (a wheat for the long march)' : ''}`), {
-        sound: { name: 'whoosh', at: edgeAt(s, e.to), volume: 0.6 },
+        sound: { name: 'step', at: edgeAt(s, e.to), volume: 0.68 },
       });
     case 'invasion/displaced': {
-      return said(line(e.player, `${Poss(e.player)} warden pushed ${poss(e.victimOwner)} warden off its post`), { sound: { name: 'whoosh', at: edgeAt(s, e.edge) } });
+      return said(line(e.player, `${Poss(e.player)} warden pushed ${poss(e.victimOwner)} warden off its post`), { sound: { name: 'step', at: edgeAt(s, e.edge), rate: 0.9 } });
     }
     case 'invasion/retreated':
       return line(e.player, e.to === null ? `${Poss(e.player)} warden had nowhere to go and left the board` : `${Poss(e.player)} warden retreated`);
@@ -552,6 +552,7 @@ export function tell(e: TableEvent, t: Teller): Telling {
       const why = { nobodyBid: 'Nobody bid', majority: `${name(e.player)} ${t.isMe(e.player) ? 'hold' : 'holds'} the majority`, mostVotes: `${name(e.player)} ${t.isMe(e.player) ? 'have' : 'has'} the most votes`, activePlayer: 'The votes tie' }[e.reason];
       return said(line(e.player, `${why}: ${saysOn(e.player, 'place', 'places')} the wagon`), {
         banner: { title: t.isMe(e.player) ? 'You place the wagon' : `${seat(e.player)} places the wagon`, subtitle: `${why}`, tone: 'player', player: e.player, ms: 1800 },
+        sound: { name: 'bell', volume: 0.62 },
       });
     }
     case 'caravans/bidsPaid':
@@ -591,13 +592,13 @@ export function tell(e: TableEvent, t: Teller): Telling {
       return said(line(e.player, `${name(e.player)} spent ${plural(fish, 'fish', 'fish')} ${FISH_BUYS[e.buy]}`), { sound: { name: 'trade', volume: 0.6 } });
     }
     case 'fisheries/blockerRemoved':
-      return said(line(e.player, `The ${e.blocker} leaves the board`), { sound: { name: 'whoosh', at: hexAt(s, e.from) } });
+      return said(line(e.player, `The ${e.blocker} leaves the board`), { sound: { name: 'step', at: hexAt(s, e.from), rate: 0.9 } });
     case 'fisheries/took':
       return line(e.player, `${name(e.player)} took ${token(1, e.resource)} with fish`);
     case 'fisheries/card':
       return line(e.player, t.isMe(e.player) ? `You took a free card with fish` : `${seat(e.player)} took a free card with fish`);
     case 'fisheries/bootPassed':
-      return said(line(e.from, `${says(e.from, 'pass', 'passes')} the Soggy Boot to ${obj(e.to)}`), { sound: { name: 'whoosh' } });
+      return said(line(e.from, `${says(e.from, 'pass', 'passes')} the Soggy Boot to ${obj(e.to)}`), { sound: { name: 'plop' } });
 
     // ---------------------------------------------------------------- Oil
     case 'oil/produced': {
@@ -611,7 +612,7 @@ export function tell(e: TableEvent, t: Teller): Telling {
     case 'oil/foundryBuilt':
       return said(line(e.player, `${name(e.player)} built a foundry (disaster track ${e.track} of 5)`), { sound: { name: 'anvil', at: vertexAt(s, e.vertex) } });
     case 'oil/sequestered':
-      return said(line(e.player, `${name(e.player)} sequestered oil (${e.total} in all)`), { sound: { name: 'whoosh', volume: 0.6 } });
+      return said(line(e.player, `${name(e.player)} sequestered oil (${e.total} in all)`), { sound: { name: 'step', volume: 0.65, rate: 0.85 } });
     case 'oil/stewardChanged': {
       const n = s.ext.oil?.sequestered[e.to] ?? 0;
       return said(line(e.to, `${says(e.to, 'become', 'becomes')} the Steward (+1 VP)`), {
@@ -705,9 +706,9 @@ export function tell(e: TableEvent, t: Teller): Telling {
     case 'almanac/repaired':
       return said(line(e.player, `${name(e.player)} mended a cracked road`), { sound: { name: 'road', at: edgeAt(s, e.edge) } });
     case 'almanac/robberFled':
-      return line(null, e.to === null ? 'The robber is chased off the board' : `The robber is chased to ${hexName(s, e.to)}`);
+      return said(line(null, e.to === null ? 'The robber is chased off the board' : `The robber is chased to ${hexName(s, e.to)}`), { sound: { name: 'step', at: hexAt(s, e.from), rate: 1.08 } });
     case 'almanac/corsairFled':
-      return said(line(null, 'The corsair is chased off the board'), { sound: { name: 'whoosh', at: hexAt(s, e.from) } });
+      return said(line(null, 'The corsair is chased off the board'), { sound: { name: 'step', at: hexAt(s, e.from), rate: 1.08 } });
 
     // ---------------------------------------------------------------- Port Captain
     case 'harbourmaster/changed':

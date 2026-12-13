@@ -52,8 +52,16 @@ export function SeatClock({ player, chip = false }: { player: PlayerId; chip?: b
   const now = useNow(!!clock && !clock.paused);
   const name = useUI((s) => s.view?.players[player]?.name ?? '');
   const mine = useOnline((s) => !s.watch && s.you?.seat === player);
+  const warnedAt = useRef<number | null>(null);
+  const left = clock ? Math.max(0, Math.ceil((clock.endsAt - now) / 1000)) : 0;
+  // One calm soft bell when your own clock crosses ten seconds (not a ticking alarm).
+  useEffect(() => {
+    if (!clock || !mine || clock.paused || left <= 0 || left > 10) return;
+    if (warnedAt.current === clock.endsAt) return;
+    warnedAt.current = clock.endsAt;
+    sfx.play('bell', { volume: 0.42, rate: 0.9 });
+  }, [clock, mine, left]);
   if (!clock) return null;
-  const left = Math.max(0, Math.ceil((clock.endsAt - now) / 1000));
   const what = clock.answer ? (mine ? 'Your answer' : `${name}'s answer`) : mine ? 'Your turn' : `${name}'s turn`;
   return (
     <span className={`${chip ? 'pchip-clock' : 'seat-clock'}${left <= 10 ? ' low' : ''}${clock.paused ? ' paused' : ''}${clock.answer ? ' answer' : ''}`} role="timer" aria-label={`${what}: ${clock.paused ? 'paused' : `${left} seconds left`}`}>

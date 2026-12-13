@@ -84,7 +84,8 @@ import { GROUND_DAMP, RECIPES, groundLayer, type Ground } from './sounds';
 
 export type SfxName =
   | 'dice' | 'cardLand' | 'card' | 'devPlay' | 'build' | 'road' | 'city' | 'robber' | 'robberLaugh'
-  | 'steal' | 'trade' | 'offer' | 'award' | 'victory' | 'yourTurn' | 'error' | 'click' | 'hover'
+  | 'steal' | 'trade' | 'offer' | 'award' | 'victory' | 'defeat' | 'yourTurn' | 'error' | 'click' | 'hover'
+  | 'step' | 'warden' | 'plop' | 'bell'
   | 'produce' | 'produceForest' | 'produceFields' | 'producePasture' | 'produceHills' | 'produceMountains'
   | 'splash' | 'whoosh' | 'thunder'
   // The expansions' own voices.
@@ -109,52 +110,61 @@ interface Spec {
 }
 
 const SPEC: Record<SfxName, Spec> = {
-  dice: { level: 1.8, wet: 0.12, cap: 2, gap: 0.12 },
-  cardLand: { level: 1.4, wet: 0.06, cap: 6, gap: 0.03, queue: 0.2, prio: 0 },
-  card: { level: 0.6, wet: 0.1, cap: 3, gap: 0.05, queue: 0.12 },
-  devPlay: { level: 0.9, wet: 0.3, cap: 2, gap: 0.1 },
-  build: { level: 1.2, wet: 0.15, cap: 3, gap: 0.05 },
-  road: { level: 2.2, wet: 0.12, cap: 3, gap: 0.05 },
-  city: { level: 0.85, wet: 0.25, cap: 2, gap: 0.1 },
-  robber: { level: 0.45, wet: 0.4, cap: 1, gap: 0.3 },
-  robberLaugh: { level: 0.45, wet: 0.35, cap: 1, gap: 0.3, duck: [0.42, 0.9, 1.0], sharp: true },
-  steal: { level: 0.6, wet: 0.2, cap: 2, gap: 0.1 },
-  trade: { level: 1.9, wet: 0.25, cap: 2, gap: 0.08 },
-  offer: { level: 0.85, wet: 0.35, cap: 2, gap: 0.1 },
-  award: { level: 1.2, wet: 0.35, cap: 1, gap: 0.3, prio: 2, duck: [0.35, 1.1, 1.2] },
-  victory: { level: 0.68, wet: 0.35, cap: 1, gap: 1, prio: 2, duck: [0.15, 2.8, 1.6, 0.5] },
-  yourTurn: { level: 0.88, wet: 0.35, cap: 1, gap: 0.3, prio: 2 },
-  error: { level: 0.28, wet: 0.1, cap: 2, gap: 0.08, prio: 0 },
-  click: { level: 1.0, wet: 0.05, cap: 3, gap: 0.03, prio: 0 },
-  hover: { level: 0.45, wet: 0.05, cap: 2, gap: 0.05, prio: 0 },
-  produce: { level: 1.4, wet: 0.35, cap: 2, gap: 0.08 },
-  produceForest: { level: 1.0, wet: 0.25, cap: 2, gap: 0.08 },
-  produceFields: { level: 1.0, wet: 0.3, cap: 2, gap: 0.08 },
-  producePasture: { level: 0.53, wet: 0.2, cap: 2, gap: 0.08 },
-  produceHills: { level: 0.6, wet: 0.2, cap: 2, gap: 0.08 },
-  produceMountains: { level: 0.45, wet: 0.25, cap: 2, gap: 0.08 },
-  splash: { level: 1.0, wet: 0.3, cap: 3, gap: 0.05, prio: 0 },
-  whoosh: { level: 0.6, wet: 0.15, cap: 3, gap: 0.05, prio: 0 },
-  thunder: { level: 1.5, wet: 0.45, cap: 2, gap: 0.3, prio: 2, duck: [0.55, 1.4, 1.4], sharp: true },
-  horn: { level: 0.52, wet: 0.5, cap: 1, gap: 0.4, prio: 2, duck: [0.42, 1.2, 1.1] },
-  warDrum: { level: 0.8, wet: 0.35, cap: 1, gap: 0.4, prio: 2, duck: [0.35, 1.3, 1.2], sharp: true },
-  fanfare: { level: 1.4, wet: 0.35, cap: 1, gap: 0.3, prio: 2, duck: [0.35, 1.0, 1.1] },
-  launch: { level: 0.49, wet: 0.25, cap: 2, gap: 0.08 },
-  creak: { level: 0.9, wet: 0.2, cap: 2, gap: 0.08 },
-  battle: { level: 0.82, wet: 0.3, cap: 2, gap: 0.15, prio: 2, duck: [0.45, 0.9, 1.0] },
-  hiss: { level: 1.05, wet: 0.3, cap: 1, gap: 0.3, duck: [0.5, 1.1, 1.0], sharp: true },
-  surge: { level: 0.92, wet: 0.35, cap: 1, gap: 0.4, prio: 2, duck: [0.4, 1.5, 1.2] },
-  anvil: { level: 2.0, wet: 0.3, cap: 2, gap: 0.1 },
-  wagon: { level: 0.44, wet: 0.2, cap: 2, gap: 0.1 },
-  stone: { level: 1.45, wet: 0.15, cap: 3, gap: 0.05 },
-  crumble: { level: 1.15, wet: 0.25, cap: 2, gap: 0.08, sharp: true },
-  reel: { level: 1.9, wet: 0.2, cap: 2, gap: 0.08 },
-  chime: { level: 1.15, wet: 0.4, cap: 2, gap: 0.2 },
-  foghorn: { level: 0.42, wet: 0.6, cap: 1, gap: 6 },
+  // Normalized levels <= 1.0 across four consistent loudness tiers (UI/Micro, Gentle, Tactile, Major).
+  dice: { level: 0.96, wet: 0.12, cap: 2, gap: 0.12 },
+  cardLand: { level: 0.92, wet: 0.06, cap: 6, gap: 0.03, queue: 0.2, prio: 0 },
+  card: { level: 0.96, wet: 0.1, cap: 3, gap: 0.05, queue: 0.12 },
+  devPlay: { level: 0.88, wet: 0.3, cap: 2, gap: 0.1 },
+  build: { level: 0.88, wet: 0.15, cap: 3, gap: 0.05 },
+  road: { level: 0.92, wet: 0.12, cap: 3, gap: 0.05 },
+  city: { level: 0.82, wet: 0.25, cap: 2, gap: 0.1 },
+  robber: { level: 0.42, wet: 0.38, cap: 1, gap: 0.3 },
+  robberLaugh: { level: 0.4, wet: 0.32, cap: 1, gap: 0.3, duck: [0.48, 0.85, 0.9], sharp: true },
+  steal: { level: 0.85, wet: 0.2, cap: 2, gap: 0.1 },
+  trade: { level: 0.95, wet: 0.25, cap: 2, gap: 0.08 },
+  offer: { level: 0.86, wet: 0.35, cap: 2, gap: 0.1 },
+  award: { level: 0.96, wet: 0.35, cap: 1, gap: 0.3, prio: 2, duck: [0.35, 1.1, 1.2] },
+  victory: { level: 0.82, wet: 0.35, cap: 1, gap: 1, prio: 2, duck: [0.15, 2.8, 1.6, 0.5] },
+  defeat: { level: 0.88, wet: 0.38, cap: 1, gap: 1, prio: 2, duck: [0.18, 2.2, 1.6, 0.55] },
+  yourTurn: { level: 0.78, wet: 0.35, cap: 1, gap: 0.3, prio: 2 },
+  error: { level: 0.36, wet: 0.1, cap: 2, gap: 0.08, prio: 0 },
+  click: { level: 0.85, wet: 0.05, cap: 3, gap: 0.03, prio: 0 },
+  hover: { level: 0.78, wet: 0.05, cap: 2, gap: 0.05, prio: 0 },
+  step: { level: 0.88, wet: 0.1, cap: 3, gap: 0.05, prio: 0 },
+  warden: { level: 0.88, wet: 0.16, cap: 3, gap: 0.06 },
+  plop: { level: 0.88, wet: 0.22, cap: 2, gap: 0.08 },
+  bell: { level: 0.82, wet: 0.32, cap: 2, gap: 0.12 },
+  produce: { level: 0.92, wet: 0.32, cap: 2, gap: 0.08 },
+  produceForest: { level: 0.95, wet: 0.25, cap: 2, gap: 0.08 },
+  produceFields: { level: 0.86, wet: 0.3, cap: 2, gap: 0.08 },
+  producePasture: { level: 0.56, wet: 0.2, cap: 2, gap: 0.08 },
+  produceHills: { level: 0.62, wet: 0.2, cap: 2, gap: 0.08 },
+  produceMountains: { level: 0.52, wet: 0.25, cap: 2, gap: 0.08 },
+  splash: { level: 0.94, wet: 0.28, cap: 3, gap: 0.05, prio: 0 },
+  whoosh: { level: 0.72, wet: 0.15, cap: 3, gap: 0.05, prio: 0 },
+  thunder: { level: 0.82, wet: 0.42, cap: 2, gap: 0.3, prio: 2, duck: [0.55, 1.4, 1.4], sharp: true },
+  horn: { level: 0.88, wet: 0.48, cap: 1, gap: 0.4, prio: 2, duck: [0.42, 1.2, 1.1] },
+  warDrum: { level: 0.7, wet: 0.32, cap: 1, gap: 0.4, prio: 2, duck: [0.35, 1.3, 1.2], sharp: true },
+  fanfare: { level: 0.96, wet: 0.35, cap: 1, gap: 0.3, prio: 2, duck: [0.35, 1.0, 1.1] },
+  launch: { level: 0.74, wet: 0.25, cap: 2, gap: 0.08 },
+  creak: { level: 0.95, wet: 0.2, cap: 2, gap: 0.08 },
+  battle: { level: 0.88, wet: 0.28, cap: 2, gap: 0.15, prio: 2, duck: [0.45, 0.9, 1.0] },
+  hiss: { level: 0.9, wet: 0.28, cap: 1, gap: 0.3, duck: [0.5, 1.1, 1.0], sharp: true },
+  surge: { level: 0.78, wet: 0.32, cap: 1, gap: 0.4, prio: 2, duck: [0.4, 1.5, 1.2] },
+  anvil: { level: 0.92, wet: 0.28, cap: 2, gap: 0.1 },
+  wagon: { level: 0.54, wet: 0.2, cap: 2, gap: 0.1 },
+  stone: { level: 0.76, wet: 0.15, cap: 3, gap: 0.05 },
+  crumble: { level: 0.7, wet: 0.25, cap: 2, gap: 0.08, sharp: true },
+  reel: { level: 0.94, wet: 0.2, cap: 2, gap: 0.08 },
+  chime: { level: 0.95, wet: 0.38, cap: 2, gap: 0.2 },
+  foghorn: { level: 0.45, wet: 0.58, cap: 1, gap: 6 },
 };
 
 /** Every sound's name, in the palette's order (for auditioning them all). */
 export const SFX_NAMES = Object.keys(SPEC) as SfxName[];
+
+/** Configured mix level for a sound in the palette (exposed for level-cap regression tests). */
+export const specLevel = (name: SfxName): number => SPEC[name].level;
 
 /**
  * One sound rendered offline, as play() would sound it from the middle of the screen through the
@@ -204,7 +214,7 @@ const voiceMeta = new WeakMap<Voice, { name: SfxName; prio: number }>();
 const lastStart = new Map<SfxName, number>();
 
 const TERRAIN_VOICES = new Set<SfxName>(['produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains']);
-const FAST_SKIP = new Set<SfxName>(['cardLand', 'produce', 'produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains', 'splash', 'hover', 'whoosh', 'click', 'reel', 'creak']);
+const FAST_SKIP = new Set<SfxName>(['cardLand', 'produce', 'produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains', 'splash', 'hover', 'whoosh', 'click', 'step', 'plop', 'reel', 'creak']);
 
 type AudioContextCtor = typeof AudioContext;
 

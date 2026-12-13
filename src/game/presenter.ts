@@ -739,6 +739,7 @@ export class Presenter {
     switch (e.type) {
       case 'firstPlayerChosen': {
         const p = e.player;
+        sfx.play('yourTurn', { volume: 0.48, rate: 0.92 });
         store.pushBanner({ title: this.isMe(p) ? 'You go first!' : `${this.name(p)} goes first`, subtitle: 'Highest roll starts the game', tone: 'player', player: p }, 2400);
         this.log(p, `${this.name(p)} won the starting roll`);
         await this.wait(1.1);
@@ -765,7 +766,7 @@ export class Presenter {
         return;
       }
       case 'undone': {
-        sfx.play('whoosh');
+        sfx.play('step', { rate: 0.92 });
         const animate = !this.flat;
         this.onMap((m) => {
           if (e.kind === 'road') m.routes[e.at] = null;
@@ -812,7 +813,8 @@ export class Presenter {
         if (e.total !== 7) this.view.pulseNumber(e.total, next);
         this.log(e.player, `${this.name(e.player)} rolled ${e.total}`);
         if (e.total === 7) {
-          sfx.play('robberLaugh');
+          // When raiders haven't come ashore yet, nobody stirs — keep the robber's laugh quiet.
+          if (!blockersHeld(next)) sfx.play('robberLaugh');
           store.pushBanner({ title: 'Seven!', subtitle: sevenStirs(next), tone: 'warn' }, 2200);
           await this.wait(after);
         }
@@ -928,7 +930,7 @@ export class Presenter {
         return;
       }
       case 'bankTraded': {
-        sfx.play('trade');
+        sfx.play(e.undo ? 'step' : 'trade', e.undo ? { rate: 0.92 } : undefined);
         // At a harbour's rate, one of the trader's harbour boats puts out to sea and back (not for a
         // rate that came from elsewhere: the Guilds' trader on a hex, or Commerce's commodities).
         const harbour = harbourFor(next, e.player, e.give, e.giveCount / e.getCount);
@@ -949,11 +951,15 @@ export class Presenter {
       }
       case 'tradeResponded': {
         if (this.isMe(e.player) && e.accept) this.myAnswer = true;
+        if (!this.isMe(e.player) && next.trade && this.isMe(next.trade.proposer)) {
+          sfx.play(e.accept ? 'bell' : 'step', { volume: 0.55, rate: e.accept ? 1.04 : 0.88 });
+        }
         this.log(e.player, e.accept ? this.says(e.player, 'accept', 'accepts') : this.says(e.player, 'decline', 'declines'));
         return;
       }
       case 'tradeCountered': {
         if (this.isMe(e.player)) this.myCounter = true;
+        else sfx.play('bell', { volume: 0.68, rate: 1.08 });
         this.log(e.player, `${this.says(e.player, 'counter', 'counters')} ${describe(e.give)} for ${describe(e.get)}`);
         return;
       }
@@ -999,7 +1005,9 @@ export class Presenter {
       case 'turnEnded':
         return;
       case 'gameWon': {
-        sfx.play('victory');
+        // Your own win (or a watched game's finish) sounds the fanfare; another player winning gets a warm, dignified cadence.
+        sfx.play(this.isMe(e.player) || this.spectating ? 'victory' : 'defeat');
+        sfx.stopMusic(1.8);
         this.log(e.player, `${this.says(e.player, 'win', 'wins')} with ${e.points} points!`);
         this.world.celebrate();
         await this.wait(1.2);
@@ -1030,6 +1038,7 @@ export class Presenter {
     const again = told.award && told.banner && this.awards.get(told.award) === told.banner.player;
     if (told.award && told.banner) this.awards.set(told.award, told.banner.player);
     if (told.sound) sfx.play(again ? 'trade' : told.sound.name, { at: told.sound.at, volume: again ? 0.5 : told.sound.volume, rate: again ? undefined : told.sound.rate });
+    if (e.type === 'gameLost') sfx.stopMusic(1.2);
     if (told.banner && !again) {
       const { ms, ...banner } = told.banner;
       ui().pushBanner(banner, ms);
@@ -1512,7 +1521,6 @@ export class Presenter {
       { kind: 'bonus', bonus: kind, from: from === null ? center : this.anchorPoint(from), to: center, delay: 0, duration: 1.3 / sp, rotate: 0, scale: 1.9 },
     ]);
     await this.wait(1.2);
-    sfx.play('whoosh');
     ui().addFlights([{ kind: 'bonus', bonus: kind, from: center, to: this.anchorPoint(to), delay: 0, duration: 0.8 / sp, rotate: -6, scale: 0.7 }]);
     await this.wait(0.85);
   }
@@ -1531,7 +1539,6 @@ export class Presenter {
     const center = { x: from.x, y: Math.min(from.y + 190, mid.y + window.innerHeight * 0.1) };
     ui().addFlights([{ kind: 'token', art, from, to: center, delay: 0, duration: 1.2 / sp, rotate: 0, scale: 1.7 }]);
     await this.wait(1.1);
-    sfx.play('whoosh');
     ui().addFlights([{ kind: 'token', art, from: center, to: this.tokenRow(to), delay: 0, duration: 0.8 / sp, rotate: -8, scale: 0.6, endScale: 0.3, onLand: () => sfx.play('cardLand') }]);
     await this.wait(0.85);
   }

@@ -680,12 +680,17 @@ class Session {
     const [{ RoomClient }, { showRoomInUrl }] = await Promise.all([import('../online/client'), import('../online/links')]);
     this.leaveRoom();
     const watch = !!o.watch;
+    let myRoomSeat: PlayerId | null = null;
+    let roomSeats: readonly { seat: PlayerId; kind: string }[] = [];
+    let lastChatBell = 0;
     const room: RoomClient = new RoomClient(
       code,
       { watch, seatToken: o.seat },
       {
         onGame: (host) => void this.play(room, host),
         onRoom: (info, you) => {
+          myRoomSeat = you?.seat ?? null;
+          roomSeats = info.seats;
           const on = useUI.getState().online;
           if (!on || this.room !== room) return;
           // (Free text where the room allows it, your papers do and you hold a seat; the room enforces it all.)
@@ -700,7 +705,20 @@ class Session {
             if (this.host && this.presenter) this.presenter.updateInteraction(this.host.state);
           }
         },
-        onChat: (l) => this.room === room && useUI.getState().pushChat(l),
+        onChat: (l) => {
+          if (this.room !== room) return;
+          const st = useUI.getState();
+          st.pushChat(l);
+          // A soft bell for incoming human chat when chat isn't muted (rate-limited so a burst stays calm).
+          const sender = l.player >= 0 ? roomSeats.find((x) => x.seat === l.player) : undefined;
+          if (sender?.kind === 'human' && l.player !== myRoomSeat && !st.settings.chatMuted) {
+            const now = Date.now();
+            if (now - lastChatBell > 1500) {
+              lastChatBell = now;
+              sfx.play('bell', { volume: 0.36, rate: 1.15 });
+            }
+          }
+        },
         // (The table's anchor is everyone's: the paused pill and the menu say so, and Carry on lifts it.)
         onPaused: (on) => this.room === room && useUI.getState().set({ paused: on }),
         onReconnect: () => this.room === room && this.presenter?.onReconnect(),
