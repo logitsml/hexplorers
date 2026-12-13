@@ -308,7 +308,7 @@ const robber: Recipe = (v, t, r) => {
     glide(o.frequency, t, [[0, f * r], [1.5, f * 0.9 * r]]);
   }
   ramp(dg.gain, t, [[0, 0], [0.35, 0.4], [1.0, 0.3], [1.5, 0]]);
-  ramp(v.panner.pan, t, [[0, -0.5], [1.4, 0.5]]);
+  if (!v.placed && !v.gentle) ramp(v.panner.pan, t, [[0, -0.5], [1.4, 0.5]]);
 };
 
 /** Robber's sly "heh-heh-heh" on a reedy low voice, ending on a tritone-shadowed growl. */
@@ -338,7 +338,7 @@ const robberLaugh: Recipe = (v, t, r) => {
 /** Steal: quick high swish sweeping across plus two sly staccato plucks. */
 const steal: Recipe = (v, t, r) => {
   sweep(v, t, 0.17, [2000 * r, 6200 * r, 3000 * r], 1.6, 1.4);
-  ramp(v.panner.pan, t, [[0, -0.6], [0.2, 0.6]]);
+  if (!v.placed && !v.gentle) ramp(v.panner.pan, t, [[0, -0.6], [0.2, 0.6]]);
   for (const [dt, m] of [[0.02, 62], [0.12, 57]] as const) {
     const g = v.gain(0);
     v.osc('triangle', mtof(m) * r, t + dt, t + dt + 0.12, v.filter('lowpass', 1400, 0.7, g));
@@ -588,7 +588,7 @@ const thunder: Recipe = (v, t, r) => {
 const whoosh: Recipe = (v, t, r) => {
   sweep(v, t, 0.38, [380 * r, 2300 * r, 700 * r], 1.1, 1.1);
   sweep(v, t + 0.02, 0.34, [1200 * r, 5200 * r, 2000 * r], 2, 0.35);
-  ramp(v.panner.pan, t, [[0, -0.4], [0.38, 0.4]]);
+  if (!v.placed && !v.gentle) ramp(v.panner.pan, t, [[0, -0.4], [0.38, 0.4]]);
 };
 
 // ------------------------------------------------------------------ the expansions' voices

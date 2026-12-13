@@ -112,6 +112,9 @@ async function start() {
   installGlassLight();
   // Browsers only allow audio after a user gesture (on touch, the lift counts, not the press),
   // and the system can take it away again (a call, another app): every gesture asks until it runs.
+  sfx.setGentle(reducedMotion);
+  // Start gentle open-sea ambience once unlocked on the title screen; land birds join when an island rises.
+  sfx.startAmbience(false);
   const unlock = () => {
     if (!sfx.isRunning()) sfx.unlock();
   };

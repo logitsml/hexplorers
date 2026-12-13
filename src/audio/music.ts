@@ -1,6 +1,6 @@
 // Generative pastoral music: Markov chord walk in D major (with a mixolydian bVII), warm pads, soft bass,
 // marimba/kalimba arpeggios with drifting density, an occasional breathy flute phrase and glockenspiel glints.
-import { mtof, perc, pick, ramp, rnd, Voice, type Bus, type Engine } from './core';
+import { expDecay, mtof, perc, pick, ramp, rnd, Voice, type Bus, type Engine } from './core';
 
 const TICK_MS = 250;
 const LOOKAHEAD = 1.3;
@@ -58,7 +58,15 @@ export class Music {
   private readonly bus: Bus;
   private readonly voices = new Set<Voice>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private dead = false;
+  private night = 0;
+  private stopping = false;
+
+  /** Gently darken pads and soften sparkles as the island settles into night (0..1). */
+  setNight(n: number) {
+    this.night = Math.max(0, Math.min(1, n));
+  }
 
   private next: number;
   private pos = 0;
@@ -91,6 +99,7 @@ export class Music {
   }
 
   private tick() {
+    if (this.dead || this.stopping || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     if (this.next < now) this.next = now + 0.05;
     while (this.next < now + LOOKAHEAD) {
@@ -105,8 +114,9 @@ export class Music {
     this.sectionLeft = 5 + Math.floor(Math.random() * 6);
     this.ratio = Math.random() < 0.5 ? 4 : rnd(5.2, 5.9);
     this.pluckDecay = rnd(1.0, 1.7);
-    this.stepDur = 60 / rnd(62, 72) / 2;
-    this.density = rnd(0.2, 0.5);
+    const bpm = rnd(62, 72) - this.night * 6;
+    this.stepDur = 60 / bpm / 2;
+    this.density = rnd(0.2, 0.5) * (1 - this.night * 0.25);
   }
 
   private beginChord(t: number) {
@@ -172,7 +182,7 @@ export class Music {
       }
     } else this.lastMelody = false;
 
-    if (Math.random() < 0.18) plan[Math.floor(rnd(2, this.len))].push({ k: 'glock', m: pick(GLOCK) });
+    if (Math.random() < 0.18 * (1 - this.night * 0.65)) plan[Math.floor(rnd(2, this.len))].push({ k: 'glock', m: pick(GLOCK) });
     this.plan = plan;
   }
 
@@ -220,7 +230,9 @@ export class Music {
     } else if (ev.k === 'glock') {
       const v = this.voice(rnd(-0.5, 0.5), 0.5);
       const f = mtof(ev.m);
+      const nyq = this.ctx.sampleRate * 0.42;
       for (const [ratio, a, d] of [[1, 0.04, 1.6], [2.76, 0.012, 0.5], [5.4, 0.006, 0.2]] as const) {
+        if (f * ratio >= nyq) continue;
         const g = v.gain(0);
         v.osc('sine', f * ratio, t, t + d + 0.05, g);
         perc(g.gain, t, a, 0.002, d);
@@ -230,9 +242,10 @@ export class Music {
       const v = this.voice(0, 0.1);
       const f = mtof(ev.m);
       const g = v.gain(0, v.filter('lowpass', 420, 0.7));
-      v.osc('sine', f, t, t + 3.2, g);
-      v.osc('triangle', f, t, t + 3.2, v.gain(0.3, g));
-      ramp(g.gain, t, [[0, 0], [0.05, ev.vel], [0.7, ev.vel * 0.7], [3.1, 0]]);
+      v.osc('sine', f, t, t + 3.1, g);
+      v.osc('triangle', f, t, t + 3.1, v.gain(0.3, g));
+      ramp(g.gain, t, [[0, 0], [0.05, ev.vel], [0.7, ev.vel * 0.7]]);
+      expDecay(g.gain, t + 0.7, ev.vel * 0.7, 2.3);
       v.seal();
     }
   }
@@ -240,23 +253,46 @@ export class Music {
   private pad(t: number, notes: readonly number[], dur: number) {
     const v = this.voice(0, 0.5);
     const g = v.gain(0);
-    const lp = v.filter('lowpass', 480, 0.5, g);
-    const end = t + dur + 2.8;
+    const lp = v.filter('lowpass', 440, 0.5, g);
+    // Shorter exponential release (~1.3 s) keeps neighbouring chords from blurring together on 8-step bars.
+    const rel = 1.3;
+    const end = t + dur + rel + 0.1;
     for (const m of notes) {
       for (const det of [-6, 6]) {
         const o = v.osc(this.e.warm, mtof(m), t, end, lp);
         o.detune.value = det + rnd(-2, 2);
       }
     }
-    ramp(lp.frequency, t, [[0, 450], [dur * 0.5, rnd(750, 1100)], [dur + 2.6, 480]]);
+    const bright = rnd(720, 1020) * (1 - this.night * 0.3);
+    ramp(lp.frequency, t, [[0, 420], [dur * 0.5, bright], [dur + rel, 420]]);
     const amp = 0.038 / Math.sqrt(notes.length / 3);
-    ramp(g.gain, t, [[0, 0], [1.6, amp], [dur, amp * 0.9], [dur + 2.6, 0]]);
+    ramp(g.gain, t, [[0, 0], [1.4, amp], [dur, amp * 0.88]]);
+    expDecay(g.gain, t + dur, amp * 0.88, rel);
     v.seal();
+  }
+
+  /** Smoothly fade out and destroy so game-over or title transitions never click or clash. */
+  fadeOut(sec = 1.5, onDone?: () => void) {
+    if (this.dead) return;
+    this.stopping = true;
+    if (this.timer) (clearInterval(this.timer), (this.timer = null));
+    const now = this.ctx.currentTime;
+    for (const g of [this.dry, this.wet]) {
+      g.gain.cancelScheduledValues(now);
+      g.gain.setValueAtTime(g.gain.value, now);
+      g.gain.linearRampToValueAtTime(0, now + sec);
+    }
+    if (this.stopTimer) clearTimeout(this.stopTimer);
+    this.stopTimer = setTimeout(() => {
+      this.destroy();
+      onDone?.();
+    }, (sec + 0.08) * 1000);
   }
 
   destroy() {
     if (this.dead) return;
     this.dead = true;
+    if (this.stopTimer) (clearTimeout(this.stopTimer), (this.stopTimer = null));
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const v of [...this.voices]) v.destroy();

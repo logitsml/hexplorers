@@ -635,7 +635,7 @@ class Session {
 
   /** The opening of a game raised by raise: the island rising, then its first events presented. */
   private async openGame(host: GameHost, gen: number, world: World, view: BoardView, presenter: Presenter, resume: boolean): Promise<boolean> {
-    sfx.startAmbience();
+    sfx.startAmbience(true);
     sfx.startMusic();
     // Pieces already in the state (a resumed game, or the beginner set-up) wait until the
     // island has risen; new games present their starting resources flying in.
@@ -813,6 +813,9 @@ class Session {
     this.replaying = null;
     this.end();
     this.leaveRoom();
+    sfx.stopMusic(1.4);
+    sfx.setAmbienceLand(false);
+    sfx.setFastMode(1, false);
     useUI.getState().set({ screen: 'leaving', modal: null, view: null });
     try {
       if (world) await world.outroSequence(view, reducedMotion());

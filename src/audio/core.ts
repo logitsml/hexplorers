@@ -16,6 +16,9 @@ export interface Engine {
   sfx: GainBus;
   amb: GainBus;
   music: GainBus;
+  /** Separate ducking gains downstream of amb/music so cue ducking never fights user volume ramps. */
+  ambDuck: GainBus;
+  musicDuck: GainBus;
   white: AudioBuffer;
   pink: AudioBuffer;
   brown: AudioBuffer;
@@ -56,7 +59,7 @@ function noiseBuffer(ctx: BaseAudioContext, seconds: number, color: NoiseColor):
   }
   const buf = ctx.createBuffer(1, n, sr);
   const out = buf.getChannelData(0);
-  let peak = 0;
+  let mean = 0;
   for (let i = 0; i < n; i++) {
     let s = tmp[i];
     if (i < fade) {
@@ -64,6 +67,13 @@ function noiseBuffer(ctx: BaseAudioContext, seconds: number, color: NoiseColor):
       s = tmp[i] * Math.sqrt(a) + tmp[n + i] * Math.sqrt(1 - a);
     }
     out[i] = s;
+    mean += s;
+  }
+  // Remove any random-walk DC offset (most noticeable in brown noise) before normalising peak.
+  mean /= n;
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const s = (out[i] -= mean);
     const m = Math.abs(s);
     if (m > peak) peak = m;
   }
@@ -119,22 +129,43 @@ function warmWave(ctx: BaseAudioContext): PeriodicWave {
   return ctx.createPeriodicWave(real, imag);
 }
 
+/** Transparent below 0.72 (-2.85 dBFS), gently saturating spikes above it so transients never clip. */
+function softClipCurve(): Float32Array<ArrayBuffer> {
+  const n = 2048;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  const knee = 0.72;
+  const head = 1 - knee;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    const ax = Math.abs(x);
+    curve[i] = ax <= knee ? x : Math.sign(x) * (knee + head * Math.tanh((ax - knee) / head));
+  }
+  return curve;
+}
+
 export function createEngine(ctx: BaseAudioContext): Engine {
-  // Mastering: rumble cut, a gentle glue compressor holding the mix together, then a fast limiter
-  // so the loudest moments (a fanfare over thunder) never clip.
+  // Mastering: rumble cut, gentle glue compressor, fast safety limiter, soft-clipper and a -1.5 dB
+  // output ceiling so Web Audio's automatic compressor makeup gain can never drive DAC peaks over 0 dBTP.
+  const ceiling = ctx.createGain();
+  ceiling.gain.value = 0.84;
+  ceiling.connect(ctx.destination);
+  const clipper = ctx.createWaveShaper();
+  clipper.curve = softClipCurve();
+  clipper.oversample = '2x';
+  clipper.connect(ceiling);
   const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -2.5;
-  limiter.knee.value = 0;
+  limiter.threshold.value = -4;
+  limiter.knee.value = 2;
   limiter.ratio.value = 20;
   limiter.attack.value = 0.001;
   limiter.release.value = 0.08;
-  limiter.connect(ctx.destination);
+  limiter.connect(clipper);
   const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -20;
+  comp.threshold.value = -18;
   comp.knee.value = 12;
-  comp.ratio.value = 2.2;
+  comp.ratio.value = 1.8;
   comp.attack.value = 0.015;
-  comp.release.value = 0.3;
+  comp.release.value = 0.28;
   comp.connect(limiter);
   const rumble = ctx.createBiquadFilter();
   rumble.type = 'highpass';
@@ -148,21 +179,29 @@ export function createEngine(ctx: BaseAudioContext): Engine {
 
   const verb = ctx.createConvolver();
   verb.buffer = outdoorImpulse(ctx, 3);
+  // Keep low rumble from thunder, drums and bass out of the 3-second outdoor reverb tail.
+  const verbHpf = ctx.createBiquadFilter();
+  verbHpf.type = 'highpass';
+  verbHpf.frequency.value = 200;
+  verbHpf.Q.value = 0.7;
   const verbReturn = ctx.createGain();
-  verbReturn.gain.value = 0.55;
-  verb.connect(verbReturn);
+  verbReturn.gain.value = 0.52;
+  verb.connect(verbHpf);
+  verbHpf.connect(verbReturn);
   verbReturn.connect(master);
 
-  const bus = (): GainBus => {
+  const bus = (dryDest: AudioNode = master, wetDest: AudioNode = verb): GainBus => {
     const dry = ctx.createGain();
     const wet = ctx.createGain();
-    dry.connect(master);
-    wet.connect(verb);
+    dry.connect(dryDest);
+    wet.connect(wetDest);
     return { dry, wet };
   };
   const sfx = bus();
-  const amb = bus();
-  const music = bus();
+  const ambDuck = bus();
+  const musicDuck = bus();
+  const amb = bus(ambDuck.dry, ambDuck.wet);
+  const music = bus(musicDuck.dry, musicDuck.wet);
 
   return {
     ctx,
@@ -170,12 +209,36 @@ export function createEngine(ctx: BaseAudioContext): Engine {
     sfx,
     amb,
     music,
+    ambDuck,
+    musicDuck,
     white: noiseBuffer(ctx, 2, 'white'),
     pink: noiseBuffer(ctx, 5.3, 'pink'),
     brown: noiseBuffer(ctx, 6.7, 'brown'),
     warm: warmWave(ctx),
     dispose() {
-      for (const n of [limiter, comp, rumble, master, verb, verbReturn, sfx.dry, sfx.wet, amb.dry, amb.wet, music.dry, music.wet]) n.disconnect();
+      for (const n of [
+        ceiling,
+        clipper,
+        limiter,
+        comp,
+        rumble,
+        master,
+        verb,
+        verbHpf,
+        verbReturn,
+        sfx.dry,
+        sfx.wet,
+        amb.dry,
+        amb.wet,
+        music.dry,
+        music.wet,
+        ambDuck.dry,
+        ambDuck.wet,
+        musicDuck.dry,
+        musicDuck.wet,
+      ]) {
+        n.disconnect();
+      }
     },
   };
 }
@@ -193,11 +256,15 @@ export class Voice {
   readonly ctx: BaseAudioContext;
   readonly out: GainNode;
   readonly panner: StereoPannerNode;
+  /** Set when positioned in 3D space (recipes must not overwrite panner.pan with a hard-coded sweep). */
+  placed = false;
+  /** Set under Reduce Motion (recipes omit aggressive stereo sweeps). */
+  gentle = false;
   end = 0;
   done = false;
   onDone: (() => void) | null = null;
   private nodes: AudioNode[] = [];
-  private srcs: AudioScheduledSourceNode[] = [];
+  private srcs: { node: AudioScheduledSourceNode; t0: number }[] = [];
 
   /** How many sources (oscillators, buffers) this voice plays: what the voice cap budgets. */
   get sources() {
@@ -275,7 +342,7 @@ export class Voice {
   }
 
   private source(s: AudioScheduledSourceNode, t0: number, t1: number, offset?: number) {
-    this.srcs.push(s);
+    this.srcs.push({ node: s, t0 });
     this.live++;
     s.onended = () => {
       if (--this.live <= 0) this.destroy();
@@ -298,13 +365,18 @@ export class Voice {
   kill(fade = 0.03) {
     if (this.done || this.killTimer) return;
     const now = this.ctx.currentTime;
-    const g = this.out.gain;
-    g.cancelScheduledValues(now);
-    g.setValueAtTime(g.value, now);
+    const g = this.out.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => void };
+    if (typeof g.cancelAndHoldAtTime === 'function') g.cancelAndHoldAtTime(now);
+    else {
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+    }
     g.linearRampToValueAtTime(0, now + fade);
-    for (const s of this.srcs) {
+    const stopAt = now + fade + 0.01;
+    for (const { node, t0 } of this.srcs) {
       try {
-        s.stop(now + fade + 0.01);
+        // Guard queued voices whose start time is still in the future so stopTime is never < startTime.
+        node.stop(Math.max(t0 + 0.001, stopAt));
       } catch {
         // already stopped
       }
@@ -317,14 +389,14 @@ export class Voice {
     this.done = true;
     if (this.killTimer) clearTimeout(this.killTimer);
     this.killTimer = null;
-    for (const s of this.srcs) {
-      s.onended = null;
+    for (const { node } of this.srcs) {
+      node.onended = null;
       try {
-        s.stop();
+        node.stop();
       } catch {
         // already stopped
       }
-      s.disconnect();
+      node.disconnect();
     }
     for (const n of this.nodes) n.disconnect();
     this.srcs = [];
@@ -353,4 +425,11 @@ export function glide(p: AudioParam, t: number, pts: readonly (readonly [number,
 export function ramp(p: AudioParam, t: number, pts: readonly (readonly [number, number])[]) {
   p.setValueAtTime(pts[0][1], t + pts[0][0]);
   for (let i = 1; i < pts.length; i++) p.linearRampToValueAtTime(pts[i][1], t + pts[i][0]);
+}
+
+/** Smooth exponential tail from `from` down to silence at `t + dur`. */
+export function expDecay(p: AudioParam, t: number, from: number, dur: number) {
+  p.setValueAtTime(Math.max(0.0001, from), t);
+  p.exponentialRampToValueAtTime(0.0001, t + Math.max(0.005, dur));
+  p.setValueAtTime(0, t + Math.max(0.005, dur) + 0.002);
 }

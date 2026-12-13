@@ -1370,7 +1370,9 @@ function FlatDice({ layout }: { layout: Layout }) {
     }
     if (!roll) return;
     setShown({ id: roll.id, faces: throwFaces(roll.dice, roll.event), event: roll.event, total: roll.dice[0] + roll.dice[1] });
-    const knock = setTimeout(() => sfx.play('dice'), (IMPACT * 1000) / speed);
+    const knock = setTimeout(() => {
+      if (!useUI.getState().paused) sfx.play('dice');
+    }, (IMPACT * 1000) / speed);
     const gone = setTimeout(() => setShown(null), ((HOLD + 0.45) * 1000) / speed);
     return () => {
       clearTimeout(knock);

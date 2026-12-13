@@ -100,48 +100,54 @@ interface Spec {
   gap: number;
   /** Rapid repeats are delayed by up to this much instead of dropped. */
   queue?: number;
+  /** Voice-stealing protection: 0 micro/UI, 1 normal, 2 milestone (never stolen by micro bursts). */
+  prio?: 0 | 1 | 2;
+  /** Duck music briefly under prominent cues (gain multiplier, hold s, release s). */
+  duck?: readonly [music: number, hold: number, release: number, amb?: number];
+  /** True for startling loud cues softened under Reduce Motion. */
+  sharp?: boolean;
 }
 
 const SPEC: Record<SfxName, Spec> = {
   dice: { level: 1.8, wet: 0.12, cap: 2, gap: 0.12 },
-  cardLand: { level: 1.4, wet: 0.06, cap: 6, gap: 0.03, queue: 0.2 },
+  cardLand: { level: 1.4, wet: 0.06, cap: 6, gap: 0.03, queue: 0.2, prio: 0 },
   card: { level: 0.6, wet: 0.1, cap: 3, gap: 0.05, queue: 0.12 },
   devPlay: { level: 0.9, wet: 0.3, cap: 2, gap: 0.1 },
   build: { level: 1.2, wet: 0.15, cap: 3, gap: 0.05 },
   road: { level: 2.2, wet: 0.12, cap: 3, gap: 0.05 },
   city: { level: 0.85, wet: 0.25, cap: 2, gap: 0.1 },
   robber: { level: 0.45, wet: 0.4, cap: 1, gap: 0.3 },
-  robberLaugh: { level: 0.45, wet: 0.35, cap: 1, gap: 0.3 },
+  robberLaugh: { level: 0.45, wet: 0.35, cap: 1, gap: 0.3, duck: [0.42, 0.9, 1.0], sharp: true },
   steal: { level: 0.6, wet: 0.2, cap: 2, gap: 0.1 },
   trade: { level: 1.9, wet: 0.25, cap: 2, gap: 0.08 },
   offer: { level: 0.85, wet: 0.35, cap: 2, gap: 0.1 },
-  award: { level: 1.2, wet: 0.35, cap: 1, gap: 0.3 },
-  victory: { level: 0.68, wet: 0.35, cap: 1, gap: 1 },
-  yourTurn: { level: 0.88, wet: 0.35, cap: 1, gap: 0.3 },
-  error: { level: 0.28, wet: 0.1, cap: 2, gap: 0.08 },
-  click: { level: 1.0, wet: 0.05, cap: 3, gap: 0.03 },
-  hover: { level: 0.45, wet: 0.05, cap: 2, gap: 0.05 },
+  award: { level: 1.2, wet: 0.35, cap: 1, gap: 0.3, prio: 2, duck: [0.35, 1.1, 1.2] },
+  victory: { level: 0.68, wet: 0.35, cap: 1, gap: 1, prio: 2, duck: [0.15, 2.8, 1.6, 0.5] },
+  yourTurn: { level: 0.88, wet: 0.35, cap: 1, gap: 0.3, prio: 2 },
+  error: { level: 0.28, wet: 0.1, cap: 2, gap: 0.08, prio: 0 },
+  click: { level: 1.0, wet: 0.05, cap: 3, gap: 0.03, prio: 0 },
+  hover: { level: 0.45, wet: 0.05, cap: 2, gap: 0.05, prio: 0 },
   produce: { level: 1.4, wet: 0.35, cap: 2, gap: 0.08 },
   produceForest: { level: 1.0, wet: 0.25, cap: 2, gap: 0.08 },
   produceFields: { level: 1.0, wet: 0.3, cap: 2, gap: 0.08 },
   producePasture: { level: 0.53, wet: 0.2, cap: 2, gap: 0.08 },
   produceHills: { level: 0.6, wet: 0.2, cap: 2, gap: 0.08 },
   produceMountains: { level: 0.45, wet: 0.25, cap: 2, gap: 0.08 },
-  splash: { level: 1.0, wet: 0.3, cap: 3, gap: 0.05 },
-  whoosh: { level: 0.6, wet: 0.15, cap: 3, gap: 0.05 },
-  thunder: { level: 1.5, wet: 0.45, cap: 2, gap: 0.3 },
-  horn: { level: 0.52, wet: 0.5, cap: 1, gap: 0.4 },
-  warDrum: { level: 0.8, wet: 0.35, cap: 1, gap: 0.4 },
-  fanfare: { level: 1.4, wet: 0.35, cap: 1, gap: 0.3 },
+  splash: { level: 1.0, wet: 0.3, cap: 3, gap: 0.05, prio: 0 },
+  whoosh: { level: 0.6, wet: 0.15, cap: 3, gap: 0.05, prio: 0 },
+  thunder: { level: 1.5, wet: 0.45, cap: 2, gap: 0.3, prio: 2, duck: [0.55, 1.4, 1.4], sharp: true },
+  horn: { level: 0.52, wet: 0.5, cap: 1, gap: 0.4, prio: 2, duck: [0.42, 1.2, 1.1] },
+  warDrum: { level: 0.8, wet: 0.35, cap: 1, gap: 0.4, prio: 2, duck: [0.35, 1.3, 1.2], sharp: true },
+  fanfare: { level: 1.4, wet: 0.35, cap: 1, gap: 0.3, prio: 2, duck: [0.35, 1.0, 1.1] },
   launch: { level: 0.49, wet: 0.25, cap: 2, gap: 0.08 },
   creak: { level: 0.9, wet: 0.2, cap: 2, gap: 0.08 },
-  battle: { level: 0.82, wet: 0.3, cap: 2, gap: 0.15 },
-  hiss: { level: 1.05, wet: 0.3, cap: 1, gap: 0.3 },
-  surge: { level: 0.92, wet: 0.35, cap: 1, gap: 0.4 },
+  battle: { level: 0.82, wet: 0.3, cap: 2, gap: 0.15, prio: 2, duck: [0.45, 0.9, 1.0] },
+  hiss: { level: 1.05, wet: 0.3, cap: 1, gap: 0.3, duck: [0.5, 1.1, 1.0], sharp: true },
+  surge: { level: 0.92, wet: 0.35, cap: 1, gap: 0.4, prio: 2, duck: [0.4, 1.5, 1.2] },
   anvil: { level: 2.0, wet: 0.3, cap: 2, gap: 0.1 },
   wagon: { level: 0.44, wet: 0.2, cap: 2, gap: 0.1 },
   stone: { level: 1.45, wet: 0.15, cap: 3, gap: 0.05 },
-  crumble: { level: 1.15, wet: 0.25, cap: 2, gap: 0.08 },
+  crumble: { level: 1.15, wet: 0.25, cap: 2, gap: 0.08, sharp: true },
   reel: { level: 1.9, wet: 0.2, cap: 2, gap: 0.08 },
   chime: { level: 1.15, wet: 0.4, cap: 2, gap: 0.2 },
   foghorn: { level: 0.42, wet: 0.6, cap: 1, gap: 6 },
@@ -181,14 +187,24 @@ let resumePending = false;
 let resumeAt = 0;
 /** Why the context is held suspended on purpose (the tab hidden, everything muted). */
 const holds = new Set<string>();
+if (typeof document !== 'undefined' && document.hidden) holds.add('hidden');
+let suspendTimer: ReturnType<typeof setTimeout> | null = null;
 let ambience: Ambience | null = null;
 let music: Music | null = null;
 let wantAmbience = false;
+let wantAmbienceLand = false;
 let wantMusic = false;
+/** Fast-play throttling tier: 0 normal, 1 brisk (hurry / 3–5×), 2 fast (catchUp / 8×–16× / ff). */
+let fastTier: 0 | 1 | 2 = 0;
+let isGentle: () => boolean = () => false;
 const vols = { sfx: 1, amb: 1, music: 1 };
 const active = new Map<SfxName, Voice[]>();
 const all: Voice[] = [];
+const voiceMeta = new WeakMap<Voice, { name: SfxName; prio: number }>();
 const lastStart = new Map<SfxName, number>();
+
+const TERRAIN_VOICES = new Set<SfxName>(['produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains']);
+const FAST_SKIP = new Set<SfxName>(['cardLand', 'produce', 'produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains', 'splash', 'hover', 'whoosh', 'click', 'reel', 'creak']);
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -201,8 +217,22 @@ function ensure(): Engine | null {
       failed = true;
       return null;
     }
-    engine = createEngine(new Ctor({ latencyHint: 'interactive' }));
+    const ctx = new Ctor({ latencyHint: 'interactive' });
+    engine = createEngine(ctx);
+    // Recover cleanly across iOS 'interrupted' / 'suspended' / 'running' audio-session transitions.
+    ctx.addEventListener?.('statechange', () => {
+      if (ctx.state === 'running') {
+        resumePending = false;
+        syncBeds();
+      } else if ((ctx.state as string) === 'interrupted') {
+        resumePending = false;
+      }
+    });
     applyVolumes(true);
+    if (holds.size) {
+      engine.master.gain.value = 0;
+      ctx.suspend().catch(() => {});
+    }
   } catch {
     failed = true;
     engine = null;
@@ -222,11 +252,28 @@ function applyVolumes(instant = false) {
   }
 }
 
+function duckBus(bus: { dry: GainNode; wet: GainNode }, factor: number, holdSec: number, releaseSec: number) {
+  const e = engine;
+  if (!e) return;
+  const now = e.ctx.currentTime;
+  for (const node of [bus.dry, bus.wet]) {
+    const g = node.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => void };
+    if (typeof g.cancelAndHoldAtTime === 'function') g.cancelAndHoldAtTime(now);
+    else {
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+    }
+    g.linearRampToValueAtTime(Math.min(g.value, factor), now + 0.06);
+    g.setValueAtTime(Math.min(g.value, factor), now + 0.06 + holdSec);
+    g.linearRampToValueAtTime(1, now + 0.06 + holdSec + releaseSec);
+  }
+}
+
 function running(e: Engine): boolean {
   return e.ctx.state === 'running' || (resumePending && performance.now() - resumeAt < 1200);
 }
 
-/** Hold the context suspended for a reason (or let it go, resuming once nothing holds it). */
+/** Hold the context suspended for a reason, fading master smoothly first so mute/hide never pops. */
 function hold(reason: string, on: boolean) {
   if (on === holds.has(reason)) return;
   if (on) holds.add(reason);
@@ -234,18 +281,79 @@ function hold(reason: string, on: boolean) {
   const e = engine;
   if (!e) return;
   const ctx = e.ctx as AudioContext;
-  if (holds.size) ctx.suspend().catch(() => {});
-  else if (ctx.state !== 'running') ctx.resume().then(syncBeds, () => {});
+  if (suspendTimer !== null) {
+    clearTimeout(suspendTimer);
+    suspendTimer = null;
+  }
+  const now = ctx.currentTime;
+  const m = e.master.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => void };
+  if (holds.size) {
+    if (typeof m.cancelAndHoldAtTime === 'function') m.cancelAndHoldAtTime(now);
+    else {
+      m.cancelScheduledValues(now);
+      m.setValueAtTime(m.value, now);
+    }
+    m.linearRampToValueAtTime(0, now + 0.065);
+    suspendTimer = setTimeout(() => {
+      suspendTimer = null;
+      if (holds.size && engine === e) ctx.suspend().catch(() => {});
+    }, 85);
+  } else {
+    const fadeIn = () => {
+      if (holds.size || engine !== e) return;
+      const t = ctx.currentTime;
+      m.cancelScheduledValues(t);
+      m.setValueAtTime(m.value, t);
+      m.linearRampToValueAtTime(0.9, t + 0.06);
+      syncBeds();
+    };
+    if (ctx.state !== 'running') ctx.resume().then(fadeIn, () => {});
+    else fadeIn();
+  }
 }
 
 function syncBeds() {
   const e = engine;
   if (!e || !running(e)) return;
   if (wantAmbience && !ambience) {
-    ambience = new Ambience(e);
+    ambience = new Ambience(e, 0.42, wantAmbienceLand);
     if (scene) ambience.setScene(scene);
+  } else if (ambience) {
+    ambience.setLand(wantAmbienceLand);
   }
-  if (wantMusic && !music) music = new Music(e);
+  if (wantMusic && !music) {
+    music = new Music(e);
+    if (scene) music.setNight(scene.night);
+  }
+}
+
+function evict(v: Voice) {
+  const idx = all.indexOf(v);
+  if (idx >= 0) all.splice(idx, 1);
+  const meta = voiceMeta.get(v);
+  if (meta) {
+    const list = active.get(meta.name);
+    if (list) {
+      const i = list.indexOf(v);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
+  v.kill();
+}
+
+/** Pick the oldest lowest-priority voice so micro bursts (cardLand/splash) never steal a fanfare. */
+function stealFromAll(incomingPrio: number): Voice | null {
+  let victim: Voice | null = null;
+  let bestPrio = incomingPrio + 1;
+  for (const v of all) {
+    const p = voiceMeta.get(v)?.prio ?? 1;
+    if (p < bestPrio) {
+      bestPrio = p;
+      victim = v;
+      if (p === 0) break;
+    }
+  }
+  return victim;
 }
 
 function prune(list: Voice[], now: number) {
@@ -336,10 +444,21 @@ export const sfx = {
     locate = fn;
   },
 
-  /** The listener's surroundings, for the ambience (set by the world a few times a second). */
+  /** The listener's surroundings, for the ambience and music (set by the world a few times a second). */
   setScene(s: SoundScene): void {
     scene = s;
     ambience?.setScene(s);
+    music?.setNight(s.night);
+  },
+
+  /** Tell the audio scheduler how fast play is moving so hurried/8×/16×/catchUp play stays calm. */
+  setFastMode(speed: number, rush = false): void {
+    fastTier = rush || speed >= 6 ? 2 : speed >= 2.5 ? 1 : 0;
+  },
+
+  /** Wire Reduce Motion without pulling DOM globals into src/audio/. */
+  setGentle(fn: () => boolean): void {
+    isGentle = fn;
   },
 
   /**
@@ -351,13 +470,29 @@ export const sfx = {
     const spec = SPEC[name];
     if (!e || !spec || !running(e)) return;
     try {
+      const prio = spec.prio ?? 1;
+      const gentle = isGentle();
+      // Fast-play thinning: drop repetitive micro/terrain chatter under hurry, catch-up, and 8×/16× replays.
+      if (fastTier === 2 && FAST_SKIP.has(name)) return;
+      if (fastTier === 1 && TERRAIN_VOICES.has(name)) return;
+
       const now = e.ctx.currentTime;
-      let t = now + 0.005;
+      // 14 ms lead gives mobile devices headroom to build large fanfare graphs before attack ramps start.
+      let t = now + 0.014;
+      let gap = spec.gap;
+      let queue = spec.queue ?? 0;
+      if (fastTier === 2 && prio < 2) {
+        gap = Math.max(gap, 0.25);
+        queue = 0;
+      } else if ((fastTier === 1 || gentle) && name === 'cardLand') {
+        gap = Math.max(gap, 0.085);
+        queue = 0;
+      }
       const last = lastStart.get(name);
-      if (last !== undefined && t - last < spec.gap) {
-        const delay = last + spec.gap - t;
-        if (!spec.queue || delay > spec.queue) return;
-        t = last + spec.gap;
+      if (last !== undefined && t - last < gap) {
+        const delay = last + gap - t;
+        if (!queue || delay > queue) return;
+        t = last + gap;
       }
       lastStart.set(name, t);
 
@@ -365,16 +500,24 @@ export const sfx = {
       if (!list) active.set(name, (list = []));
       prune(list, now);
       prune(all, now);
-      while (list.length >= spec.cap) list.shift()?.kill();
-      while (all.length >= MAX_VOICES) all.shift()?.kill();
+      while (list.length >= spec.cap) evict(list[0]);
+      while (all.length >= MAX_VOICES) {
+        const victim = stealFromAll(prio);
+        if (!victim) break;
+        evict(victim);
+      }
       let sources = 0;
       for (const x of all) sources += x.sources;
 
       let volume = clamp(num(opts?.volume, 1), 0, 2) * spec.level;
+      if (fastTier === 2 && prio < 2) volume *= 0.55;
+      else if (fastTier === 1 && prio < 2) volume *= 0.74;
+      if (gentle && spec.sharp) volume *= 0.6;
       const rate = clamp(num(opts?.rate, 1), 0.25, 4);
       let pan = clamp(num(opts?.pan, 0), -1, 1), wet = spec.wet, air = 0;
-      if (opts?.at && locate) {
-        const p = placed(opts.at, spec.wet);
+      const hasAt = !!(opts?.at && locate);
+      if (hasAt) {
+        const p = placed(opts!.at!, spec.wet);
         volume *= p.gain;
         pan = p.pan;
         wet = p.wet;
@@ -382,18 +525,27 @@ export const sfx = {
       }
       if (opts?.ground) air = Math.min(air || 20000, GROUND_DAMP[opts.ground]);
       const v = new Voice(e, e.sfx, volume, pan, wet, air);
+      v.placed = hasAt;
+      v.gentle = gentle;
       RECIPES[name](v, t, rate);
       if (opts?.ground) groundLayer(v, t, opts.ground, GROUND_WEIGHT[name] ?? 1, rate, opts.wet);
       v.seal();
       if (!v.done) {
-        // Oldest first, until the new voice fits the budget of sources.
+        // Evict oldest lowest-priority voices until this voice fits the source budget.
         while (all.length && sources + v.sources > MAX_SOURCES) {
-          const old = all.shift()!;
+          const old = stealFromAll(prio);
+          if (!old) break;
           sources -= old.sources;
-          old.kill();
+          evict(old);
         }
+        voiceMeta.set(v, { name, prio });
         list.push(v);
         all.push(v);
+        if (spec.duck && fastTier < 2) {
+          const [mGain, holdSec, relSec, aGain] = spec.duck;
+          duckBus(e.musicDuck, mGain, holdSec, relSec);
+          if (aGain !== undefined) duckBus(e.ambDuck, aGain, holdSec, relSec);
+        }
       }
     } catch {
       // never let audio break the game
@@ -420,9 +572,16 @@ export const sfx = {
     return !!engine && engine.ctx.state === 'running';
   },
 
-  startAmbience(): void {
+  startAmbience(land = true): void {
     wantAmbience = true;
+    wantAmbienceLand = land;
     syncBeds();
+  },
+
+  /** Switch island wildlife on/off while keeping ocean waves and wind running (e.g. Title vs island). */
+  setAmbienceLand(land: boolean): void {
+    wantAmbienceLand = land;
+    ambience?.setLand(land);
   },
 
   /** Rain on the ambience bed (0..1). */
@@ -435,8 +594,21 @@ export const sfx = {
     syncBeds();
   },
 
+  /** Smoothly fade out gameplay music (e.g. returning to Title or ending a game). */
+  stopMusic(fadeSec = 1.5): void {
+    wantMusic = false;
+    const m = music;
+    music = null;
+    m?.fadeOut(fadeSec);
+  },
+
   dispose(): void {
-    wantAmbience = wantMusic = false;
+    if (suspendTimer !== null) {
+      clearTimeout(suspendTimer);
+      suspendTimer = null;
+    }
+    wantAmbience = wantAmbienceLand = wantMusic = false;
+    fastTier = 0;
     ambience?.destroy();
     music?.destroy();
     ambience = music = null;

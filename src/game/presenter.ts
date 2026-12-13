@@ -128,11 +128,11 @@ export class Presenter {
     else if (this.holds.delete(reason) && this.holds.size === 0) this.nudge();
   }
 
-  /** setTimeout that a quit cancels. */
+  /** setTimeout that a quit cancels, and skips firing while play is paused. */
   private later(fn: () => void, ms: number) {
     const t = setTimeout(() => {
       this.timers.delete(t);
-      if (!this.disposed) fn();
+      if (!this.disposed && !ui().paused) fn();
     }, ms);
     this.timers.add(t);
   }
@@ -228,6 +228,7 @@ export class Presenter {
   private catchUp(on = !!this.host.catchUp) {
     if (ui().catchUp === on) return;
     ui().set({ catchUp: on });
+    sfx.setFastMode(this.speed(), on || !!ui().replay?.ff);
     this.world.animator.speed = animatorSpeed();
   }
 
@@ -730,6 +731,7 @@ export class Presenter {
 
   private async presentEvent(e: GameEvent, next: GameState, events: readonly GameEvent[], at: number) {
     const store = ui();
+    sfx.setFastMode(this.speed(), store.catchUp || !!store.replay?.ff);
     this.talk?.onEvent(e);
     // An expansion's build pays its own price just before it (a venture's cheaper city): those cards have flown already.
     const prev = events[at - 1];
@@ -1344,12 +1346,15 @@ export class Presenter {
     // Each producing landscape gets its own voice (windmill gust, kiln roar, pickaxes, baa…).
     const terrains = voices ? [...new Set(hexes.map((h) => next.board.hexes[h].terrain))] : [];
     const sp = this.speed();
-    terrains.forEach((t, i) => {
-      const name = TERRAIN_SFX[t];
-      // (Each from the first of its tiles that produced, so the sheep are heard where they are.)
-      const at = next.board.hexes[hexes.find((h) => next.board.hexes[h].terrain === t)!];
-      if (name) this.later(() => sfx.play(name, { volume: 0.9, at }), (120 + i * 220) / sp);
-    });
+    sfx.setFastMode(sp, ui().catchUp || !!ui().replay?.ff);
+    if (sp < 2.5 && !ui().catchUp && !ui().replay?.ff) {
+      terrains.forEach((t, i) => {
+        const name = TERRAIN_SFX[t];
+        // (Each from the first of its tiles that produced, so the sheep are heard where they are.)
+        const at = next.board.hexes[hexes.find((h) => next.board.hexes[h].terrain === t)!];
+        if (name) this.later(() => sfx.play(name, { volume: 0.9, at }), (120 + i * 220) / sp);
+      });
+    }
     await this.wait(0.55);
     const flights: Omit<Flight, 'id'>[] = [];
     const duration = 1.55 / sp;

@@ -196,7 +196,7 @@ export class World {
     this.weather.onThunder = (delay, near) => {
       const t = setTimeout(() => {
         this.thunder.delete(t);
-        sfx.play('thunder', { rate: 0.75 + 0.45 * near, volume: 0.5 + 0.7 * near, pan: (Math.random() - 0.5) * 1.2 });
+        sfx.play('thunder', { rate: 0.75 + 0.45 * near, volume: Math.min(0.9, 0.45 + 0.45 * near), pan: (Math.random() - 0.5) * 1.2 });
       }, delay * 1000);
       this.thunder.add(t);
     };
@@ -1312,7 +1312,8 @@ export class World {
             under = true;
             fx.dryValues[hex.id] = dry[hex.id] = 1e6;
             if (!gentle) {
-              view?.breach(hex.x, hex.z);
+              // Throttle outro splash audio to ~7 splashes across the island so 37 hexes don't roar.
+              view?.breach(hex.x, hex.z, i % Math.max(2, Math.ceil(hexes.length / 7)) === 0);
               this.rig.addShake(0.006);
             }
           }
@@ -1424,8 +1425,9 @@ export class World {
           if (!breached && y > -0.3) {
             breached = true;
             fx.dryValues[hex.id] = dry[hex.id] = fx.now.value + 0.8;
-            // (Rushed, a splash for every sixth: nineteen at once would roar.)
-            view.breach(hex.x, hex.z, this.introRush === 1 || i % 6 === 0);
+            // Cap intro splashes to ~8 across large islands (and every 6th when rushed) so the sea stays poised.
+            const splashStride = this.introRush === 1 ? Math.max(2, Math.ceil(order.length / 8)) : 6;
+            view.breach(hex.x, hex.z, i % splashStride === 0);
             // (Nor do nineteen shakes come at once: they add up faster than they die away.)
             if (this.introRush === 1) this.rig.addShake(0.01);
           }

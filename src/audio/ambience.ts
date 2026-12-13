@@ -74,7 +74,15 @@ export class Ambience {
   private readonly surfLp: BiquadFilterNode;
   private readonly windMul: GainNode;
   private night = 0;
+  private storm = 0;
+  private land = false;
   private nextCricket: number;
+  private stopTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Enable or mute island fauna (gulls, songbirds, crickets); sea swells and wind play either way. */
+  setLand(on: boolean) {
+    this.land = on;
+  }
 
   /** The listener's surroundings: eased, so a camera flight is heard as a smooth change. */
   setScene(s: SoundScene) {
@@ -83,8 +91,11 @@ export class Ambience {
     const near = clamp(1 - (s.height - 2) / 34, 0, 1);
     this.surf.gain.setTargetAtTime(0.55 + 0.75 * near, t, 0.6);
     this.surfLp.frequency.setTargetAtTime(2200 + 15000 * near * near, t, 0.6);
-    this.windMul.gain.setTargetAtTime((0.6 + 1.6 * s.wind) * (1 + 1.2 * s.storm) * (0.8 + 0.5 * (1 - near)), t, 1.2);
+    // Cap storm wind multiplier so heavy gusts stay atmospheric rather than roaring over gameplay.
+    const wMul = Math.min(2.6, (0.6 + 1.4 * s.wind) * (1 + 0.9 * s.storm) * (0.8 + 0.4 * (1 - near)));
+    this.windMul.gain.setTargetAtTime(wMul, t, 1.2);
     this.night = s.night;
+    this.storm = s.storm;
   }
 
   /** 0..1 rain intensity; eased so showers fade in and out. */
@@ -100,7 +111,8 @@ export class Ambience {
   private timer: ReturnType<typeof setInterval> | null = null;
   private dead = false;
 
-  constructor(private readonly e: Engine, level = 0.5) {
+  constructor(private readonly e: Engine, level = 0.42, land = true) {
+    this.land = land;
     const ctx = (this.ctx = e.ctx);
     const now = ctx.currentTime;
     this.dry = ctx.createGain();
@@ -136,11 +148,11 @@ export class Ambience {
     wg.gain.setValueAtTime(0.015, now);
     wbp.frequency.setValueAtTime(600, now);
     this.wind = { g: wg, bp: wbp, next: now };
-    // Rain: a hiss of fine drops plus a soft low patter, silent until a shower arrives.
+    // Rain: warm darkened drops plus a soft low patter, silent until a shower arrives.
     this.rainGain = bed.gain(0);
-    bed.noise(now, Infinity, bed.filter('bandpass', 5200, 0.35, this.rainGain), e.pink, 1);
+    bed.noise(now, Infinity, bed.filter('bandpass', 3000, 0.7, this.rainGain), e.pink, 1);
     const patter = bed.gain(0.35, this.rainGain);
-    bed.noise(now, Infinity, bed.filter('lowpass', 900, 0.5, patter), e.brown, 1.1);
+    bed.noise(now, Infinity, bed.filter('lowpass', 850, 0.5, patter), e.brown, 1.1);
 
     this.nextGull = now + rnd(4, 12);
     this.nextBird = now + rnd(2, 7);
@@ -150,14 +162,30 @@ export class Ambience {
   }
 
   private tick() {
+    if (this.dead || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const horizon = now + LOOKAHEAD;
     for (const L of this.layers) {
-      if (L.next < now) L.next = now;
+      if (L.next < now) {
+        // Re-anchor automation points cleanly after a tab pause or CPU stall so ramps never jump.
+        L.body.gain.cancelScheduledValues(now);
+        L.body.gain.setValueAtTime(Math.max(0.02, L.body.gain.value), now);
+        L.lp.frequency.cancelScheduledValues(now);
+        L.lp.frequency.setValueAtTime(Math.max(200, L.lp.frequency.value), now);
+        L.wash.gain.cancelScheduledValues(now);
+        L.wash.gain.setValueAtTime(Math.max(0, L.wash.gain.value), now);
+        L.next = now;
+      }
       while (L.next < horizon) L.next = this.wave(L, L.next);
     }
     const w = this.wind;
-    if (w.next < now) w.next = now;
+    if (w.next < now) {
+      w.g.gain.cancelScheduledValues(now);
+      w.g.gain.setValueAtTime(Math.max(0.005, w.g.gain.value), now);
+      w.bp.frequency.cancelScheduledValues(now);
+      w.bp.frequency.setValueAtTime(Math.max(250, w.bp.frequency.value), now);
+      w.next = now;
+    }
     while (w.next < horizon) {
       const dur = rnd(2.5, 6);
       const gust = Math.random() < 0.15;
@@ -165,12 +193,13 @@ export class Ambience {
       w.bp.frequency.exponentialRampToValueAtTime(gust ? rnd(800, 1200) : rnd(350, 900), w.next + dur);
       w.next += dur;
     }
-    // By day gulls and songbirds; they fall quiet towards night, when the crickets start up.
+    // By day gulls and songbirds; they fall quiet towards night and shelter during rain or storms.
     const day = 1 - this.night;
+    const fairWeather = clamp(1 - Math.max(0, this.rainLevel) * 2.2, 0, 1) * clamp(1 - this.storm * 1.5, 0, 1);
     if (this.nextGull < now) this.nextGull = now + rnd(2, 8);
     while (this.nextGull < horizon) {
-      if (Math.random() < 0.2 + 0.8 * day) {
-        const v = this.event(rnd(0.25, 0.55), rnd(-0.8, 0.8), 0.6);
+      if (this.land && Math.random() < (0.04 + 0.96 * day) * day * fairWeather) {
+        const v = this.event(rnd(0.24, 0.5), rnd(-0.8, 0.8), 0.6);
         gull(v, this.nextGull);
         v.seal();
       }
@@ -178,16 +207,16 @@ export class Ambience {
     }
     if (this.nextBird < now) this.nextBird = now + rnd(1, 5);
     while (this.nextBird < horizon) {
-      if (Math.random() < day * day) {
-        const v = this.event(rnd(0.5, 0.9), rnd(-0.7, 0.7), 0.35);
-        chirp(v, this.nextBird, 3 + Math.floor(Math.random() * 6), rnd(0.06, 0.11));
+      if (this.land && Math.random() < day * day * fairWeather) {
+        const v = this.event(rnd(0.45, 0.82), rnd(-0.7, 0.7), 0.35);
+        chirp(v, this.nextBird, 3 + Math.floor(Math.random() * 6), rnd(0.055, 0.1));
         v.seal();
       }
       this.nextBird += Math.random() < 0.3 ? rnd(0.6, 1.5) : rnd(5, 16);
     }
     if (this.nextCricket < now) this.nextCricket = now + rnd(0.5, 2);
     while (this.nextCricket < horizon) {
-      if (this.night > 0.45 && this.rainLevel < 0.3) {
+      if (this.land && this.night > 0.45 && this.rainLevel < 0.3 && this.storm < 0.3) {
         const v = this.event(rnd(0.05, 0.12) * this.night, rnd(-0.85, 0.85), 0.25);
         cricket(v, this.nextCricket);
         v.seal();
@@ -222,9 +251,24 @@ export class Ambience {
     return v;
   }
 
+  /** Smoothly fade out then destroy so leaving or disposing never clicks. */
+  fadeOut(sec = 1.2) {
+    if (this.dead) return;
+    if (this.timer) (clearInterval(this.timer), (this.timer = null));
+    const now = this.ctx.currentTime;
+    for (const g of [this.dry, this.wet]) {
+      g.gain.cancelScheduledValues(now);
+      g.gain.setValueAtTime(g.gain.value, now);
+      g.gain.linearRampToValueAtTime(0, now + sec);
+    }
+    if (this.stopTimer) clearTimeout(this.stopTimer);
+    this.stopTimer = setTimeout(() => this.destroy(), (sec + 0.08) * 1000);
+  }
+
   destroy() {
     if (this.dead) return;
     this.dead = true;
+    if (this.stopTimer) (clearTimeout(this.stopTimer), (this.stopTimer = null));
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.bed.destroy();

@@ -17,8 +17,9 @@ export function isMuted() {
 /** Apply the current settings (or silence) to the audio buses. */
 export function applyVolume() {
   const s = useUI.getState().settings;
+  // Ambience is grouped with music ("Music and ambience" in Settings), slightly tucked so waves and melody share the bed.
   if (muted) sfx.setVolume(0, 0, 0);
-  else sfx.setVolume(s.sound, s.sound * 0.8, s.music);
+  else sfx.setVolume(s.sound, s.music * 0.85, s.music);
 }
 
 export function setMuted(m: boolean) {
