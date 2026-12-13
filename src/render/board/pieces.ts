@@ -3,11 +3,12 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, attribute, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying } from 'three/tsl';
+import { Fn, attribute, vec2, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, normalWorld, cameraPosition, dot, max, pow, normalize, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying } from 'three/tsl';
 import { batchMatrix } from '../core/batchMatrix';
-import { bumpedNormal, detailFade, vertexAlbedo } from './materials';
+import { bumpedNormal, detailFade, globalSunDir, globalSunTint, vertexAlbedo, weatherWet } from './materials';
 import { WINDOW_LIGHT, lampColor, lampLevelNode } from '../fx/lamps';
-import { SURFACE, hash2, surfaceShade, worldScale } from './surfaces';
+import { SURFACE, hash2, surfacePBR, surfaceShade, worldScale } from './surfaces';
+import { cloudShadeHere } from '../env/clouds';
 import type { PlayerColor } from '../../engine';
 import { MeshBuilder, compose } from './geom';
 import { Noise } from '../util/noise';
@@ -146,35 +147,45 @@ export function pieceMaterial(night: FloatUniform, opts: { bright?: boolean } = 
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.58, metalness: 0 });
   const glow = attribute<'float'>('glow', 'float');
   const sway = attribute<'float'>('sway', 'float');
+  const surfId = attribute<'float'>('surface', 'float');
   const own = batch ? batchMatrix(batch) : null;
-  // Roof courses, masonry and kerb joints, painted in the piece's own space.
-  // (An instance's size worked out once a vertex, not once a pixel.)
-  const shade = surfaceShade(attribute<'float'>('surface', 'float'), positionGeometry, normalGeometry, own ? worldScale.mul(varying(mat3(own).mul(vec3(1, 0, 0)).length())) : worldScale);
-  const albedo = vertexAlbedo().mul(shade);
+  // Roof courses, masonry, kerb joints, planking and sailcloth PBR in each piece's own space.
+  const pbr = surfacePBR(surfId, positionGeometry, normalGeometry, own ? worldScale.mul(varying(mat3(own).mul(vec3(1, 0, 0)).length())) : worldScale);
+  const upWet = weatherWet.mul(smoothstep(0.32, 0.84, normalWorld.y));
+  const albedo = vertexAlbedo().mul(pbr.x).mul(upWet.mul(0.14).oneMinus());
   m.colorNode = vec4(albedo, 1);
-  // Cloth, banners and flowers move in the breeze; weight 0 is rigid. They move with the scene's
-  // one wind (env/wind.ts): quicker and further as it rises under cloud and in a storm, and
-  // stiller in fair weather. (Its travel, not the clock, keeps time: a rising wind speeds them up
-  // without a jump.)
+  m.normalNode = bumpedNormal(pbr.y, 0.007);
+  // Glossy glass windows by day (0.10), per-surface satin roof / rough stone / oiled deck / matte sail, slicker in rain.
+  const isGlass = smoothstep(0.45, 0.75, glow);
+  const baseRough = mix(pbr.z, float(0.1), isGlass);
+  m.roughnessNode = mix(baseRough, float(0.18), upWet.mul(isGlass.oneMinus()));
+  // Cloth, banners and sails move in the breeze (world-pos desynced so neighbouring flags wave independently).
   m.positionNode = Fn(() => {
     const p = positionLocal.toVar();
-    const ph = positionGeometry.x.mul(31).add(positionGeometry.z.mul(17));
+    const worldSeed = dot(floor(positionWorld.xz.mul(3)), vec2(17.3, 29.7));
+    const ph = positionGeometry.x.mul(31).add(positionGeometry.z.mul(17)).add(worldSeed);
     const w = windTravel.mul(1.55);
     const reach = windStrength.mul(0.45).add(0.55);
-    const gust = sin(w.mul(1.7).add(ph)).mul(0.6).add(sin(w.mul(4.3).add(ph.mul(1.9))).mul(0.25));
-    const drift = vec3(gust.mul(sway).mul(0.006).mul(reach), 0, sin(w.mul(2.3).add(ph.mul(0.7))).mul(sway).mul(0.004).mul(reach));
-    // (positionLocal is already the batched instance's: its own drift is turned and sized by it.)
+    const wave = sin(w.mul(1.7).add(ph)).mul(0.6).add(sin(w.mul(4.3).add(ph.mul(1.9))).mul(0.25));
+    const drift = vec3(wave.mul(sway).mul(0.0065).mul(reach), 0, sin(w.mul(2.3).add(ph.mul(0.7))).mul(sway).mul(0.0045).mul(reach));
     p.addAssign(own ? mat3(own).mul(drift) : drift);
     return p;
   })();
   m.emissiveNode = Fn(() => {
-    const flicker = sin(time.mul(7).add(positionGeometry.x.mul(40))).mul(0.08).add(0.92);
+    // Desynced warm hearth candle flicker per building (using quantised world xz so windows never pulse in lockstep).
+    const hSeed = dot(floor(positionWorld.xz.mul(8)), vec2(12.7, 31.1)).add(positionGeometry.x.mul(19));
+    const flicker = sin(time.mul(3.1).add(hSeed)).mul(0.045).add(sin(time.mul(7.3).add(hSeed.mul(1.7))).mul(0.03)).add(0.95);
     const lamp = lampColor(...WINDOW_LIGHT);
-    // (A negative glow is no lamp but a floor of the piece's own colour after dark: a ship's
-    // sail, so the owner's colour still reads at night. None of the base pieces have one.)
     const level = lampLevelNode(night);
     const lit = vec3(lamp.r, lamp.g, lamp.b).mul(glow.max(0)).mul(level).mul(flicker).add(albedo.mul(glow.negate().max(0)).mul(level));
-    return opts.bright === false ? lit : lit.add(brightLight(albedo, night));
+    // Backlit sunlit translucency through canvas sails and swaying banners.
+    const isCloth = smoothstep(6.5, 6.9, surfId).max(smoothstep(0.08, 0.35, sway));
+    const view = normalize(cameraPosition.sub(positionWorld));
+    const sDir = normalize(globalSunDir);
+    const back = pow(max(dot(view, sDir.negate().add(normalWorld.mul(0.35)).normalize()), 0), 2.8);
+    const clothGlow = albedo.mul(globalSunTint).mul(back.mul(0.38).add(0.06)).mul(isCloth).mul(cloudShadeHere);
+    const base = lit.add(clothGlow);
+    return opts.bright === false ? base : base.add(brightLight(albedo, night));
   })();
   return m;
 }
@@ -761,11 +772,11 @@ export function roadMaterial(night: FloatUniform): THREE.MeshStandardNodeMateria
     const average = mix(mix(vc, mix(light, dark, 0.5), 0.5), WEATHERED, 0.17).mul(0.92);
     const c = mix(mix(vc, average, strip), laid, fade);
     // (Vertex colours are stored as square roots of what they render as: see vertexAlbedo.)
-    return vec4(c.mul(c).mul(surfaceShade(surface, positionGeometry, normalGeometry, worldScale)), 1);
+    return vec4(c.mul(c).mul(surfaceShade(surface, positionGeometry, normalGeometry, worldScale)).mul(weatherWet.mul(0.14).oneMinus()), 1);
   })();
   // Raised, rounded stones: a dome inside each, sunk at the joints (clamped non-negative before sqrt).
   m.normalNode = bumpedNormal(stone.max(0).sqrt().mul(0.0028).add(h2.mul(0.0005)).mul(fade), 1);
-  m.roughnessNode = mix(float(0.66), float(0.5), stone.mul(fade));
+  m.roughnessNode = mix(mix(float(0.66), float(0.5), stone.mul(fade)), float(0.16), weatherWet);
   // The longest route (its holder's route that wins the award) shimmers faintly gold, a slow glint
   // running along it, so the award's road can be told on the board (`aGlow` per instance, 0..1).
   const glow = attribute<'float'>('aGlow', 'float');

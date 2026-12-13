@@ -185,9 +185,10 @@ export class ParticleSystem {
       const shape = smoothstep(1.0, smoke ? 0.15 : 0.2, r.add(n.mul(smoke ? 0.38 : 0.6))).mul(smoothstep(1.0, 0.62, r));
       const erode = age.mul(age).mul(smoke ? 0.55 : 0.3);
       const dens = clamp(shape.mul(n.mul(0.5).add(smoke ? 0.78 : 0.7)).sub(erode), 0, 1);
-      // Lit from above, shaded underneath; denser cores read a touch darker.
+      // Lit from above, shaded underneath; young chimney smoke picks up a gentle warm fire-underlit tint at its base.
       const lit = mix(float(smoke ? 0.6 : 0.88), float(smoke ? 1.12 : 1.05), clamp(q.y.mul(0.5).add(0.5).add(n.mul(0.25)), 0, 1)).mul(dens.mul(-0.12).add(1));
-      mat.colorNode = vec4(pc.rgb.mul(lit).mul(light), 1);
+      const underWarm = smoke ? vec3(0.18, 0.08, 0.025).mul(smoothstep(0.32, 0.0, age)).mul(smoothstep(0.2, -0.6, q.y)) : vec3(0, 0, 0);
+      mat.colorNode = vec4(pc.rgb.mul(lit).mul(light).add(underWarm), 1);
       mat.opacityNode = dens.mul(pc.a).mul(soft);
     } else if (style === 'droplet') {
       // A bright, sunlit bead of water with a soft rim.
@@ -256,9 +257,11 @@ export class ParticleSystem {
       const k = Math.exp(-p.drag * dt);
       p.vx *= k; p.vy = p.vy * k - p.gravity * dt; p.vz *= k;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      const t = p.age / p.life;
       if (this.o.wind) {
-        // Carried downwind, faster as a gust passes.
-        const w = windAt(p.x, p.z) * this.o.wind * dt;
+        // Smoke rises vertically out of a chimney first, then bends smoothly into wind shear as it cools and ages.
+        const shear = this.style === 'smoke' ? 0.25 + 0.95 * Math.min(1, t * 1.8) : 1;
+        const w = windAt(p.x, p.z) * this.o.wind * shear * dt;
         p.x += WIND.x * w; p.z += WIND.y * w;
       }
       if (p.y < p.floor && p.vy < 0) {
@@ -267,7 +270,6 @@ export class ParticleSystem {
         continue;
       }
       p.rot += p.spin * dt;
-      const t = p.age / p.life;
       const size = p.size * (1 + (p.grow - 1) * t);
       const fade = Math.min(1, t / Math.max(0.001, p.fadeIn)) * (1 - smooth(Math.max(0, (t - 0.55) / 0.45)));
       centers[n * 4] = p.x; centers[n * 4 + 1] = p.y; centers[n * 4 + 2] = p.z; centers[n * 4 + 3] = size;

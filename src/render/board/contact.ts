@@ -8,54 +8,56 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { float, texture, vec2 } from 'three/tsl';
-
-const SIZE = 512;
+import { float, renderGroup, texture, uniform, vec2 } from 'three/tsl';
+import { frameState } from '../util/frame';
 
 type TexNode = ReturnType<typeof texture>;
 
 /**
- * The texture node every material samples the contact map through. One for all maps: a new
- * board's map takes it over, so materials made for an earlier board (kept for the next, rather
- * than rebuilt) read the current one.
+ * The texture node and world extent every material samples the contact map through. Shared across
+ * boards so cached materials automatically pick up larger archipelagos and Ultra 1024² maps
+ * without recompiling shaders.
  */
 let sharedNode: TexNode | null = null;
+const sharedExtent = uniform(7).setGroup(renderGroup);
+const sharedCentre = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup);
 
 /** How many textures the maps take turns with (see make). */
 const RING = 3;
 
 /**
- * The textures every map draws through, in turn: each commit fills the next and hands it to the
- * shared node. They are kept for the session, never disposed. The renderer remembers the texture
- * a material's shader was first built with and uploads it again whenever a new object starts
- * drawing with that material, before it looks at the node's current one: a texture disposed by
- * then would be uploaded once more and never let go of (a megabyte a game, as a piece appears late
- * in it). Writing into one that may still be in a frame on its way is safe: the GPU takes the
- * upload after the frames already sent.
+ * Ring pools keyed by texture resolution (512 normally, 1024 on Ultra). Kept for the session so
+ * textures bound by cached materials are never disposed while referenced.
  */
-const ring: THREE.DataTexture[] = [];
+const rings = new Map<number, THREE.DataTexture[]>();
 let turn = 0;
 
 export class ContactMap {
-  /** Half-width of the covered square (world units), centred on the board. */
-  readonly extent = 7;
+  /** Half-width of the covered square (world units), centred on `(cx, cz)`. */
+  readonly extent: number;
+  readonly cx: number;
+  readonly cz: number;
+  private readonly size: number;
   // RGBA, 8 bits each (A the flood's mark): plenty for soft shade and wear, half the upload of floats.
-  private data = new Uint8Array(SIZE * SIZE * 4);
-  private base = [0, 0, 0].map(() => new Float32Array(SIZE * SIZE));
-  private live = [0, 0, 0].map(() => new Float32Array(SIZE * SIZE));
-  /**
-   * Every sampler shares this node. Each commit gives it the ring's next texture rather than
-   * updating the one on show in place: in-place updates of this texture reach the GPU but are
-   * intermittently never seen by the terrain's shader (it keeps sampling stale contents).
-   */
+  private data: Uint8Array;
+  private base: Float32Array[];
+  private live: Float32Array[];
   private node: TexNode;
-  /** This map's texture now on show (the shared node's, unless a newer map has taken over). */
   private current: THREE.Texture;
-  /** Texels changed since the last commit (x0, z0, x1, z1 inclusive), and where the live layer has anything. */
   private dirty: number[] | null = null;
   private liveBox: number[] | null = null;
 
-  constructor() {
+  constructor(extent = 7, cx = 0, cz = 0) {
+    this.extent = Math.max(7, extent);
+    this.cx = cx;
+    this.cz = cz;
+    // Ultra gets 4× sharper contact AO at zero per-frame GPU cost.
+    this.size = frameState.ultra ? 1024 : 512;
+    this.data = new Uint8Array(this.size * this.size * 4);
+    this.base = [0, 0, 0].map(() => new Float32Array(this.size * this.size));
+    this.live = [0, 0, 0].map(() => new Float32Array(this.size * this.size));
+    sharedExtent.value = this.extent;
+    sharedCentre.value.set(cx, cz);
     this.current = this.make();
     if (sharedNode) sharedNode.value = this.current;
     else sharedNode = texture(this.current);
@@ -69,9 +71,11 @@ export class ContactMap {
   /** The next texture of the ring, filled with the map as it is now. */
   private make() {
     turn = (turn + 1) % RING;
-    let t = ring[turn];
+    let pool = rings.get(this.size);
+    if (!pool) rings.set(this.size, (pool = []));
+    let t = pool[turn];
     if (!t) {
-      t = ring[turn] = new THREE.DataTexture(new Uint8Array(SIZE * SIZE * 4), SIZE, SIZE, THREE.RGBAFormat, THREE.UnsignedByteType);
+      t = pool[turn] = new THREE.DataTexture(new Uint8Array(this.size * this.size * 4), this.size, this.size, THREE.RGBAFormat, THREE.UnsignedByteType);
       t.magFilter = THREE.LinearFilter;
       t.minFilter = THREE.LinearFilter;
       t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
@@ -83,7 +87,7 @@ export class ContactMap {
 
   /** Occlusion, wear and canopy at a world xz position (0..1 each). */
   sample(xz: Node<'vec2'>): Node<'vec3'> {
-    const s = this.node.sample(xz.div(this.extent * 2).add(vec2(0.5, 0.5))) as unknown as Node<'vec4'>;
+    const s = this.node.sample(xz.sub(sharedCentre).div(sharedExtent.mul(2)).add(vec2(0.5, 0.5))) as unknown as Node<'vec4'>;
     return s.xyz;
   }
 
@@ -92,21 +96,17 @@ export class ContactMap {
    * from the last `setFlood`: the coast's wetness after it drains is graded by it.
    */
   flood(xz: Node<'vec2'>): Node<'float'> {
-    return (this.node.sample(xz.div(this.extent * 2).add(vec2(0.5, 0.5))) as unknown as Node<'vec4'>).w;
+    return (this.node.sample(xz.sub(sharedCentre).div(sharedExtent.mul(2)).add(vec2(0.5, 0.5))) as unknown as Node<'vec4'>).w;
   }
 
-  /**
-   * Mark how far up the shore a flood reached, `at(x, z)` (0..1, world units), in the map's
-   * otherwise unused alpha channel (see flood); null clears it. The whole map at once, as a fresh
-   * texture like `commit`'s (a flood comes a few times a game at most).
-   */
   setFlood(at: ((x: number, z: number) => number) | null) {
-    const k = (this.extent * 2) / SIZE;
-    for (let j = 0; j < SIZE; j++) {
-      const z = (j + 0.5) * k - this.extent;
-      for (let i = 0; i < SIZE; i++) {
-        const v = at ? at((i + 0.5) * k - this.extent, z) : 0;
-        this.data[(j * SIZE + i) * 4 + 3] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
+    const S = this.size;
+    const k = (this.extent * 2) / S;
+    for (let j = 0; j < S; j++) {
+      const z = (j + 0.5) * k - this.extent + this.cz;
+      for (let i = 0; i < S; i++) {
+        const v = at ? at((i + 0.5) * k - this.extent + this.cx, z) : 0;
+        this.data[(j * S + i) * 4 + 3] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
       }
     }
     this.current = this.make();
@@ -115,17 +115,19 @@ export class ContactMap {
 
   /** Clear one layer inside a world-space box (x0, z0)..(x1, z1), so what stood there can be splatted afresh. */
   clearBox(layer: 'base' | 'live', x0: number, z0: number, x1: number, z1: number) {
-    const k = SIZE / (this.extent * 2);
-    const i0 = Math.max(0, Math.floor((x0 + this.extent) * k)), i1 = Math.min(SIZE - 1, Math.ceil((x1 + this.extent) * k));
-    const j0 = Math.max(0, Math.floor((z0 + this.extent) * k)), j1 = Math.min(SIZE - 1, Math.ceil((z1 + this.extent) * k));
+    const S = this.size;
+    const k = S / (this.extent * 2);
+    const i0 = Math.max(0, Math.floor((x0 - this.cx + this.extent) * k)), i1 = Math.min(S - 1, Math.ceil((x1 - this.cx + this.extent) * k));
+    const j0 = Math.max(0, Math.floor((z0 - this.cz + this.extent) * k)), j1 = Math.min(S - 1, Math.ceil((z1 - this.cz + this.extent) * k));
     if (i0 > i1 || j0 > j1) return;
-    for (const a of this[layer]) for (let j = j0; j <= j1; j++) a.fill(0, j * SIZE + i0, j * SIZE + i1 + 1);
+    for (const a of this[layer]) for (let j = j0; j <= j1; j++) a.fill(0, j * S + i0, j * S + i1 + 1);
     this.dirty = ContactMap.union(this.dirty, i0, j0, i1, j1);
   }
 
   clear(layer: 'base' | 'live') {
+    const S = this.size;
     for (const a of this[layer]) a.fill(0);
-    if (layer === 'base') this.dirty = [0, 0, SIZE - 1, SIZE - 1];
+    if (layer === 'base') this.dirty = [0, 0, S - 1, S - 1];
     else if (this.liveBox) {
       const [x0, z0, x1, z1] = this.liveBox;
       this.dirty = ContactMap.union(this.dirty, x0, z0, x1, z1);
@@ -135,11 +137,12 @@ export class ContactMap {
 
   /** A round blot, full strength inside and soft at the rim, combined by maximum. */
   splat(layer: 'base' | 'live', x: number, z: number, radius: number, ao: number, wear: number, canopy = 0) {
+    const S = this.size;
     const [A, W, K] = this[layer];
-    const k = SIZE / (this.extent * 2);
-    const cx = (x + this.extent) * k, cz = (z + this.extent) * k, r = radius * k;
-    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(SIZE - 1, Math.ceil(cx + r));
-    const z0 = Math.max(0, Math.floor(cz - r)), z1 = Math.min(SIZE - 1, Math.ceil(cz + r));
+    const k = S / (this.extent * 2);
+    const cx = (x - this.cx + this.extent) * k, cz = (z - this.cz + this.extent) * k, r = radius * k;
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(S - 1, Math.ceil(cx + r));
+    const z0 = Math.max(0, Math.floor(cz - r)), z1 = Math.min(S - 1, Math.ceil(cz + r));
     if (x0 > x1 || z0 > z1) return;
     this.dirty = ContactMap.union(this.dirty, x0, z0, x1, z1);
     if (layer === 'live') this.liveBox = ContactMap.union(this.liveBox, x0, z0, x1, z1);
@@ -150,7 +153,7 @@ export class ContactMap {
         // Full strength over the inner part, then a soft edge.
         const e = Math.min(1, Math.max(0, (d - 0.4) / 0.6));
         const f = 1 - e * e * (3 - 2 * e);
-        const o = j * SIZE + i;
+        const o = j * S + i;
         if (ao * f > A[o]) A[o] = ao * f;
         if (wear * f > W[o]) W[o] = wear * f;
         if (canopy * f > K[o]) K[o] = canopy * f;
@@ -158,17 +161,14 @@ export class ContactMap {
     }
   }
 
-  /**
-   * Upload the combined layers (as a fresh texture). Only the texels changed since the last
-   * commit are converted (most of the map is empty, and a new road or house touches a few).
-   */
   commit() {
     if (!this.dirty) return;
+    const S = this.size;
     const [x0, z0, x1, z1] = this.dirty;
     this.dirty = null;
     for (let j = z0; j <= z1; j++) {
       for (let i = x0; i <= x1; i++) {
-        const o = j * SIZE + i;
+        const o = j * S + i;
         for (let c = 0; c < 3; c++) {
           const v = Math.max(this.base[c][o], this.live[c][o]);
           this.data[o * 4 + c] = v >= 1 ? 255 : Math.round(v * 255);
@@ -191,7 +191,11 @@ const TRAIL = 256;
  * little, and it springs back over the following minute.
  */
 export class TrailMap {
-  readonly extent = 7;
+  extent = 7;
+  cx = 0;
+  cz = 0;
+  private extentU = uniform(7).setGroup(renderGroup);
+  private centreU = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup);
   private wear = new Float32Array(TRAIL * TRAIL);
   private bytes = new Uint8Array(TRAIL * TRAIL);
   private node: TexNode;
@@ -209,14 +213,23 @@ export class TrailMap {
     this.node = texture(t);
   }
 
+  /** Frame the trail map around the current island or archipelago without reallocating its texture. */
+  setBounds(extent: number, cx = 0, cz = 0) {
+    this.extent = Math.max(7, extent);
+    this.cx = cx;
+    this.cz = cz;
+    this.extentU.value = this.extent;
+    this.centreU.value.set(cx, cz);
+  }
+
   /** How trodden the ground is at a world xz position (0..1). */
   sample(xz: Node<'vec2'>): Node<'float'> {
-    return (this.node.sample(xz.div(this.extent * 2).add(vec2(0.5, 0.5))) as unknown as Node<'vec4'>).x;
+    return (this.node.sample(xz.sub(this.centreU).div(this.extentU.mul(2)).add(vec2(0.5, 0.5))) as unknown as Node<'vec4'>).x;
   }
 
   /** The same, for the vertex stage (no derivatives there to pick a mip level from). */
   sampleLevel(xz: Node<'vec2'>): Node<'float'> {
-    return (this.node.sample(xz.div(this.extent * 2).add(vec2(0.5, 0.5))).level(float(0)) as unknown as Node<'vec4'>).x;
+    return (this.node.sample(xz.sub(this.centreU).div(this.extentU.mul(2)).add(vec2(0.5, 0.5))).level(float(0)) as unknown as Node<'vec4'>).x;
   }
 
   /** Forget every trail (a new board). */
@@ -230,7 +243,7 @@ export class TrailMap {
   /** Press the ground at (x, z): soft-edged, adding up to fully trodden. */
   stamp(x: number, z: number, radius: number, amount: number) {
     const k = TRAIL / (this.extent * 2);
-    const cx = (x + this.extent) * k, cz = (z + this.extent) * k, r = Math.max(radius * k, 0.75);
+    const cx = (x - this.cx + this.extent) * k, cz = (z - this.cz + this.extent) * k, r = Math.max(radius * k, 0.75);
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(TRAIL - 1, Math.ceil(cx + r));
     const z0 = Math.max(0, Math.floor(cz - r)), z1 = Math.min(TRAIL - 1, Math.ceil(cz + r));
     for (let j = z0; j <= z1; j++) {
@@ -253,7 +266,6 @@ export class TrailMap {
     this.since = 0;
     let any = false;
     for (let o = 0; o < this.wear.length; o++) {
-      // (Untrodden ground, most of it, is already zero in both.)
       if (this.wear[o] === 0) continue;
       const v = this.wear[o] * keep;
       this.wear[o] = v < 0.002 ? 0 : v;

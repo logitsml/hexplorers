@@ -46,16 +46,18 @@ const keep = (pixel: F, period: F) => smoothstep(0.5, 0.18, pixel.div(period));
 /** Hash of two numbers, 0..1. */
 export const hash2 = (a: F, b: F) => fract(sin(a.mul(12.9898).add(b.mul(78.233))).mul(43758.5453));
 
-/** Horizontal courses of height h, each one's lower edge in the shadow of the course above. */
+/** Horizontal courses of height h, returning (albedo shade, stepped bump height). */
 function courses(p: V3, h: number, scale: F, pixel: F) {
   const cy = p.y.div(h);
   const row = floor(cy);
-  const lip = smoothstep(0, 0.28, fract(cy)).mul(0.15).add(0.85);
+  const fy = fract(cy);
+  const lip = smoothstep(0, 0.28, fy).mul(0.15).add(0.85);
   const tile = hash2(row, floor(p.x.add(p.z).div(h * 1.6).add(row.mul(0.5)))).sub(0.5).mul(0.12).add(1);
-  return mix(float(1), lip.mul(tile), keep(pixel, scale.mul(h)));
+  const k = keep(pixel, scale.mul(h));
+  return { shade: mix(float(1), lip.mul(tile), k), bump: fy.mul(k) };
 }
 
-/** Coursed blocks: courses of height h, blocks w long and staggered, darker mortar between. */
+/** Coursed blocks: courses of height h, blocks w long and staggered, darker recessed mortar. */
 function masonry(p: V3, n: V3, h: number, w: number, scale: F, pixel: F) {
   // Walls run along whichever horizontal axis they face across; top faces are laid as flags.
   const top = step(0.7, abs(n.y));
@@ -67,7 +69,77 @@ function masonry(p: V3, n: V3, h: number, w: number, scale: F, pixel: F) {
   const fx = fract(cx);
   const block = smoothstep(0, 0.08, fract(cy)).mul(smoothstep(0, 0.05, fx)).mul(smoothstep(1, 0.95, fx));
   const shade = mix(float(0.8), float(1), block).mul(hash2(row, floor(cx)).sub(0.5).mul(0.18).add(1));
-  return mix(float(1), shade, keep(pixel, scale.mul(h)));
+  const k = keep(pixel, scale.mul(h));
+  return { shade: mix(float(1), shade, k), bump: block.mul(k) };
+}
+
+/**
+ * Per-surface PBR channels for a model point `p` with geometry normal `n`:
+ * x = albedo shade multiplier, y = micro-relief bump height (0..1), z = base surface roughness.
+ */
+export function surfacePBR(id: F, p: V3, n: V3, worldUnits: F): V3 {
+  return Fn(() => {
+    const out = vec3(1, 0, 0.72).toVar();
+    const pixel = footprint.toVar();
+    const scale = worldUnits.toVar();
+    If(id.lessThan(0.5), () => {
+      out.assign(vec3(1, 0, 0.68));
+    })
+      .ElseIf(id.lessThan(1.5), () => {
+        // Satin fired-clay roof tiles with stepped shingle relief.
+        const c = courses(p, 0.0135, scale, pixel);
+        out.assign(vec3(c.shade, c.bump.mul(0.95), 0.46));
+      })
+      .ElseIf(id.lessThan(2.5), () => {
+        // Dressed ashlar masonry with recessed mortar joints.
+        const m = masonry(p, n, 0.024, 0.042, scale, pixel);
+        out.assign(vec3(m.shade, m.bump.mul(0.9), 0.84));
+      })
+      .ElseIf(id.lessThan(3.5), () => {
+        // Kerb stones a ninth of the road long: thin recessed joints, each stone a slightly different shade.
+        const u = p.x.div(0.0733).add(0.5);
+        const f = fract(u);
+        const joint = smoothstep(0.045, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.012)));
+        const stone = hash2(floor(u), float(3.1)).sub(0.5).mul(0.1).mul(keep(pixel, scale.mul(0.0733))).add(1);
+        out.assign(vec3(stone.mul(joint.mul(0.3).oneMinus()), joint.oneMinus().mul(0.65), 0.82));
+      })
+      .ElseIf(id.lessThan(4.5), () => {
+        const mottle = mx_noise_float(p.mul(45)).mul(0.045).mul(keep(pixel, scale.mul(0.022)));
+        const course = mix(float(1), smoothstep(0, 0.12, fract(p.y.div(0.022))).mul(0.03).add(0.97), keep(pixel, scale.mul(0.022)));
+        const streak = smoothstep(0.35, 0.8, mx_noise_float(vec3(atan(p.z, p.x).mul(7), p.y.mul(9), 0.5))).mul(0.07);
+        const grime = smoothstep(0.075, 0.025, p.y).mul(0.14);
+        out.assign(vec3(mottle.add(1).mul(course).mul(float(1).sub(streak).sub(grime)), mottle.mul(5), 0.88));
+      })
+      .ElseIf(id.lessThan(5.5), () => {
+        const cell = hash2(floor(atan(p.z, p.x).mul(12 / Math.PI)), floor(p.y.div(0.018)));
+        const mottle = cell.sub(0.5).mul(0.2).mul(keep(pixel, scale.mul(0.035)))
+          .add(mx_noise_float(p.mul(38)).mul(0.1))
+          .add(mx_noise_float(p.mul(110)).mul(0.05).mul(keep(pixel, scale.mul(0.009))));
+        const above = p.y.sub(0.034);
+        const width = above.max(0).mul(0.55).add(0.012);
+        const plume = smoothstep(width, width.mul(0.3), abs(p.x)).mul(smoothstep(0.02, 0.045, p.z)).mul(smoothstep(0.085, 0.045, p.y)).mul(smoothstep(0.03, 0.04, p.y));
+        const chimney = smoothstep(0.115, 0.138, p.y);
+        const soot = max(plume, chimney.mul(0.8)).mul(mx_noise_float(p.mul(60)).mul(0.3).add(0.85)).clamp(0, 1);
+        out.assign(vec3(mottle.add(1).mul(mix(float(1), float(0.16), soot)), mottle.mul(2.5), mix(float(0.86), float(0.95), soot)));
+      })
+      .ElseIf(id.lessThan(6.5), () => {
+        // Strakes along the hull; oiled deck planks on top.
+        const top = step(0.7, abs(n.y));
+        const across = mix(p.y.div(0.05), p.z.div(0.07), top);
+        const f = fract(across);
+        const seam = smoothstep(0.08, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.012)));
+        const board = hash2(floor(across), top).sub(0.5).mul(0.14).mul(keep(pixel, scale.mul(0.05))).add(1);
+        out.assign(vec3(board.mul(seam.mul(0.35).oneMinus()), seam.oneMinus().mul(0.7), 0.56));
+      })
+      .ElseIf(id.lessThan(7.5), () => {
+        // Woven canvas sailcloth panels, matte finish.
+        const f = fract(p.x.div(0.11));
+        const seam = smoothstep(0.06, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.02)));
+        const weather = mx_noise_float(p.mul(7)).mul(0.05);
+        out.assign(vec3(seam.mul(0.12).oneMinus().mul(weather.add(1)), seam.mul(0.45), 0.92));
+      });
+    return out;
+  })() as unknown as V3;
 }
 
 /**
@@ -75,69 +147,7 @@ function masonry(p: V3, n: V3, h: number, w: number, scale: F, pixel: F) {
  * `scale` converts the model's units to world units, for filtering.
  */
 export function surfaceShade(id: F, p: V3, n: V3, worldUnits: F): F {
-  return Fn(() => {
-    const s = float(1).toVar();
-    const pixel = footprint.toVar();
-    const scale = worldUnits.toVar();
-    If(id.lessThan(0.5), () => {
-      s.assign(1);
-    })
-      .ElseIf(id.lessThan(1.5), () => {
-        s.assign(courses(p, 0.0135, scale, pixel));
-      })
-      .ElseIf(id.lessThan(2.5), () => {
-        s.assign(masonry(p, n, 0.024, 0.042, scale, pixel));
-      })
-      .ElseIf(id.lessThan(3.5), () => {
-        // Kerb stones a ninth of the road long: thin joints, each stone a slightly different shade.
-        const u = p.x.div(0.0733).add(0.5);
-        const f = fract(u);
-        const joint = smoothstep(0.045, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.012)));
-        const stone = hash2(floor(u), float(3.1)).sub(0.5).mul(0.1).mul(keep(pixel, scale.mul(0.0733))).add(1);
-        s.assign(stone.mul(joint.mul(0.3).oneMinus()));
-      })
-      .ElseIf(id.lessThan(4.5), () => {
-        const mottle = mx_noise_float(p.mul(45)).mul(0.045).mul(keep(pixel, scale.mul(0.022)));
-        const course = mix(float(1), smoothstep(0, 0.12, fract(p.y.div(0.022))).mul(0.03).add(0.97), keep(pixel, scale.mul(0.022)));
-        // Rain streaks running down from the band and the cap, and grime splashed at the foot.
-        const streak = smoothstep(0.35, 0.8, mx_noise_float(vec3(atan(p.z, p.x).mul(7), p.y.mul(9), 0.5))).mul(0.07);
-        const grime = smoothstep(0.075, 0.025, p.y).mul(0.14);
-        s.assign(mottle.add(1).mul(course).mul(float(1).sub(streak).sub(grime)));
-      })
-      .ElseIf(id.lessThan(5.5), () => {
-        // Brick in patches of different firing (cells about a dozen round the dome), broad
-        // mottling, and finer variation close up.
-        const cell = hash2(floor(atan(p.z, p.x).mul(12 / Math.PI)), floor(p.y.div(0.018)));
-        const mottle = cell.sub(0.5).mul(0.2).mul(keep(pixel, scale.mul(0.035)))
-          .add(mx_noise_float(p.mul(38)).mul(0.1))
-          .add(mx_noise_float(p.mul(110)).mul(0.05).mul(keep(pixel, scale.mul(0.009))));
-        // Soot: a black streak rising from the fire mouth (+z) and widening up the dome, and a
-        // sooty band round the chimney top.
-        const above = p.y.sub(0.034);
-        const width = above.max(0).mul(0.55).add(0.012);
-        const plume = smoothstep(width, width.mul(0.3), abs(p.x)).mul(smoothstep(0.02, 0.045, p.z)).mul(smoothstep(0.085, 0.045, p.y)).mul(smoothstep(0.03, 0.04, p.y));
-        const chimney = smoothstep(0.115, 0.138, p.y);
-        const soot = max(plume, chimney.mul(0.8)).mul(mx_noise_float(p.mul(60)).mul(0.3).add(0.85)).clamp(0, 1);
-        s.assign(mottle.add(1).mul(mix(float(1), float(0.16), soot)));
-      })
-      .ElseIf(id.lessThan(6.5), () => {
-        // Strakes along the hull; boards along the deck.
-        const top = step(0.7, abs(n.y));
-        const across = mix(p.y.div(0.05), p.z.div(0.07), top);
-        const f = fract(across);
-        const seam = smoothstep(0.08, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.012)));
-        const board = hash2(floor(across), top).sub(0.5).mul(0.14).mul(keep(pixel, scale.mul(0.05))).add(1);
-        s.assign(board.mul(seam.mul(0.35).oneMinus()));
-      })
-      .ElseIf(id.lessThan(7.5), () => {
-        // Panels about a ninth of a sail wide, sun-bleached towards the top, stained at the foot.
-        const f = fract(p.x.div(0.11));
-        const seam = smoothstep(0.06, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.02)));
-        const weather = mx_noise_float(p.mul(7)).mul(0.05);
-        s.assign(seam.mul(0.12).oneMinus().mul(weather.add(1)));
-      });
-    return s;
-  })() as unknown as F;
+  return surfacePBR(id, p, n, worldUnits).x;
 }
 
 /** The lighthouse's bands: white and red, every 0.27 model units up the tower. */

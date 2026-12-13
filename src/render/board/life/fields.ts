@@ -31,7 +31,7 @@ import {
 import { CORNER_OFFSETS } from '../../../engine/board';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose } from '../geom';
-import { detailFade, pooled, scarFor, scorch, tilePropMaterial } from '../materials';
+import { bumpedNormal, detailFade, pooled, scarFor, scorch, tilePropMaterial } from '../materials';
 import { SURFACE } from '../surfaces';
 import type { TileInfo } from '../tiles';
 import type { Reserved } from '../decor';
@@ -41,7 +41,8 @@ import { riverAt } from '../riverCourse';
 import { smoothstep as smooth } from '../../util/noise';
 import type { LifeContext, LifeModule } from './common';
 import { release } from '../release';
-import { gust, windAt, windDir, windStrength } from '../../env/wind';
+import { gust, windAt, windDir, windStrength, windTravel } from '../../env/wind';
+import { cloudShadeHere } from '../../env/clouds';
 
 const C = (h: string) => new THREE.Color(h);
 const CROP_H = 0.085;
@@ -316,9 +317,9 @@ export class FieldsLife implements LifeModule {
     m.positionNode = Fn(() => {
       const p = positionLocal.toVar();
       const w = p.xz;
-      // Gusts roll across the crop as waves of bowing ears, with a fine ripple riding on them.
+      // Gusts roll across the crop as waves of bowing ears, with a fine wind-locked ripple riding on them.
       const g = gust(w);
-      const ripple = sin(dot(w, windDir).mul(9).sub(time.mul(3.4))).mul(0.5).add(0.5);
+      const ripple = sin(dot(w, windDir).mul(9).sub(windTravel.mul(3.1))).mul(0.5).add(0.5);
       const n = mx_noise_float(vec3(w.mul(2.2), time.mul(0.35)));
       const sway = g.mul(0.75).add(ripple.mul(g.mul(0.15).add(0.05))).add(n.mul(0.12)).mul(0.014).mul(windStrength).mul(crop);
       const d = length(w.sub(center));
@@ -328,6 +329,15 @@ export class FieldsLife implements LifeModule {
       p.xz.addAssign(windDir.mul(sway));
       p.y.addAssign(riseN);
       return p;
+    })();
+    // Micro-relief normal across plowed furrows, ears and passing gust leans so golden-hour light catches the crop rows.
+    m.normalNode = Fn(() => {
+      const w = positionWorld.xz;
+      const row = fract(dot(w, perp).add(mx_noise_float(vec3(w.mul(3), 4.1)).mul(0.018)).div(0.05));
+      const furrowH = smoothstep(0.32, 0.5, abs(row.sub(0.5))).oneMinus().mul(0.55).mul(detailFade(20));
+      const earH = mx_noise_float(vec3(w.mul(58), 0)).mul(0.32).mul(detailFade(58));
+      const waveH = gust(w).mul(0.35);
+      return bumpedNormal(furrowH.add(earH).add(waveH).mul(crop), 0.0085);
     })();
     m.colorNode = Fn(() => {
       const w = positionWorld.xz;
@@ -369,10 +379,9 @@ export class FieldsLife implements LifeModule {
     })();
     m.emissiveNode = Fn(() => {
       const w = positionWorld.xz;
-      // The wind's sheen and gust flashes are sunlight catching the ears: they fade with the
-      // sun (or the field glows in the dark). The production glow keeps a dimmer night share.
+      // The wind's sheen and gust flashes are sunlight catching the ears, cooled naturally under cloud shadows.
       const sun = smoothstep(0.02, 0.35, luminance(effects.sunTint));
-      const sheen = smoothstep(0.3, 0.95, gust(w)).mul(0.06).mul(sun);
+      const sheen = smoothstep(0.28, 0.92, gust(w)).mul(0.085).mul(sun).mul(cloudShadeHere);
       const glow = gustRing().mul(0.5).mul(sun).add(fx.x.mul(0.18).mul(sun.mul(0.6).add(0.4)));
       return color('#ffc85a').mul(sheen.add(glow)).mul(crop.mul(0.8).add(0.2)).mul(float(1).sub(fx.y.mul(0.8))).mul(scarFor(effects, tile).oneMinus());
     })();
@@ -382,7 +391,8 @@ export class FieldsLife implements LifeModule {
   update(dt: number) {
     for (const m of this.mills) {
       const blighted = this.ctx.effects.get(m.tile.hex.id).y > 0.5;
-      const target = blighted ? 0.05 : m.speed * windAt(m.x, m.z) * 1.1;
+      // Governor caps spin in heavy storm gusts so the sails never dissolve into a blur.
+      const target = blighted ? 0.05 : Math.min(4.2, m.speed * windAt(m.x, m.z) * 1.1);
       m.spin += (target - m.spin) * Math.min(1, dt * 0.7);
       m.boost = Math.max(0, m.boost - dt * 0.9);
       m.angle += (m.spin + m.boost * 7) * dt;

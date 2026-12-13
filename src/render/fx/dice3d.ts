@@ -12,7 +12,7 @@
 
 import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { select, smoothstep, texture, uniform, uv, vec4 } from 'three/tsl';
+import { float, mix, positionWorld, select, smoothstep, texture, uniform, uv, vec4 } from 'three/tsl';
 import type { TileEffects } from '../board/materials';
 import { bumpedNormal, pooled } from '../board/materials';
 import { SEA_LEVEL } from '../board/layout';
@@ -52,9 +52,9 @@ const SKINS = [
   ['#fff4dc', 'red'],
 ] as const;
 
-/** A 3×2 atlas of the six faces: ivory with engraved pips (colour) and their depth (height). */
+/** A 3×2 512px-per-face atlas of the six faces: veined ivory/crimson lacquer with stepped drilled pips. */
 function faceAtlas(pip: string, kind: 'ivory' | 'red' | 'event' = 'ivory') {
-  const S = 256;
+  const S = 512;
   const make = () => {
     const c = document.createElement('canvas');
     c.width = S * 3;
@@ -65,31 +65,67 @@ function faceAtlas(pip: string, kind: 'ivory' | 'red' | 'event' = 'ivory') {
   const cx = col.getContext('2d')!, hx = hgt.getContext('2d')!;
   hx.fillStyle = '#fff';
   hx.fillRect(0, 0, hgt.width, hgt.height);
+  // Deterministic subtle marbling so each face reads like turned bone ivory or hand-poured lacquer.
+  let seed = kind === 'red' ? 913 : kind === 'event' ? 407 : 137;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
   FACES.forEach((f, i) => {
     const ox = (i % 3) * S, oy = Math.floor(i / 3) * S;
-    const g = cx.createRadialGradient(ox + S * 0.4, oy + S * 0.35, S * 0.05, ox + S / 2, oy + S / 2, S * 0.75);
-    g.addColorStop(0, kind === 'red' ? '#c54a3c' : '#f4ecda');
-    g.addColorStop(1, kind === 'red' ? '#84251f' : '#e2d1ad');
+    const g = cx.createRadialGradient(ox + S * 0.38, oy + S * 0.34, S * 0.04, ox + S / 2, oy + S / 2, S * 0.78);
+    g.addColorStop(0, kind === 'red' ? '#cc4d3e' : '#f7f0e0');
+    g.addColorStop(0.75, kind === 'red' ? '#a23228' : '#eadbc0');
+    g.addColorStop(1, kind === 'red' ? '#7c211b' : '#dac6a0');
     cx.fillStyle = g;
     cx.fillRect(ox, oy, S, S);
+    // Soft organic bone-ivory / lacquer marbling strokes clipped to the face cell.
+    cx.save();
+    cx.beginPath();
+    cx.rect(ox, oy, S, S);
+    cx.clip();
+    for (let k = 0; k < 7; k++) {
+      const x0 = ox + rnd() * S, y0 = oy + rnd() * S;
+      const x1 = ox + rnd() * S, y1 = oy + rnd() * S;
+      const mx = ox + rnd() * S, my = oy + rnd() * S;
+      cx.strokeStyle = kind === 'red' ? 'rgba(65, 14, 10, 0.065)' : 'rgba(176, 148, 104, 0.075)';
+      cx.lineWidth = S * (0.012 + rnd() * 0.025);
+      cx.beginPath();
+      cx.moveTo(x0, y0);
+      cx.quadraticCurveTo(mx, my, x1, y1);
+      cx.stroke();
+    }
+    // Delicate inner bevel sheen framing each face.
+    cx.strokeStyle = kind === 'red' ? 'rgba(255, 224, 198, 0.14)' : 'rgba(255, 252, 244, 0.28)';
+    cx.lineWidth = S * 0.018;
+    cx.strokeRect(ox + S * 0.06, oy + S * 0.06, S * 0.88, S * 0.88);
+    cx.restore();
     if (kind === 'event') {
       const face = VALUE_EVENT[f.v - 1];
       paintEvent(cx, face, ox + S * 0.16, oy + S * 0.13, S * 0.68);
-      paintEvent(hx, face, ox + S * 0.16, oy + S * 0.13, S * 0.68, '#222');
+      paintEvent(hx, face, ox + S * 0.16, oy + S * 0.13, S * 0.68, '#1a1a1a');
       return;
     }
     for (const [px, py] of PIPS[f.v]) {
-      const x = ox + px * S, y = oy + py * S, r = S * 0.085;
-      const pg = cx.createRadialGradient(x - r * 0.25, y - r * 0.3, r * 0.1, x, y, r);
+      const x = ox + px * S, y = oy + py * S, r = S * 0.086;
+      // Subtle recessed rim shadow ring around the drilled pip lip.
+      cx.fillStyle = kind === 'red' ? 'rgba(50, 10, 8, 0.25)' : 'rgba(78, 56, 36, 0.22)';
+      cx.beginPath();
+      cx.arc(x, y, r * 1.09, 0, Math.PI * 2);
+      cx.fill();
+      const pg = cx.createRadialGradient(x - r * 0.22, y - r * 0.28, r * 0.08, x, y, r);
       pg.addColorStop(0, pip);
+      pg.addColorStop(0.82, pip);
       pg.addColorStop(1, kind === 'red' ? '#e6c99c' : '#1c0b06');
       cx.fillStyle = pg;
       cx.beginPath();
       cx.arc(x, y, r, 0, Math.PI * 2);
       cx.fill();
-      // Height: a soft-edged hollow, so the pips look drilled into the face.
-      const hg = hx.createRadialGradient(x, y, r * 0.55, x, y, r * 1.12);
+      // Stepped height cup: sharp drilled shoulder descending into a rounded hemispherical hollow.
+      const hg = hx.createRadialGradient(x, y, r * 0.42, x, y, r * 1.12);
       hg.addColorStop(0, '#000');
+      hg.addColorStop(0.68, '#282828');
+      hg.addColorStop(0.92, '#cfcfcf');
       hg.addColorStop(1, '#fff');
       hx.fillStyle = hg;
       hx.beginPath();
@@ -100,7 +136,7 @@ function faceAtlas(pip: string, kind: 'ivory' | 'red' | 'event' = 'ivory') {
   const tex = (c: HTMLCanvasElement, srgb: boolean) => {
     const t = new THREE.CanvasTexture(c);
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
+    t.anisotropy = 8;
     return t;
   };
   return { color: tex(col, true), height: tex(hgt, false) };
@@ -416,9 +452,13 @@ export class Dice3D {
     const event = skin.equal(2);
     // (The red skin's pips are drilled as the ivory ones are: one height for them, one for the event's faces.)
     const depth = select(event, texture(skins[2].height, at).r, texture(skins[0].height, at).r);
-    const m = pooled(effects, 'dice', () => new THREE.MeshPhysicalNodeMaterial({ roughness: 0.3, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.12 }));
-    m.colorNode = vec4(albedo, 1);
-    m.normalNode = bumpedNormal(depth, 0.035);
+    const m = pooled(effects, 'dice', () => new THREE.MeshPhysicalNodeMaterial({ roughness: 0.22, metalness: 0, clearcoat: 0.85, clearcoatRoughness: 0.09, envMapIntensity: 2.6 }));
+    // Wet-sea glaze near & below the waterline, contrasting glossy lacquered ivory with matte drilled pips.
+    const seaWet = smoothstep(SEA_LEVEL + 0.09, SEA_LEVEL + 0.01, positionWorld.y);
+    m.colorNode = vec4(albedo.mul(seaWet.mul(0.08).oneMinus()), 1);
+    m.normalNode = bumpedNormal(depth, 0.042);
+    const pipFaceRough = mix(float(0.68), float(0.19), smoothstep(0.35, 0.86, depth));
+    m.roughnessNode = mix(pipFaceRough, float(0.06), seaWet);
     // The pips light up as the dice come to rest; at night the dice keep a faint glow of their
     // own so they still read. The event keeps its track ink through the flare.
     const inkGlow = select(event, albedo.mul(0.55), this.glowColor);

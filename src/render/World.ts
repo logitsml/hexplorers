@@ -23,7 +23,7 @@ import { sfx } from '../audio/sfx';
 import { DETAIL_LAYER, HEX_APOTHEM, buildSdfField, type SdfField, SEA_LEVEL } from './board/layout';
 import { TileSet, terrainRings } from './board/tiles';
 import { TerrainPool } from './board/terrainPool';
-import { TileEffects } from './board/materials';
+import { TileEffects, globalSunDir, globalSunTint, skyReflTint, weatherWet } from './board/materials';
 import { Decor, pieceAnchors, type Reserved } from './board/decor';
 import { ParticleSystem, SpriteTextures, waterBurst } from './fx/particles';
 import type { LifeContext, LifeModule } from './board/life/common';
@@ -571,9 +571,11 @@ export class World {
       this.seagrass?.place(this.sdf);
     }
     this.ocean.bank.value.set(this.islandCentre.x, this.islandCentre.z, this.islandRadius);
-    // A fresh contact map per board (created after the renderer is up; see contact.ts).
+    // Dynamic-extent contact and trail maps covering the full archipelago / custom map (1024² on Ultra).
     this.effects.contact.dispose();
-    this.effects.contact = new ContactMap();
+    const mapExtent = Math.max(7, this.islandRadius + 1.6);
+    this.effects.contact = new ContactMap(mapExtent, this.islandCentre.x, this.islandCentre.z);
+    this.effects.trail.setBounds(mapExtent, this.islandCentre.x, this.islandCentre.z);
     this.effects.trail.clear();
     if (this.deferIsland) {
       // The title's board: no island (see deferIsland), and so no surf ringing a coast.
@@ -634,6 +636,18 @@ export class World {
     if (this.ext) (life as LifeModule[]).push(new this.ext.RiversLife(ctx), new this.ext.WellsLife(ctx));
     for (const m of life) reserved.push(...m.plan(this.tiles.tiles));
     this.decor = new Decor(this.tiles, this.effects, this.noise, this.stage.quality.foliage, reserved);
+    // Stamp soft grounding AO under tile landmarks (windmills, kilns, mines) and number discs.
+    for (const t of this.tiles.tiles) {
+      const a = t.shape.features.anchor;
+      if (a) {
+        const ax = t.hex.x + a.x, az = t.hex.z + a.z;
+        this.effects.contact.splat('base', ax, az, 0.28, 0.45, 0.55);
+      }
+      if (t.hex.numbers.length) {
+        this.effects.contact.splat('base', t.hex.x, t.hex.z, 0.24, 0.34, 0);
+      }
+    }
+    this.effects.contact.commit();
     this.boardGroup.add(this.decor.group);
     this.stage.bundles.add(this.decor.group);
     for (const [i, m] of life.entries()) {
@@ -888,6 +902,8 @@ export class World {
     // Weather scales the time-of-day light, so it runs right after it.
     this.weather.update(dt, night);
     this.effects.wet.value = this.weather.wet.value;
+    weatherWet.value = this.weather.wet.value;
+    skyReflTint.value.copy(this.stage.hemi.color);
     this.effects.night.value = night;
     // Bright pieces ease in and out rather than snapping.
     piecesBright.value += ((useBrightPieces() ? 1 : 0) - piecesBright.value) * Math.min(1, dt * 6);
@@ -921,6 +937,9 @@ export class World {
     }
     this.effects.sunDir.value.copy(this.stage.sunDir);
     this.effects.sunTint.value.copy(this.stage.sun.color).multiplyScalar((this.stage.sun.intensity / 3.3) * (1 - night));
+    globalSunDir.value.copy(this.stage.sunDir);
+    const sunTintC = this.effects.sunTint.value;
+    globalSunTint.value.set(sunTintC.r, sunTintC.g, sunTintC.b);
     // The colour of the light on the scene (the sun's and the sky's, more sky under cloud), at
     // unit luminance: smoke, dust and spray are unlit sprites and the sea's body is self-lit,
     // so both take it on to stay in step with the land (golden at sunset, cool at night).

@@ -59,6 +59,7 @@ import {
   atan,
   mod,
   min,
+  reflect,
   renderGroup,
 } from 'three/tsl';
 import { MAX_LAND } from '../../engine/maps/custom';
@@ -66,10 +67,19 @@ import { SEA_LEVEL } from './layout';
 import { WATERLINE } from './terrain';
 import { ContactMap, TrailMap } from './contact';
 import { gust, windFor, windDir, windStrength } from '../env/wind';
-import { rainRings, sinceBreaker } from '../env/surf';
-import { cloudShade } from '../env/clouds';
-import { surfaceShade, worldScale } from './surfaces';
+import { rainRings, sinceBreaker, surfSet, underwaterCaustics } from '../env/surf';
+import { cloudShade, cloudShadeHere } from '../env/clouds';
+import { surfacePBR, worldScale } from './surfaces';
 import { batchMatrix } from '../core/batchMatrix';
+
+/** Global weather wetness (0..1, set by World from Weather.wet) so player pieces and piers glisten in rain too. */
+export const weatherWet = uniform(0).setGroup(renderGroup);
+/** Global sky hemisphere colour for analytical Fresnel reflections on puddles and wet sand. */
+export const skyReflTint = uniform(new THREE.Color(0x9bc0e8)).setGroup(renderGroup);
+/** Global sun direction (renderGroup) so pieces & harbour sails can compute backlit translucency. */
+export const globalSunDir = uniform(new THREE.Vector3(0.4, 0.7, -0.5)).setGroup(renderGroup);
+/** Global sun tint (renderGroup) for backlit sails/flags. */
+export const globalSunTint = uniform(new THREE.Vector3(1, 0.95, 0.85)).setGroup(renderGroup);
 
 /**
  * Tiles a board can have: the 19 of the base game, with room for the larger boards the map editor
@@ -586,14 +596,16 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     });
     return v;
   })();
+  const snowMask = smoothstep(0.82, 0.9, luminance(vertexColor().rgb)).mul(smoothstep(0.6, 0.85, normalWorld.y));
+  const mossMask = rocky.mul(smoothstep(0.55, 0.85, normalWorld.y)).mul(smoothstep(0.45, 0.05, dot(normalWorld, effects.sunDir.normalize()))).mul(smoothstep(0.35, 0.7, rockNoise.w));
+  const puddleRings = rainRings(positionWorld.xz, effects.rain, 26).mul(0.35).mul(detailFade(26));
   m.normalNode = Fn(() => {
     const p = positionWorld;
     const rock = strata.mul(0.005).add(grain.mul(0.007)).add(rockNoise.z.mul(0.012));
     const turf = mx_noise_float(p.mul(28)).mul(0.0022).mul(detailFade(28)).add(mx_noise_float(p.mul(70)).mul(0.0008).mul(detailFade(70)));
     const ground = bumpedNormal(mix(turf, rock, rocky), 1);
-    // Puddles: flat water, ringed by raindrops while it rains.
-    const rings = rainRings(p.xz, effects.rain, 26).mul(0.35).mul(detailFade(26));
-    const water = transformNormalToView(normalize(vec3(rings.x.negate().add(ripples.x), 1, rings.y.negate().add(ripples.y))));
+    // Puddles: flat water, ringed by double-crest raindrops while it rains.
+    const water = transformNormalToView(normalize(vec3(puddleRings.x.negate().add(ripples.x), 1, puddleRings.y.negate().add(ripples.y))));
     return normalize(mix(ground, water, max(pool.x, standing)));
   })();
   // Fresh out of the sea the ground streams wet, then dries in patches over a few seconds
@@ -622,9 +634,9 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     // Moss settles on rock that faces up but away from the sun (damp, shaded ledges), and
     // gravel collects on the moderately steep ground at the foot of crags.
     const sunward = dot(normalWorld, effects.sunDir.normalize());
-    const mossN = rockNoise.w;
-    const moss = rocky.mul(smoothstep(0.55, 0.85, normalWorld.y)).mul(smoothstep(0.45, 0.05, sunward)).mul(smoothstep(0.35, 0.7, mossN));
-    c.assign(mix(c, vec3(0.03, 0.05, 0.012), moss.mul(0.55)));
+    c.assign(mix(c, vec3(0.03, 0.05, 0.012), mossMask.mul(0.55)));
+    // Alpine snow shadow tint: cool glacial blue in shaded hollows so peaks read crisp and sculptural.
+    c.assign(mix(c, c.mul(vec3(0.86, 0.93, 1.06)), snowMask.mul(smoothstep(0.32, -0.1, sunward)).mul(0.55)));
     const gravel = rocky.mul(smoothstep(0.5, 0.7, normalWorld.y)).mul(smoothstep(0.92, 0.75, normalWorld.y));
     const fade60 = detailFade(60).toVar();
     const pebbles = float(0).toVar();
@@ -653,15 +665,18 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     c.assign(c.mul(contact.x.mul(0.5).oneMinus()));
     // Ore veins: thin blue-silver seams threading through the mountain rock.
     c.assign(mix(c, vec3(0.17, 0.2, 0.25), oreVein.mul(0.6)));
-    // Wildflower speckles in meadows (white, yellow, pink, violet).
+    // Wildflower speckles in meadows (white, yellow, pink, violet) — skipped outside meadows.
     const meadow = attribute<'float'>('meadow', 'float');
-    const cell = floor(p.xz.mul(95));
-    const h1 = fract(sin(dot(cell, vec2(12.9898, 78.233))).mul(43758.5453));
-    const h2 = fract(sin(dot(cell, vec2(39.3468, 11.135))).mul(24634.6345));
-    const inCell = fract(p.xz.mul(95)).sub(0.5).length();
-    const dot1 = step(float(1).sub(meadow.mul(0.05)), h1).mul(step(inCell, 0.32)).mul(detailFade(95)).mul(worn.oneMinus());
-    const flower = mix(mix(color('#fff8ec'), color('#ffd84a'), step(0.5, h2)), mix(color('#ff9ec4'), color('#b993ff'), step(0.8, h2)), step(0.7, fract(h2.mul(7.3))));
-    c.assign(mix(c, flower, dot1));
+    const fade95 = detailFade(95).toVar();
+    If(meadow.mul(fade95).greaterThan(0.001), () => {
+      const cell = floor(p.xz.mul(95));
+      const h1 = fract(sin(dot(cell, vec2(12.9898, 78.233))).mul(43758.5453));
+      const h2 = fract(sin(dot(cell, vec2(39.3468, 11.135))).mul(24634.6345));
+      const inCell = fract(p.xz.mul(95)).sub(0.5).length();
+      const dot1 = step(float(1).sub(meadow.mul(0.05)), h1).mul(step(inCell, 0.32)).mul(fade95).mul(worn.oneMinus());
+      const flower = mix(mix(color('#fff8ec'), color('#ffd84a'), step(0.5, h2)), mix(color('#ff9ec4'), color('#b993ff'), step(0.8, h2)), step(0.7, fract(h2.mul(7.3))));
+      c.assign(mix(c, flower, dot1));
+    });
     // Thin seam where two hexes meet (like the joins of a physical board).
     const e = hexEdgeDist(p.xz);
     const seam = smoothstep(0.0, 0.016, e);
@@ -689,8 +704,9 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     // Snow sparkles: a few ice crystals per patch catch the sun, depending on where you look.
     // (Worked out only on snow: elsewhere it would be multiplied by zero.)
     const p = positionWorld;
-    const snow = smoothstep(0.82, 0.9, luminance(vertexColor().rgb)).mul(smoothstep(0.6, 0.85, normalWorld.y));
+    const snow = snowMask;
     const fade240 = detailFade(240).toVar();
+    const fade68 = detailFade(68).toVar();
     const sparkle = vec3(0, 0, 0).toVar();
     // Gold glints, coarser than the snow's so they still catch the eye from the table, and
     // flaring when the field produces.
@@ -712,30 +728,44 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
       const facet = normalize(normalWorld.add(vec3(fract(hc.mul(7.1)).sub(0.5), 0, fract(hc.mul(19.7)).sub(0.5)).mul(1.1)));
       const view = normalize(cameraPosition.sub(p));
       const glint = pow(max(dot(normalize(view.add(effects.sunDir.normalize())), facet), 0), 24);
-      // (Only the middle of each lucky cell, so a nugget is a point, not a lit square.)
       const spot = smoothstep(0.32, 0.12, fract(p.xz.mul(22)).sub(0.5).length());
       sparkle.addAssign(vec3(1, 0.78, 0.36).mul(effects.sunTint).mul(glint.mul(step(0.975, hc)).mul(spot).mul(gold).mul(fade22).mul(fx.x.mul(3).add(1.6))));
     });
-    If(snow.mul(fade240).greaterThan(0), () => {
-      const cell = floor(p.mul(240));
-      const hc = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
-      const facet = normalize(normalWorld.add(vec3(fract(hc.mul(13.7)).sub(0.5), 0, fract(hc.mul(29.3)).sub(0.5)).mul(0.6)));
+    // Dual-scale alpine snow sparkle (medium 68 visible at table view + fine 240 up close), gated by cloudShade.
+    If(snow.mul(fade68).greaterThan(0), () => {
       const view = normalize(cameraPosition.sub(p));
-      const glint = pow(max(dot(normalize(view.add(effects.sunDir.normalize())), facet), 0), 120);
-      sparkle.addAssign(effects.sunTint.mul(glint.mul(step(0.93, hc)).mul(snow).mul(fade240).mul(3)));
+      const H = normalize(view.add(effects.sunDir.normalize()));
+      const cM = floor(p.mul(68));
+      const hM = fract(sin(dot(cM, vec3(31.7, 57.3, 19.1))).mul(43758.5453));
+      const fM = normalize(normalWorld.add(vec3(fract(hM.mul(11.3)).sub(0.5), 0, fract(hM.mul(23.7)).sub(0.5)).mul(0.85)));
+      const gM = pow(max(dot(H, fM), 0), 42).mul(step(0.96, hM)).mul(fade68).mul(1.6);
+      const cF = floor(p.mul(240));
+      const hF = fract(sin(dot(cF, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
+      const fF = normalize(normalWorld.add(vec3(fract(hF.mul(13.7)).sub(0.5), 0, fract(hF.mul(29.3)).sub(0.5)).mul(0.6)));
+      const gF = pow(max(dot(H, fF), 0), 120).mul(step(0.93, hF)).mul(fade240).mul(3.0);
+      sparkle.addAssign(vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b).mul(vec3(0.94, 0.97, 1.04)).mul(gM.add(gF)).mul(snow).mul(cloudShadeHere));
+    });
+    // Analytical Fresnel sky mirror reflection + sun glint on rainwater puddles (0ms in dry weather).
+    const puddleMirror = vec3(0, 0, 0).toVar();
+    If(effects.puddles.greaterThanEqual(0.01), () => {
+      const view = normalize(cameraPosition.sub(p));
+      const pN = normalize(vec3(puddleRings.x.negate(), 1, puddleRings.y.negate()));
+      const ndv = max(dot(pN, view), 0);
+      const fr = float(0.04).add(float(0.96).mul(pow(float(1).sub(ndv), 4)));
+      const skyMirror = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(mix(float(0.32), float(0.14), effects.night));
+      const rSun = reflect(view.negate(), pN);
+      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 96)).mul(0.65).mul(cloudShadeHere);
+      puddleMirror.assign(skyMirror.add(sunGlint).mul(pool.x).mul(standing.oneMinus()));
     });
     // (No sunflecks on a polluted tile: its canopy is dying or gone.)
     const dapple = sunflecks(effects, vertexColor().rgb.mul(0.9), effects.contact.sample(p.xz).z.mul(pool.x.oneMinus()).mul(scarFor(effects, tile).oneMinus()));
-    // Standing water gives back some of the daylight that goes into it, in its own colour (the
-    // sea's shader scatters light the same way), so a pool reads as water and not as a hole
-    // wherever it isn't mirroring the bright sky.
     const scatter = vertexAlbedo().mul(effects.sunTint).mul(standing.mul(0.3));
-    // (Nothing glints in ash.)
-    return glow.add(hover).add(shimmer).add(sparkle.mul(scarFor(effects, tile).oneMinus())).add(dapple).add(scatter).add(embers(effects, scarFor(effects, tile)));
+    return glow.add(hover).add(shimmer).add(sparkle.mul(scarFor(effects, tile).oneMinus())).add(puddleMirror).add(dapple).add(scatter).add(embers(effects, scarFor(effects, tile)));
   })();
-  // Rain gathers on flat ground: it turns glossier there than on slopes, and puddles are glassy.
-  const wetRough = mix(float(0.6), float(0.22), smoothstep(0.86, 0.98, normalWorld.y));
-  m.roughnessNode = mix(mix(mix(mix(float(0.9), wetRough, wetness), float(0.3), max(oreVein, goldFleck)), float(0.6), soaked.mul(standing.oneMinus())), float(0.04), max(max(pool.x, standing), pool.y.mul(0.5)));
+  // Dry PBR roughness breakup (turf 0.93, trodden 0.85, rock 0.80, moss 0.72, crystalline snow 0.62) + glossy rain/puddles.
+  const dryRough = mix(mix(mix(float(0.93), float(0.8), rocky), float(0.72), mossMask), float(0.62), snowMask);
+  const wetRough = mix(float(0.56), float(0.20), smoothstep(0.86, 0.98, normalWorld.y));
+  m.roughnessNode = mix(mix(mix(mix(dryRough, wetRough, wetness), float(0.28), max(oreVein, goldFleck)), float(0.58), soaked.mul(standing.oneMinus())), float(0.03), max(max(pool.x, standing), pool.y.mul(0.5)));
   m.metalnessNode = oreVein.mul(0.45).add(goldFleck.mul(0.5));
   return m;
 }
@@ -777,16 +807,16 @@ function makeBeachMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
   m.positionNode = risen(effects, tileNode);
   const breaker = breakerAt(effects);
   const p = positionWorld;
-  // How far up the sand each breaker runs, varying along the shore.
-  const reach = mx_noise_float(vec3(p.x.mul(4.3), 1.5, p.z.mul(4.3))).mul(0.5).add(0.5).mul(0.018).add(0.022);
+  // How far up the sand each breaker runs, varying along the shore and surging on wave-group sets.
+  const reach = mx_noise_float(vec3(p.x.mul(4.3), 1.5, p.z.mul(4.3))).mul(0.5).add(0.5).mul(0.018).add(0.022).mul(surfSet(p.xz));
   const runup = breaker.surge.mul(reach).mul(effects.surf).add(SEA_LEVEL + 0.002);
   // Depth of the swash sheet over the sand (0 above the running water).
   const sheetD = runup.sub(p.y).max(0);
   const draining = smoothstep(0.4, 1.1, breaker.since);
   const sheet = smoothstep(0.0, 0.01, sheetD).mul(smoothstep(SEA_LEVEL - 0.03, SEA_LEVEL, p.y)).mul(effects.surf);
-  // Wet where the last breaker reached, drying until the next.
+  // Wet where the last breaker reached (plus rain wetness), drying until the next.
   const mark = smoothstep(reach.add(SEA_LEVEL + 0.008), reach.add(SEA_LEVEL - 0.002), p.y).mul(exp(breaker.since.mul(-0.4)).mul(0.65).add(0.35)).mul(effects.surf);
-  const wet = max(max(mark, sheet), smoothstep(SEA_LEVEL + 0.012, SEA_LEVEL - 0.005, p.y));
+  const wet = max(max(mark, sheet), max(smoothstep(SEA_LEVEL + 0.012, SEA_LEVEL - 0.005, p.y), effects.wet.mul(0.75)));
   const foam = Fn(() => {
     const out = float(0).toVar();
     // The front and rim weights don't depend on Worley noise: skip dual 3D Worley on dry/far sand.
@@ -810,19 +840,40 @@ function makeBeachMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     });
     return out;
   })();
+  // Micro-relief normal for sand grain, foreshore contour ripples, smooth swash film and raised foam lip.
+  const sandGrain = mx_noise_float(p.mul(60)).mul(0.06).mul(detailFade(60)).add(mx_noise_float(p.mul(14)).mul(0.06));
+  const sandRipples = sin(p.y.mul(233).add(mx_noise_float(p.mul(vec3(5, 2, 5))).mul(7))).mul(0.07).mul(detailFade(22));
+  const damp = smoothstep(SEA_LEVEL + 0.045, SEA_LEVEL - 0.01, p.y);
+  m.normalNode = Fn(() => {
+    const sandH = sandGrain.mul(0.0018).add(sandRipples.mul(damp).mul(0.0032)).mul(sheet.oneMinus()).add(foam.mul(0.0045));
+    return bumpedNormal(sandH, 1);
+  })();
   m.colorNode = Fn(() => {
-    const grain = mx_noise_float(p.mul(60)).mul(0.06).mul(detailFade(60)).add(mx_noise_float(p.mul(14)).mul(0.06));
-    const ripples = sin(p.y.mul(233).add(mx_noise_float(p.mul(vec3(5, 2, 5))).mul(7))).mul(0.07).mul(detailFade(22));
-    const damp = smoothstep(SEA_LEVEL + 0.045, SEA_LEVEL - 0.01, p.y);
-    const c = vertexAlbedo().mul(grain.add(1)).mul(ripples.mul(damp).add(1)).toVar();
+    const c = vertexAlbedo().mul(sandGrain.add(1)).mul(sandRipples.mul(damp).add(1)).toVar();
     c.assign(c.mul(wet.mul(0.4).oneMinus()));
     // Under the swash the sand shows through shallow sea water, greener and darker.
     c.assign(mix(c, c.mul(vec3(0.3, 0.45, 0.45)).add(vec3(0.02, 0.15, 0.18)), sheet.mul(0.85)));
     c.assign(mix(c, vec3(0.92, 0.95, 0.96), foam.mul(0.92)));
     return vec4(blight(scorch(c, scarFor(effects, tileNode).mul(0.7)), fx.y), 1);
   })();
-  m.roughnessNode = mix(mix(float(0.95), float(0.22), wet), float(0.05), sheet.mul(foam.oneMinus()));
-  m.emissiveNode = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(foam.mul(luminance(effects.sunTint).mul(0.12).add(0.02))));
+  m.roughnessNode = mix(mix(float(0.95), float(0.18), wet), float(0.04), sheet.mul(foam.oneMinus()));
+  m.emissiveNode = Fn(() => {
+    const base = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(foam.mul(luminance(effects.sunTint).mul(0.12).add(0.02)))).toVar();
+    // Glistening wet-sand Fresnel sky sheen and sun glint where receding waves leave a thin water film.
+    const view = normalize(cameraPosition.sub(p));
+    const ndv = max(dot(normalWorld, view), 0);
+    const fr = float(0.03).add(float(0.97).mul(pow(float(1).sub(ndv), 4)));
+    const film = max(wet.mul(0.55), sheet).mul(foam.oneMinus());
+    const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(film).mul(mix(float(0.28), float(0.1), effects.night));
+    const sunSpec = effects.sunTint.mul(pow(max(dot(reflect(view.negate(), normalWorld), effects.sunDir.normalize()), 0), 64)).mul(film).mul(0.35).mul(cloudShadeHere);
+    base.addAssign(skyGlaze.add(sunSpec));
+    // Underwater caustics continue from the seabed onto submerged shallow beach sand (0ms above water).
+    If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
+      const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
+      base.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.85));
+    });
+    return base;
+  })();
   return m;
 }
 
@@ -926,8 +977,9 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     const p = positionWorld;
     const base = vertexAlbedo().mul(grain.mul(0.16).add(1));
     const c = base.toVar();
-    // Humus: darker and richer, with pale fibrous roots hanging from the turf.
-    c.assign(mix(c, c.mul(vec3(0.55, 0.5, 0.45)), topsoil.mul(0.55)));
+    // Humus + subtle overhang micro-AO right under the grass turf lip, with pale roots hanging down.
+    const lipAO = smoothstep(0.055, 0.0, depth).mul(0.24);
+    c.assign(mix(c, c.mul(vec3(0.55, 0.5, 0.45)), topsoil.mul(0.55)).mul(lipAO.oneMinus()));
     const roots = smoothstep(0.94, 1, sin(p.x.add(p.z).mul(160).add(mx_noise_float(p.mul(9)).mul(8)))).mul(topsoil).mul(smoothstep(0.004, 0.02, depth)).mul(detailFade(160));
     c.assign(mix(c, vec3(0.16, 0.1, 0.05), roots.mul(0.55)));
     // Subsoil mottling, then the stones with their own varied greys.
@@ -938,16 +990,28 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     // Bedded rock: thin dark bedding planes and hairline cracks.
     c.assign(c.mul(float(1).sub(bedLine.mul(0.32)).sub(crack.mul(0.35))));
     const y = p.y.sub(riseFor(effects, tile));
-    // Damp just above the waterline.
+    // Damp just above the waterline, plus rain darkening so cliffs stay visually wet in showers.
     const damp = smoothstep(-0.22, -0.42, y).mul(0.3);
-    const wetC = blight(scorch(c.mul(float(1).sub(damp)).mul(cliffWet.mul(0.38).oneMinus()).mul(soakedFor(effects, tile).mul(0.3).oneMinus()), scarFor(effects, tile).mul(0.6)), fx.y).toVar();
+    const wetC = blight(scorch(c.mul(float(1).sub(damp)).mul(cliffWet.mul(0.38).oneMinus()).mul(effects.wet.mul(0.22).oneMinus()).mul(soakedFor(effects, tile).mul(0.3).oneMinus()), scarFor(effects, tile).mul(0.6)), fx.y).toVar();
     wetC.assign(mix(wetC, vec3(0.94, 0.97, 0.98), splash.mul(0.95)));
     return vec4(wetC, 1);
   })();
-  m.roughnessNode = mix(mix(float(0.95), float(0.5), effects.wet), float(0.32), max(smoothstep(-0.3, -0.42, positionWorld.y.sub(riseFor(effects, tile))), cliffWet));
-  // The sides light up with the tile when it produces.
-  // White water scatters skylight, so it stays bright on a cliff in shade.
-  m.emissiveNode = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(splash.mul(luminance(effects.sunTint).mul(0.12).add(0.02))));
+  const wetFace = max(smoothstep(-0.3, -0.42, positionWorld.y.sub(riseFor(effects, tile))), cliffWet);
+  m.roughnessNode = mix(mix(float(0.95), float(0.42), effects.wet), float(0.14), wetFace);
+  // The sides light up with the tile when it produces, catch wet-cliff Fresnel sheen, and pick up
+  // underwater caustics below sea level.
+  m.emissiveNode = Fn(() => {
+    const p = positionWorld;
+    const out = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(splash.mul(luminance(effects.sunTint).mul(0.12).add(0.02)))).toVar();
+    const view = normalize(cameraPosition.sub(p));
+    const fr = pow(float(1).sub(max(dot(normalWorld, view), 0)), 4);
+    out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wetFace).mul(splash.oneMinus()).mul(0.16));
+    If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
+      const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
+      out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.75));
+    });
+    return out;
+  })();
   return m;
 }
 
@@ -1068,16 +1132,28 @@ function makeFoliageMaterial(effects: TileEffects, o: FoliageOptions): THREE.Mes
     return vec4(blight(burnt.mul(micro).mul(vertexTint()), fx.y), 1);
   })();
 
+  // On trees, separate woody trunks/bark from waxy leaves so trunks stay rough matte bark
+  // and never glow green under backlit translucency, while leaves turn slick in rain.
+  const leafMask = o.tree
+    ? smoothstep(0.005, 0.055, vertexColor().g.sub(vertexColor().r.mul(0.85))).max(smoothstep(0.025, 0.075, positionGeometry.xz.length()))
+    : float(1);
+  if (o.tree) {
+    m.roughnessNode = mix(float(0.94), mix(float(0.64), float(0.24), effects.wet), leafMask);
+  } else {
+    m.roughnessNode = mix(float(o.roughness ?? 0.8), float(0.34), effects.wet);
+  }
   const tr = o.translucency ?? 0;
   m.emissiveNode = Fn(() => {
     const view = normalize(cameraPosition.sub(positionWorld));
-    // Trembling leaves catch the light behind them unevenly, so a backlit canopy glitters.
+    // Trembling leaves catch the light behind them unevenly; normal-distorted Barré-Brisebois SSS
+    // modulated by cloudShade so passing clouds cool canopy glow naturally.
     const flicker = o.tree ? tremble.mul(0.18).add(1) : float(1);
-    const back = pow(max(dot(view, effects.sunDir.negate()), 0), 3).mul(tr).mul(flicker);
+    const backDir = normalize(effects.sunDir.negate().add(normalWorld.mul(0.45)));
+    const back = pow(max(dot(view, backDir), 0), 3).mul(tr).mul(flicker);
     const wrap = max(dot(normalWorld, effects.sunDir).mul(-0.5).add(0.5), 0).mul(tr * 0.35);
     let c: Vec3Node = vertexColor().rgb;
     if (o.instanceColor) c = c.mul(attribute<'vec3'>('aColor', 'vec3'));
-    const sss = c.mul(vec3(1.1, 1.25, 0.6)).mul(back.add(wrap)).mul(effects.sunTint);
+    const sss = c.mul(vec3(1.1, 1.25, 0.6)).mul(back.add(wrap)).mul(leafMask).mul(effects.sunTint).mul(cloudShadeHere);
     const pulse = sin(effects.now.mul(5)).mul(0.25).add(0.75);
     const glow = GOLD.mul(glowLight(effects)).mul(fx.x.mul(0.22).mul(pulse));
     const dapple = o.dapple ? sunflecks(effects, c.mul(0.8), effects.contact.sample(positionWorld.xz).z) : vec3(0, 0, 0);
@@ -1135,11 +1211,14 @@ function makePropMaterial(effects: TileEffects, opts: PropOptions, asInstance = 
     const left = smoothstep(1, 0.8, scarFor(effects, tile));
     m.positionNode = (m.positionNode as Node<'vec3'>).add(vec3(0, positionGeometry.y.mul(left.sub(1)).div(attribute<'float'>('aRiseScale', 'float')), 0));
   }
-  // Optional surface patterns (planks, sailcloth...) from the geometry's surface ids, as on the tile
-  // props (at the part's own size: see tilePropInstancedMaterial).
+  // Optional surface PBR (albedo shade, micro-relief bump, per-surface roughness) + upward-facing rain wetness.
   const size = asInstance ? worldScale.mul(attribute<'float'>('aScale', 'float')) : batch ? worldScale.mul(varying(mat3(batchMatrix(batch)).mul(vec3(1, 0, 0)).length() as unknown as FloatNode) as unknown as FloatNode) : worldScale;
-  const albedo = opts.surfaces ? vertexAlbedo().mul(surfaceShade(attribute<'float'>('surface', 'float'), positionGeometry, normalGeometry, size)) : vertexAlbedo();
-  m.colorNode = Fn(() => vec4(blight(soot(albedo, scarFor(effects, tile)), fx.y), 1))();
+  const pbr = opts.surfaces ? surfacePBR(attribute<'float'>('surface', 'float'), positionGeometry, normalGeometry, size) : null;
+  const upWet = effects.wet.mul(smoothstep(0.32, 0.84, normalWorld.y));
+  const albedo = pbr ? vertexAlbedo().mul(pbr.x) : vertexAlbedo();
+  if (pbr) m.normalNode = bumpedNormal(pbr.y, 0.007);
+  m.roughnessNode = mix(pbr ? pbr.z : float(opts.roughness ?? 0.75), float(0.22), upWet);
+  m.colorNode = Fn(() => vec4(blight(soot(albedo.mul(upWet.mul(0.14).oneMinus()), scarFor(effects, tile)), fx.y), 1))();
   m.emissiveNode = Fn(() => {
     const pulse = sin(effects.now.mul(5)).mul(0.25).add(0.75);
     const glow = GOLD.mul(glowLight(effects)).mul(fx.x.mul(0.18).mul(pulse));
@@ -1198,8 +1277,9 @@ function makeRockMaterial(effects: TileEffects, mossy: boolean, shore: boolean) 
     });
     return bumpedNormal(h, 1);
   })();
-  // Shore boulders are washed by the same breakers as the cliffs.
-  const wet = shore ? breakerAt(effects).wet : float(0);
+  // Shore boulders are washed by breakers; all rocks darken and glisten on upward faces in rain.
+  const rainWet = effects.wet.mul(smoothstep(0.25, 0.8, normalWorld.y));
+  const wet = shore ? max(breakerAt(effects).wet, rainWet) : rainWet;
   m.colorNode = Fn(() => {
     const p = positionWorld;
     const base = vertexAlbedo().mul(mx_fractal_noise_float(p.mul(14), 3, 2, 0.5).mul(0.16).mul(detailFade(14)).add(1)).mul(vertexTint()).toVar();
@@ -1207,10 +1287,23 @@ function makeRockMaterial(effects: TileEffects, mossy: boolean, shore: boolean) 
       const up = smoothstep(0.35, 0.85, normalWorld.y.add(mx_noise_float(p.mul(9)).mul(0.35)));
       base.assign(mix(base, vec3(0.028, 0.048, 0.009), up.mul(0.85)));
     }
-    return vec4(blight(soot(base.mul(wet.mul(0.25).oneMinus()), scarFor(effects, tile).mul(0.8)), fx.y), 1);
+    return vec4(blight(soot(base.mul(wet.mul(0.28).oneMinus()), scarFor(effects, tile).mul(0.8)), fx.y), 1);
   })();
-  if (shore) m.roughnessNode = mix(float(0.88), float(0.3), wet);
-  m.emissiveNode = tileGlow(effects, fx, 0.2);
+  m.roughnessNode = mix(float(0.88), float(shore ? 0.16 : 0.34), wet);
+  m.emissiveNode = shore
+    ? Fn(() => {
+        const p = positionWorld;
+        const out = tileGlow(effects, fx, 0.2).toVar();
+        const view = normalize(cameraPosition.sub(p));
+        const fr = pow(float(1).sub(max(dot(normalWorld, view), 0)), 4);
+        out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wet).mul(0.15));
+        If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
+          const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
+          out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.8));
+        });
+        return out;
+      })()
+    : tileGlow(effects, fx, 0.2);
   return m;
 }
 
@@ -1262,11 +1355,14 @@ function makeTilePropMaterial(effects: TileEffects, tile: number | null, opts: T
   const left = smoothstep(1, 0.8, scarFor(effects, tileNode));
   const own = tile === null ? positionLocal.sub(attribute<'vec3'>('aPivot', 'vec3')) : positionLocal;
   m.positionNode = risen(effects, tileNode).sub(own.mul(left.oneMinus()));
-  // Optional surface patterns (whitewash, a sooty kiln...) from the geometry's surface ids, at the
-  // prop's size (an instance's own scale is aScale: the instanced mesh's is the board's).
+  // Optional surface PBR (whitewash, kiln brick, roof, stone) + upward-facing rain wetness.
   const size = tile === null ? worldScale.mul(attribute<'float'>('aScale', 'float')) : worldScale;
-  const albedo = opts.surfaces ? vertexAlbedo().mul(surfaceShade(attribute<'float'>('surface', 'float'), positionGeometry, normalGeometry, size)) : vertexAlbedo();
-  m.colorNode = Fn(() => vec4(blight(soot(albedo, scarFor(effects, tileNode)), fx.y), 1))();
+  const pbr = opts.surfaces ? surfacePBR(attribute<'float'>('surface', 'float'), positionGeometry, normalGeometry, size) : null;
+  const upWet = effects.wet.mul(smoothstep(0.32, 0.84, normalWorld.y));
+  const albedo = pbr ? vertexAlbedo().mul(pbr.x) : vertexAlbedo();
+  if (pbr) m.normalNode = bumpedNormal(pbr.y, 0.007);
+  m.roughnessNode = mix(pbr ? pbr.z : float(opts.roughness ?? 0.8), float(0.22), upWet);
+  m.colorNode = Fn(() => vec4(blight(soot(albedo.mul(upWet.mul(0.14).oneMinus()), scarFor(effects, tileNode)), fx.y), 1))();
   const em = opts.emissive;
   m.emissiveNode = Fn(() => {
     const pulse = sin(effects.now.mul(5)).mul(0.25).add(0.75);

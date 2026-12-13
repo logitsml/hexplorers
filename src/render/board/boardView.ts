@@ -2492,6 +2492,24 @@ export class BoardView {
           drag: 0.15,
           fadeIn: 0.2,
         });
+        // At dusk and night, occasional warm hearth embers drift briefly up out of chimneys.
+        if (piecesNight.value > 0.3 && Math.random() < 0.22) {
+          this.world.particles.sparkle.emit({
+            x: p.x,
+            y: p.y + 0.01,
+            z: p.z,
+            vx: (Math.random() - 0.5) * 0.03,
+            vy: 0.11 + Math.random() * 0.06,
+            vz: (Math.random() - 0.5) * 0.03,
+            life: 0.9 + Math.random() * 0.7,
+            size: 0.012,
+            grow: 0.4,
+            color: '#ffaa44',
+            alpha: 0.85 * piecesNight.value,
+            drag: 0.35,
+            fadeIn: 0.08,
+          });
+        }
       }
     }
     // Robber idles with a slow menacing sway.
