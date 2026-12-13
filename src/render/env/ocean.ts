@@ -53,7 +53,7 @@ import { bumpedNormal, type TileEffects } from '../board/materials';
 import { DETAIL_LAYER, SEA_LEVEL, type SdfField } from '../board/layout';
 import { METRES_PER_UNIT, N as SIM_N, type OceanSim } from './oceanSim';
 import { cloudShadeHere } from './clouds';
-import { rainRings as sharedRainRings, surfPhase, surfSet, surfWarp, underwaterCaustics } from './surf';
+import { rainRings as sharedRainRings, surfPhase, surfSetFromWarp, surfWarp, underwaterCaustics } from './surf';
 import { gust as windGust, windDir } from './wind';
 import { seaDepth, seaSafeUV } from '../util/sceneDepth';
 import { frameState, ultraTier } from '../util/frame';
@@ -90,6 +90,8 @@ interface OceanOptions {
   sim?: OceanSim | null;
   /** The ripple normals' texels, if already built (see oceanDetail.ts). */
   detail?: Uint8Array | null;
+  /** Sky detail uniform (0 during rippled planar mirror render to skip cirrus & sun-march). */
+  skyDetail?: { value: number };
 }
 
 interface SeabedTile {
@@ -337,11 +339,12 @@ export class Ocean {
     // Subtle 3D shoreward shoaling roller lift (steep shoreward face, gentle back) right where surf breaks.
     const surfLift = (p: Node<'vec2'>, s: Node<'float'>, reach: Node<'float'>): Node<'float'> => {
       const band = smoothstep(0.01, 0.14, s).mul(smoothstep(0.95, 0.25, s));
-      const ph = surfPhase(s, surfWarp(p));
+      const warp = surfWarp(p);
+      const ph = surfPhase(s, warp);
       // Asymmetric breaker profile peaked just behind the breaking front at ph = 0.06.
       const crest = smoothstep(0.0, 0.06, ph).mul(smoothstep(0.32, 0.06, ph));
       const under = smoothstep(0.03, 0.16, swellAt(s, reach));
-      return crest.mul(band).mul(this.shoreline).mul(under.oneMinus()).mul(0.022).mul(surfSet(p));
+      return crest.mul(band).mul(this.shoreline).mul(under.oneMinus()).mul(0.022).mul(surfSetFromWarp(warp));
     };
 
     mat.positionNode = Fn(() => {
@@ -457,34 +460,59 @@ export class Ocean {
      * larger cascades with a tiled ripple map for the finest waves, and plainer foam.
      */
     const surface = (low: boolean) => {
-      // Kelvin wake wave slopes (evaluated before worldNormal so V-arms and stern wavelets
-      // physically tilt the water normal and ripple reflections & sun glitter).
-      const wakeSlope = Fn(() => {
+      // Fused Kelvin wake field (slope.xy + foam.z) in a single pass with fast squared-distance
+      // bounding rejection so 98%+ of open ocean pixels skip wake trigonometry & foam lace completely.
+      const wakeField = Fn(() => {
         const slv = vec2(0, 0).toVar();
+        const wake = float(0).toVar();
+        const flowS = float(0).toVar();
+        const flowQ = float(0).toVar();
         If(seaWakesOn.greaterThan(0.5), () => {
           for (let i = 0; i < WAKE_SLOTS; i++) {
             const w = seaWakes.element(i) as unknown as Node<'vec4'>, shape = seaWakeShape.element(i) as unknown as Node<'vec4'>;
             const d = positionWorld.xz.sub(w.xy);
-            const half = shape.y, beam = shape.z;
-            const fwd = vec2(w.z, w.w);
-            const right = vec2(w.w.negate(), w.z);
-            const s = half.sub(d.x.mul(w.z).add(d.y.mul(w.w)));
-            const signedQ = d.y.mul(w.z).sub(d.x.mul(w.w));
-            const q = abs(signedQ);
-            const sideSign = signedQ.greaterThanEqual(0).select(float(1), float(-1));
-            const fade = smoothstep(half.mul(4.8), half.mul(0.5), s).mul(smoothstep(-0.04, 0.06, s));
-            const armDist = q.sub(beam.mul(0.9).add(s.mul(0.35)));
-            const arm = abs(armDist);
-            const armW = beam.mul(0.45).add(s.mul(0.065));
-            const aft = s.sub(half.mul(2));
-            const wash = smoothstep(beam.mul(1.1).add(aft.max(0).mul(0.12)), beam.mul(0.2), q).mul(smoothstep(-0.05, 0.15, aft)).mul(smoothstep(half.mul(5.2), half.mul(0.4), aft));
-            const kWave = sin(armDist.mul(18).sub(time.mul(3.4))).mul(smoothstep(armW.mul(1.7), 0, arm)).mul(fade).mul(shape.x).mul(0.22);
-            const sternWave = sin(s.mul(14).sub(time.mul(3.8))).mul(wash).mul(fade).mul(shape.x).mul(0.14);
-            slv.addAssign(right.mul(sideSign.mul(kWave)).add(fwd.mul(sternWave)));
+            If(shape.x.greaterThan(0.005).and(dot(d, d).lessThan(float(8.5))), () => {
+              const half = shape.y, beam = shape.z;
+              const fwd = vec2(w.z, w.w);
+              const right = vec2(w.w.negate(), w.z);
+              const s = half.sub(d.x.mul(w.z).add(d.y.mul(w.w)));
+              const signedQ = d.y.mul(w.z).sub(d.x.mul(w.w));
+              const q = abs(signedQ);
+              const sideSign = signedQ.greaterThanEqual(0).select(float(1), float(-1));
+              const fade = smoothstep(half.mul(4.8), half.mul(0.5), s).mul(smoothstep(-0.04, 0.06, s));
+              const armDist = q.sub(beam.mul(0.9).add(s.mul(0.35)));
+              const arm = abs(armDist);
+              const armW = beam.mul(0.45).add(s.mul(0.065));
+              const arms = smoothstep(armW, armW.mul(0.1), arm).mul(0.58);
+              const bow = smoothstep(beam.mul(1.15), beam.mul(0.2), q).mul(smoothstep(-0.04, 0.03, s)).mul(smoothstep(0.18, 0.04, s)).mul(0.75);
+              const aft = s.sub(half.mul(2));
+              const wash = smoothstep(beam.mul(1.1).add(aft.max(0).mul(0.12)), beam.mul(0.2), q).mul(smoothstep(-0.05, 0.15, aft)).mul(smoothstep(half.mul(5.2), half.mul(0.4), aft));
+              // Rhythmic oar-dip splashes along both flanks for rowing longships (shape.w > 0.5).
+              const oarZone = smoothstep(half.mul(0.2), half.mul(0.45), s).mul(smoothstep(half.mul(1.8), half.mul(1.5), s)).mul(smoothstep(beam.mul(2.1), beam.mul(1.15), q)).mul(smoothstep(beam.mul(0.55), beam.mul(1.05), q));
+              const oarBeat = sin(s.mul(24).sub(time.mul(5.4))).mul(0.5).add(0.5).pow(3);
+              const oars = oarZone.mul(oarBeat).mul(shape.w).mul(0.85);
+              const here = max(max(arms, wash), max(bow, oars)).mul(fade).mul(shape.x);
+              const stronger = here.greaterThan(wake);
+              flowS.assign(stronger.select(s, flowS));
+              flowQ.assign(stronger.select(arms.greaterThan(wash).select(arm, q), flowQ));
+              wake.assign(max(wake, here));
+              const kWave = sin(armDist.mul(18).sub(time.mul(3.4))).mul(smoothstep(armW.mul(1.7), 0, arm)).mul(fade).mul(shape.x).mul(0.22);
+              const sternWave = sin(s.mul(14).sub(time.mul(3.8))).mul(wash).mul(fade).mul(shape.x).mul(0.14);
+              slv.addAssign(right.mul(sideSign.mul(kWave)).add(fwd.mul(sternWave)));
+            });
           }
         });
-        return slv;
+        const wakeFoam = float(0).toVar();
+        If(wake.greaterThan(0.01), () => {
+          // Foam streaks drawn out along the hull's course, finer across it.
+          const lace = smoothstep(0.15, 0.75, mx_worley_noise_float(vec3(flowS.mul(3.5).sub(time.mul(0.7)), flowQ.mul(30), time.mul(0.3))));
+          const fine = mx_noise_float(vec3(flowS.mul(18).sub(time.mul(1.8)), flowQ.mul(60), time.mul(0.6))).mul(0.5).add(0.5);
+          wakeFoam.assign(wake.mul(lace.mul(0.5).add(fine.mul(0.3)).add(0.2)).min(1));
+        });
+        return vec3(slv.x, slv.y, wakeFoam);
       })();
+      const wakeSlope = wakeField.xy;
+      const wakeFoam = wakeField.z;
 
       // Cat's paws gust level (0.45 in lulls .. 1.3 in gusts) shared by ripples, roughness and glitter.
       let gustLevel: Node<'float'> = float(0.85);
@@ -557,18 +585,9 @@ export class Ocean {
           const fine = texture(this.normalTex, p.mul(1.7).add(vec2(time.mul(0.03), time.mul(-0.027)))).xy.mul(2).sub(1);
           slope = slope.add(fine.mul(amp).mul(0.09).mul(mix(float(1), float(0.3), farFade)));
         } else {
-          // Ultra: rotated high-frequency capillary re-sample of already-bound fft[2].deriv (0 extra samplers!)
-          // for pinpoint diamond wavelets up close, faded out cleanly by farFade.
-          microSlope = Fn(() => {
-            const ms = vec2(0, 0).toVar();
-            If(ultraTier.greaterThan(0.5), () => {
-              const pr = vec2(p.x.mul(0.54).sub(p.y.mul(0.84)), p.x.mul(0.84).add(p.y.mul(0.54)));
-              const muv = uvOf(pr.mul(2.45), 2);
-              const mdv = texture(fft[2].deriv, muv).level(float(0));
-              ms.assign(back(mdv.xy, 2).mul(amp).mul(gustLevel).mul(farFade.oneMinus()).mul(0.45));
-            });
-            return ms;
-          })();
+          // Reuse the already-sampled capillary cascade (slope - broad) for crisp pinpoint diamond
+          // wavelets at zero extra texture reads.
+          microSlope = slope.sub(broad).mul(farFade.oneMinus()).mul(mix(float(0.55), float(0.95), ultraTier));
         }
         const rings = rainRings(p);
         const jx = max(jxx.add(1), 0.15), jz = max(jzz.add(1), 0.15);
@@ -591,14 +610,13 @@ export class Ocean {
               const coarse = mx_noise_float(vec3(p.mul(16), time.mul(0.25))).mul(0.5).add(0.5);
               w.assign(smoothstep(cover.oneMinus().sub(0.12), cover.oneMinus().add(0.12), coarse).mul(smoothstep(0.02, 0.35, cover)));
             } else {
-              // Stretch foam cells along the wind so trailing streaks read as windrows.
+              // Stretch ridge noise along the wind so trailing whitecap foam reads as lacy windrows without 3D Worley cost.
               const along = dot(p, windDir).mul(0.55);
               const across = p.x.mul(windDir.y.negate()).add(p.y.mul(windDir.x)).mul(1.6);
               const wp = vec2(along, across);
-              const cell = mx_worley_noise_vec2(vec3(wp.mul(11), time.mul(0.28)));
-              const walls = smoothstep(0.18, 0.02, cell.y.sub(cell.x));
-              const coarse = mx_noise_float(vec3(wp.mul(14), time.mul(0.22))).mul(0.5).add(0.5);
-              const lace = walls.mul(0.58).add(coarse.mul(0.42));
+              const ridge = float(1).sub(abs(mx_noise_float(vec3(wp.mul(11), time.mul(0.28))))).pow(2.2);
+              const coarse = mx_noise_float(vec3(wp.mul(18), time.mul(0.22))).mul(0.5).add(0.5);
+              const lace = ridge.mul(0.6).add(coarse.mul(0.4));
               w.assign(smoothstep(cover.oneMinus().sub(0.15), cover.oneMinus().add(0.12), lace).mul(smoothstep(0.02, 0.32, cover)));
             }
           });
@@ -638,7 +656,7 @@ export class Ocean {
           // Wave fronts rolling in and breaking, modulated by slow wave-group sets so every 3rd–4th surges higher.
           const bandPhase = surfPhase(s, warp);
           const crest = smoothstep(0.0, 0.05, bandPhase).mul(smoothstep(0.3, 0.07, bandPhase));
-          const bands = crest.mul(smoothstep(0.6, 0.08, s)).mul(lace.mul(0.55).add(fine.mul(0.25)).add(0.25)).mul(surfSet(p));
+          const bands = crest.mul(smoothstep(0.6, 0.08, s)).mul(lace.mul(0.55).add(fine.mul(0.25)).add(0.25)).mul(surfSetFromWarp(warp));
           // Wispy lace drifting away from the coast.
           const trails = lace.mul(fine.mul(0.6).add(0.4)).mul(cover).mul(smoothstep(0.8, 0.15, s)).mul(0.55);
           const f = max(surf, max(bands, trails));
@@ -662,14 +680,7 @@ export class Ocean {
         const tint = mix(shallow, mix(mid, deep, smoothstep(0.5, 1.6, optical)), smoothstep(0.05, 0.6, optical));
         const offset = refractShift.mul(depthApprox.oneMinus().mul(0.7).add(0.3)).mul(smoothstep(0.0, 0.08, thickness)).div(swellF.mul(8).add(1));
         const baseUV = seaSafeUV(screenUV.add(offset));
-        const refr = viewportSharedTexture(baseUV).rgb.toVar();
-        // Ultra: jewel-like subtle RGB chromatic refraction dispersion along shallow coastal shelves (uniform branch).
-        If(ultraTier.greaterThan(0.5), () => {
-          const disp = offset.mul(0.16).mul(smoothstep(0.85, 0.18, thickness));
-          const rCh = viewportSharedTexture(seaSafeUV(baseUV.add(disp))).r;
-          const bCh = viewportSharedTexture(seaSafeUV(baseUV.sub(disp))).b;
-          refr.assign(vec3(rCh, refr.g, bCh));
-        });
+        const refr = viewportSharedTexture(baseUV).rgb;
         // True spectral Beer-Lambert transmittance: red absorbs first, then green, leaving crystal-clear
         // feathering at zero beach/rock depth instead of an opaque teal rim.
         const T = exp(vec3(-2.35, -0.74, -0.44).mul(optical));
@@ -734,42 +745,7 @@ export class Ocean {
           const swellCollar = mix(float(1), sin(time.mul(1.5).sub(thickness.mul(18))).mul(0.35).add(0.65), distantStack);
           out.assign(smoothstep(rimLimit, 0.0, ragged).mul(lace.mul(0.5).add(0.5)).mul(swellCollar).mul(facing));
         });
-        const wake = float(0).toVar();
-        const flowS = float(0).toVar();
-        const flowQ = float(0).toVar();
-        If(seaWakesOn.greaterThan(0.5), () => {
-          for (let i = 0; i < WAKE_SLOTS; i++) {
-            const w = seaWakes.element(i) as unknown as Node<'vec4'>, shape = seaWakeShape.element(i) as unknown as Node<'vec4'>;
-            const d = positionWorld.xz.sub(w.xy);
-            const half = shape.y, beam = shape.z;
-            const s = half.sub(d.x.mul(w.z).add(d.y.mul(w.w)));
-            const q = abs(d.y.mul(w.z).sub(d.x.mul(w.w)));
-            const fade = smoothstep(half.mul(4.8), half.mul(0.5), s).mul(smoothstep(-0.04, 0.06, s));
-            const arm = abs(q.sub(beam.mul(0.9).add(s.mul(0.35))));
-            const armW = beam.mul(0.45).add(s.mul(0.065));
-            const arms = smoothstep(armW, armW.mul(0.1), arm).mul(0.58);
-            // Crisp white bow collar right at the prow.
-            const bow = smoothstep(beam.mul(1.15), beam.mul(0.2), q).mul(smoothstep(-0.04, 0.03, s)).mul(smoothstep(0.18, 0.04, s)).mul(0.75);
-            const aft = s.sub(half.mul(2));
-            const wash = smoothstep(beam.mul(1.1).add(aft.max(0).mul(0.12)), beam.mul(0.2), q).mul(smoothstep(-0.05, 0.15, aft)).mul(smoothstep(half.mul(5.2), half.mul(0.4), aft));
-            // Rhythmic oar-dip splashes along both flanks for rowing longships (shape.w > 0.5).
-            const oarZone = smoothstep(half.mul(0.2), half.mul(0.45), s).mul(smoothstep(half.mul(1.8), half.mul(1.5), s)).mul(smoothstep(beam.mul(2.1), beam.mul(1.15), q)).mul(smoothstep(beam.mul(0.55), beam.mul(1.05), q));
-            const oarBeat = sin(s.mul(24).sub(time.mul(5.4))).mul(0.5).add(0.5).pow(3);
-            const oars = oarZone.mul(oarBeat).mul(shape.w).mul(0.85);
-            const here = max(max(arms, wash), max(bow, oars)).mul(fade).mul(shape.x);
-            const stronger = here.greaterThan(wake);
-            flowS.assign(stronger.select(s, flowS));
-            flowQ.assign(stronger.select(arms.greaterThan(wash).select(arm, q), flowQ));
-            wake.assign(max(wake, here));
-          }
-        });
-        If(wake.greaterThan(0.01), () => {
-          // Foam streaks drawn out along the hull's course, finer across it.
-          const lace = smoothstep(0.15, 0.75, mx_worley_noise_float(vec3(flowS.mul(3.5).sub(time.mul(0.7)), flowQ.mul(30), time.mul(0.3))));
-          const fine = mx_noise_float(vec3(flowS.mul(18).sub(time.mul(1.8)), flowQ.mul(60), time.mul(0.6))).mul(0.5).add(0.5);
-          out.assign(max(out, wake.mul(lace.mul(0.5).add(fine.mul(0.3)).add(0.2)).min(1).mul(facing)));
-        });
-        return out;
+        return max(out, wakeFoam.mul(facing));
       })();
 
       // Schlick Fresnel: grazing angles reflect the sky instead of showing the water body.
@@ -911,8 +887,6 @@ export class Ocean {
           const ripOff = vec2(vSlope.x.mul(0.032), vSlope.y.mul(0.088).div(ndv)).mul(contactDamp);
           const rippled = mirror.uvNode!.add(ripOff).clamp(0.002, 0.998);
           mirror.uvNode = rippled;
-          // Distance- and gust-softened mirror mipmaps: crisp close to cliffs/piers, silky far out.
-          mirror.levelNode = farFade.mul(2.4).add(gustNorm.mul(0.65)).mul(contactDamp);
           const mirrorDepth = mirror.getDepthNode();
           mirrorDepth.uvNode = rippled;
           // Smooth sky-to-object silhouette transition removes the 3x bright cyan halo around cliffs & masts.
@@ -931,7 +905,7 @@ export class Ocean {
     const full = surface(false);
     // Use the lighter shore-foam shader on Low for WebGL2 as well as WebGPU.
     this.tiers = { full, low: surface(true) };
-    this.mirror = reflector({ resolutionScale: 0.5, bounces: false, depth: true, generateMipmaps: true });
+    this.mirror = reflector({ resolutionScale: 0.5, bounces: false, depth: true });
     this.mirror.target.rotation.x = -Math.PI / 2;
     this.mirror.target.position.y = SEA_LEVEL;
     this.mirror.target.updateMatrixWorld();
@@ -976,9 +950,12 @@ export class Ocean {
           pe[8] = -jx;
         }
       }
+      const prevDetail = opts.skyDetail?.value ?? 1;
+      if (opts.skyDetail) opts.skyDetail.value = 0;
       try {
         return renderMirror(frame);
       } finally {
+        if (opts.skyDetail) opts.skyDetail.value = prevDetail;
         if (pe) {
           pe[8] = jx;
           pe[9] = jy;

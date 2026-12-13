@@ -3,7 +3,7 @@
 // refracted underwater caustics dance continuously across the seabed, submerged beaches and rocks.
 
 import type { Node } from 'three/webgpu';
-import { Fn, If, float, vec2, vec3, dot, sin, fract, floor, abs, max, pow, smoothstep, sqrt, time, mx_noise_float, mx_worley_noise_vec2 } from 'three/tsl';
+import { Fn, If, float, vec2, vec3, dot, sin, fract, floor, abs, max, pow, smoothstep, sqrt, time, mx_noise_float } from 'three/tsl';
 import { windDir } from './wind';
 import { ultraTier } from '../util/frame';
 import { SEA_LEVEL } from '../board/layout';
@@ -24,8 +24,11 @@ export const surfPhase = (s: Node<'float'>, warp: Node<'float'>) => {
   return fract(shoal.mul(2.15).add(time.mul(SURF_RATE)).add(warp.mul(0.35)));
 };
 
+/** Slow wave-group modulation (0.68..1.0) from an already-computed surfWarp value. */
+export const surfSetFromWarp = (warp: Node<'float'>) => sin(time.mul(0.43).add(warp.mul(1.4))).mul(0.16).add(0.84);
+
 /** Slow wave-group modulation (0.68..1.0) so every 3rd–4th breaker surges higher up beaches and cliffs. */
-export const surfSet = (p: Node<'vec2'>) => sin(time.mul(0.43).add(surfWarp(p).mul(1.4))).mul(0.16).add(0.84);
+export const surfSet = (p: Node<'vec2'>) => surfSetFromWarp(surfWarp(p));
 
 /** Seconds since the last breaker hit the coast at p. */
 export const sinceBreaker = (p: Node<'vec2'>) => fract(surfPhase(float(0), surfWarp(p)).sub(0.05)).div(SURF_RATE);
@@ -60,33 +63,41 @@ export const rainRings = (p: Node<'vec2'>, level: Node<'float'>, density = 9) =>
   })();
 
 /**
- * Refracted Voronoi cell-edge underwater caustics projected along the sun ray by water depth.
- * Adds subtle RGB chromatic dispersion on Ultra. Caller should gate to shallow/submerged pixels.
+ * Refracted cellular underwater caustics projected along the sun ray by water depth.
+ * Built from intersecting warped wave-crest cusps (zero 3D Worley cell loops) so it stays
+ * razor-sharp and virtually free on GPU, with subtle RGB chromatic dispersion on Ultra.
  */
 export const underwaterCaustics = (worldPos: Node<'vec3'>, sunDir: Node<'vec3'>, sunColor: Node<'vec3'>, daylight: Node<'float'>, shade: Node<'float'>) =>
   Fn(() => {
     const depth = max(float(SEA_LEVEL).sub(worldPos.y), 0.05);
     const proj = worldPos.xz.sub(sunDir.xz.div(max(sunDir.y, 0.25)).mul(depth.mul(0.65)));
     const drift = windDir.mul(time.mul(0.14));
-    const web = (q: Node<'vec2'>) => {
-      const c1 = mx_worley_noise_vec2(vec3(q.mul(2.85).add(drift), time.mul(0.45)));
-      const c2 = mx_worley_noise_vec2(vec3(q.mul(4.15).sub(drift.mul(0.8)).add(vec2(3.1, 7.4)), time.mul(0.58)));
-      const e1 = smoothstep(0.24, 0.0, c1.y.sub(c1.x));
-      const e2 = smoothstep(0.22, 0.0, c2.y.sub(c2.x));
-      return pow(e1.mul(0.6).add(e2.mul(0.55)).clamp(0, 1), 2.1);
+    const t1 = time.mul(0.95);
+    const t2 = time.mul(0.74);
+    const primary = (q: Node<'vec2'>) => {
+      const p1 = q.mul(4.2).add(drift.mul(2.4));
+      const w1 = sin(p1.x.add(sin(p1.y.mul(1.18).add(t1)).mul(1.25)).add(t2));
+      const w2 = sin(p1.y.mul(0.96).sub(p1.x.mul(0.54)).add(sin(p1.x.mul(1.24).sub(t1.mul(0.82))).mul(1.2)).sub(t2.mul(1.1)));
+      return pow(float(1).sub(abs(w1.add(w2).mul(0.5))), 3.4);
+    };
+    const fine = (q: Node<'vec2'>) => {
+      const p2 = vec2(q.x.mul(0.72).sub(q.y.mul(0.69)), q.x.mul(0.69).add(q.y.mul(0.72))).mul(6.1).sub(drift.mul(1.9));
+      const w3 = sin(p2.x.add(sin(p2.y.mul(1.12).sub(t2)).mul(1.15)).add(t1.mul(0.9)));
+      return pow(float(1).sub(abs(w3)), 4.0);
     };
     const sunFade = smoothstep(-0.02, 0.22, sunDir.y);
+    const f = fine(proj).mul(0.45);
     const col = vec3(0, 0, 0).toVar();
     If(ultraTier.greaterThan(0.5), () => {
-      // Subtle prismatic RGB dispersion along the refracted sun vector on Ultra.
+      // Subtle prismatic RGB dispersion along the refracted sun vector on Ultra (sharing the fine web).
       const disp = sunDir.xz.mul(0.022).mul(depth.clamp(0.15, 1.2));
-      const r = web(proj.add(disp));
-      const g = web(proj);
-      const b = web(proj.sub(disp));
+      const r = primary(proj.add(disp)).mul(0.72).add(f).clamp(0, 1);
+      const g = primary(proj).mul(0.72).add(f).clamp(0, 1);
+      const b = primary(proj.sub(disp)).mul(0.72).add(f).clamp(0, 1);
       col.assign(vec3(r, g, b));
     }).Else(() => {
-      const v = web(proj);
+      const v = primary(proj).mul(0.72).add(f).clamp(0, 1);
       col.assign(vec3(v, v, v));
     });
-    return col.mul(sunColor).mul(vec3(1.0, 0.98, 0.90)).mul(daylight).mul(sunFade).mul(shade).mul(0.46);
+    return col.mul(sunColor).mul(vec3(1.0, 0.98, 0.90)).mul(daylight).mul(sunFade).mul(shade).mul(0.42);
   })();

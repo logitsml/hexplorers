@@ -356,7 +356,7 @@ export class TimeOfDay {
     const cloud = st.sky.cloudCoverage.value;
     const storm = st.sky.storm.value;
     if (this.envTimer <= 0 && (Math.abs(p - this.lastEnvPhase) > 0.01 || Math.abs(cloud - this.lastEnvCloud) > 0.05 || Math.abs(storm - this.lastEnvStorm) > 0.05)) {
-      this.envTimer = this.rushing ? 0.45 : frameState.ultra ? 0.8 : 1.5;
+      this.envTimer = this.rushing ? 0.45 : 1.5;
       this.lastEnvPhase = p;
       this.lastEnvCloud = cloud;
       this.lastEnvStorm = storm;

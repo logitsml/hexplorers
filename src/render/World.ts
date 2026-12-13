@@ -552,7 +552,7 @@ export class World {
     const tiles = this.deferIsland ? null : TileSet.create(board, this.effects, this.noise, state.options.seed, this.terrainPool);
     tiles?.catch(() => {});
     if (!this.ocean) {
-      this.ocean = new Ocean({ sdf: this.sdf, sunDir: this.stage.sunDir, sun: this.stage.sun, tiles: land, rise: this.effects.rise, sim: this.oceanSim, detail: this.oceanDetail });
+      this.ocean = new Ocean({ sdf: this.sdf, sunDir: this.stage.sunDir, sun: this.stage.sun, tiles: land, rise: this.effects.rise, sim: this.oceanSim, detail: this.oceanDetail, skyDetail: this.stage.sky.detail });
       this.oceanDetail = null;
       this.ocean.setMirror(this.stage.quality.reflections);
       this.seagrass = new Seagrass(this.sdf);
@@ -989,7 +989,7 @@ export class World {
       const shapes = seaWakeShape.array as THREE.Vector4[];
       if (!this.boardView || !this.boardGroup.visible) for (const s of shapes) s.x = 0;
       const any = this.distant.fillSpareWakes(seaWakes.array as THREE.Vector4[], shapes);
-      if (any) seaWakesOn.value = 1;
+      seaWakesOn.value = any ? 1 : 0;
     }
     this.dice.update(dt, this.stage.camera);
     this.diceTotal.update(dt, this.stage.camera);

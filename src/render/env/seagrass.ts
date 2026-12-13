@@ -10,7 +10,7 @@ import { windDir, windStrength } from './wind';
 import { cloudShadeHere } from './clouds';
 import { frameState } from '../util/frame';
 
-const MAX = 1250;
+const MAX = 720;
 
 function bladeGeometry(): THREE.BufferGeometry {
   // A clump of tapered, gently curved ribbons around the origin.
@@ -98,7 +98,7 @@ export class Seagrass {
     const v = new THREE.Vector3();
     const sc = new THREE.Vector3();
     let n = 0;
-    const cap = frameState.ultra ? MAX : frameState.seaLow ? 420 : 900;
+    const cap = Math.min(MAX, frameState.ultra ? MAX : frameState.seaLow ? 360 : 540);
     const R = sdf.extent * 0.95;
     for (let tries = 0; tries < 50000 && n < cap; tries++) {
       const x = (rnd() * 2 - 1) * R, z = (rnd() * 2 - 1) * R;

@@ -158,13 +158,11 @@ export class IslandSky extends THREE.Mesh {
     const H = mix(float(2.2), float(0.72), this.cloudElevation);
     const cloudUV = this.shellUV(direction, H).add(cloudTravel).toVar();
     const base = fbm(cloudUV.mul(1000.0), cloudEvolve).toVar();
-    // Ultra adds two billowed cauliflower octaves (1 - |noise|) that crisp cloud silhouettes.
+    // Ultra adds a crisp billowed cauliflower octave (1 - |noise|) that sculpts cloud silhouettes.
     If(ultraTier.greaterThan(0.5).and(this.detail.greaterThan(0.5)), () => {
       const p5 = cloudUV.mul(16000.0).add(cloudEvolve.mul(4.0));
       const billow5 = float(1.0).sub(abs(noise(p5))).sub(0.55);
-      const p6 = p5.mul(2.05).add(cloudEvolve);
-      const billow6 = float(1.0).sub(abs(noise(p6))).sub(0.55);
-      base.addAssign(billow5.mul(0.11).add(billow6.mul(0.055)));
+      base.addAssign(billow5.mul(0.13));
     });
     const cloudNoise = base.mul(0.7).add(0.5).clamp(0.0, 1.0).toVar();
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5);
@@ -213,207 +211,210 @@ export class IslandSky extends THREE.Mesh {
     })();
 
     const colorNode = Fn(() => {
-      const pi = float(3.141592653589793);
-      const rayleighZenithLength = float(8.4e3);
-      const mieZenithLength = float(1.25e3);
-      const sunAngularDiameterCos = float(0.9999566769464484);
-      const THREE_OVER_SIXTEENPI = float(0.05968310365946075);
-      const ONE_OVER_FOURPI = float(0.07957747154594767);
       const direction = normalize(positionWorld.sub(cameraPosition));
-      const dirY = max(0.0, direction.y);
-      const zenithAngle = acos(dirY);
-      const inverse = float(1.0).div(cos(zenithAngle).add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(180.0).div(pi)), -1.253))));
-      const sR = rayleighZenithLength.mul(inverse);
-      const sM = mieZenithLength.mul(inverse);
-      const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).negate());
-      const cosTheta = dot(direction, vSunDirection);
-      const c = cosTheta.mul(0.5).add(0.5);
-      const rPhase = THREE_OVER_SIXTEENPI.mul(float(1.0).add(pow(c, 2.0)));
-      const betaRTheta = vBetaR.mul(rPhase);
-      const g2 = pow(this.mieDirectionalG, 2.0);
-      const inv = float(1.0).div(pow(float(1.0).sub(float(2.0).mul(this.mieDirectionalG).mul(cosTheta)).add(g2), 1.5));
-      const mPhase = ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).mul(inv);
-      const betaMTheta = vBetaM.mul(mPhase);
-      const Lin = pow(vSunE.mul(add(betaRTheta, betaMTheta).div(add(vBetaR, vBetaM))).mul(sub(1.0, Fex)), vec3(1.5));
-      Lin.mulAssign(mix(vec3(1.0), pow(vSunE.mul(add(betaRTheta, betaMTheta).div(add(vBetaR, vBetaM))).mul(Fex), vec3(1.0 / 2.0)), clamp(pow(sub(1.0, vSunDirection.y), 5.0), 0.0, 1.0)));
-      const L0 = vec3(0.1).mul(Fex);
-      const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(50000.0), 0.0, 1.0).mul(this.showSunDisc);
-      const sundiscColor = min(vSunE.mul(Fex), 80.0).mul(760.0).mul(sundisc);
+      // Pixels below the ocean horizon (covered by water at renderOrder 10) skip Preetham math completely.
+      const texColor = vec3(this.horizonColor.r, this.horizonColor.g, this.horizonColor.b).toVar();
+      If(direction.y.greaterThan(-0.03), () => {
+        const pi = float(3.141592653589793);
+        const rayleighZenithLength = float(8.4e3);
+        const mieZenithLength = float(1.25e3);
+        const sunAngularDiameterCos = float(0.9999566769464484);
+        const THREE_OVER_SIXTEENPI = float(0.05968310365946075);
+        const ONE_OVER_FOURPI = float(0.07957747154594767);
+        const dirY = max(0.0, direction.y);
+        const zenithAngle = acos(dirY);
+        const inverse = float(1.0).div(cos(zenithAngle).add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(180.0).div(pi)), -1.253))));
+        const sR = rayleighZenithLength.mul(inverse);
+        const sM = mieZenithLength.mul(inverse);
+        const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).negate());
+        const cosTheta = dot(direction, vSunDirection);
+        const c = cosTheta.mul(0.5).add(0.5);
+        const rPhase = THREE_OVER_SIXTEENPI.mul(float(1.0).add(pow(c, 2.0)));
+        const betaRTheta = vBetaR.mul(rPhase);
+        const g2 = pow(this.mieDirectionalG, 2.0);
+        const inv = float(1.0).div(pow(float(1.0).sub(float(2.0).mul(this.mieDirectionalG).mul(cosTheta)).add(g2), 1.5));
+        const mPhase = ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).mul(inv);
+        const betaMTheta = vBetaM.mul(mPhase);
+        const Lin = pow(vSunE.mul(add(betaRTheta, betaMTheta).div(add(vBetaR, vBetaM))).mul(sub(1.0, Fex)), vec3(1.5));
+        Lin.mulAssign(mix(vec3(1.0), pow(vSunE.mul(add(betaRTheta, betaMTheta).div(add(vBetaR, vBetaM))).mul(Fex), vec3(1.0 / 2.0)), clamp(pow(sub(1.0, vSunDirection.y), 5.0), 0.0, 1.0)));
+        const L0 = vec3(0.1).mul(Fex);
+        const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(50000.0), 0.0, 1.0).mul(this.showSunDisc);
+        const sundiscColor = min(vSunE.mul(Fex), 80.0).mul(760.0).mul(sundisc);
 
-      // ---- Twilight afterglow, Belt of Venus, and nocturnal sky dome ----
-      // Preetham collapses to near-black below -2.3°; these analytical bands bridge golden hour
-      // through civil/nautical twilight into a deep moonlit indigo sky.
-      const twiBell = smoothstep(-0.27, -0.02, vSunDirection.y).mul(smoothstep(0.16, -0.01, vSunDirection.y));
-      const sunBelow = smoothstep(0.06, -0.14, vSunDirection.y);
-      const twiBand = exp(dirY.negate().mul(mix(float(15.0), float(6.5), sunBelow)));
-      const sunAz = pow(max(cosTheta, 0.0), 2.4).mul(0.75).add(0.25);
-      const afterglowCol = mix(vec3(0.95, 0.34, 0.12), vec3(0.38, 0.13, 0.24), sunBelow);
-      const afterglow = afterglowCol.mul(twiBell).mul(twiBand).mul(sunAz).mul(0.22).mul(this.overcast.mul(0.65).oneMinus());
-      // Belt of Venus (soft rose opposition arch above Earth's slate-blue shadow wedge).
-      const antiSun = pow(max(cosTheta.negate(), 0.0), 2.0);
-      const venusArch = exp(pow(dirY.sub(0.075), 2.0).mul(-240.0)).mul(twiBell).mul(antiSun).mul(this.overcast.mul(0.75).oneMinus());
-      const earthShadow = smoothstep(0.055, 0.005, dirY).mul(twiBell).mul(antiSun).mul(0.32);
-      // Night zenith indigo -> horizon airglow blue + lunar atmospheric Rayleigh scatter.
-      const nightFactor = smoothstep(0.06, -0.18, vSunDirection.y);
-      const nightDome = mix(vec3(0.024, 0.042, 0.078), vec3(0.005, 0.010, 0.024), pow(dirY, 0.55)).mul(nightFactor);
-      const cosMoon = dot(direction, this.moonDirection);
-      const lunarScatter = vec3(0.036, 0.052, 0.095).mul(pow(max(cosMoon, 0.0), 4.0)).mul(this.moonLight).mul(this.overcast.mul(0.5).oneMinus());
+        // ---- Twilight afterglow, Belt of Venus, and nocturnal sky dome ----
+        // Preetham collapses to near-black below -2.3°; these analytical bands bridge golden hour
+        // through civil/nautical twilight into a deep moonlit indigo sky.
+        const twiBell = smoothstep(-0.27, -0.02, vSunDirection.y).mul(smoothstep(0.16, -0.01, vSunDirection.y));
+        const sunBelow = smoothstep(0.06, -0.14, vSunDirection.y);
+        const twiBand = exp(dirY.negate().mul(mix(float(15.0), float(6.5), sunBelow)));
+        const sunAz = pow(max(cosTheta, 0.0), 2.4).mul(0.75).add(0.25);
+        const afterglowCol = mix(vec3(0.95, 0.34, 0.12), vec3(0.38, 0.13, 0.24), sunBelow);
+        const afterglow = afterglowCol.mul(twiBell).mul(twiBand).mul(sunAz).mul(0.22).mul(this.overcast.mul(0.65).oneMinus());
+        // Belt of Venus (soft rose opposition arch above Earth's slate-blue shadow wedge).
+        const antiSun = pow(max(cosTheta.negate(), 0.0), 2.0);
+        const venusArch = exp(pow(dirY.sub(0.075), 2.0).mul(-240.0)).mul(twiBell).mul(antiSun).mul(this.overcast.mul(0.75).oneMinus());
+        const earthShadow = smoothstep(0.055, 0.005, dirY).mul(twiBell).mul(antiSun).mul(0.32);
+        // Night zenith indigo -> horizon airglow blue + lunar atmospheric Rayleigh scatter.
+        const nightFactor = smoothstep(0.06, -0.18, vSunDirection.y);
+        const nightDome = mix(vec3(0.024, 0.042, 0.078), vec3(0.005, 0.010, 0.024), pow(dirY, 0.55)).mul(nightFactor);
+        const cosMoon = dot(direction, this.moonDirection);
+        const lunarScatter = vec3(0.036, 0.052, 0.095).mul(pow(max(cosMoon, 0.0), 4.0)).mul(this.moonLight).mul(this.overcast.mul(0.5).oneMinus());
 
-      // ---- Moon: orthonormal tangent projection, sculpted maria, gibbous phase, and corona ----
-      const moonR = float(0.021);
-      const moonColor = vec3(0.0).toVar();
-      If(this.moonLight.greaterThan(0.002), () => {
-        // Soft lunar aureole + subtle diffraction corona outside the disc.
-        const innerHalo = pow(max(cosMoon, 0.0), 900.0).mul(0.085);
-        const outerHalo = pow(max(cosMoon, 0.0), 55.0).mul(0.018);
-        const coronaDist = acos(clamp(cosMoon, -1, 1)).div(moonR);
-        const coronaRing = exp(pow(coronaDist.sub(2.4), 2.0).mul(-1.6)).mul(0.022);
-        const coronaCol = mix(vec3(0.55, 0.65, 0.90), vec3(0.88, 0.78, 0.62), smoothstep(1.6, 3.0, coronaDist));
-        moonColor.assign(vec3(0.62, 0.70, 0.95).mul(innerHalo.add(outerHalo)).add(coronaCol.mul(coronaRing)));
-        If(cosMoon.greaterThan(0.9985), () => {
-          const fromCentre = coronaDist;
-          const disc = smoothstep(1.0, 0.93, fromCentre);
-          // Orthonormal basis on the lunar disc so surface features never distort with azimuth.
-          const moonRight = normalize(cross(vec3(0.0, 1.0, 0.0), this.moonDirection));
-          const moonUp = cross(this.moonDirection, moonRight);
-          const off = direction.sub(this.moonDirection).div(moonR);
-          const discUV = vec2(dot(off, moonRight), dot(off, moonUp));
-          const r2 = dot(discUV, discUV).clamp(0.0, 1.0);
-          const nz = sqrt(max(0.0, float(1.0).sub(r2)));
-          const moonN = normalize(vec3(discUV.x, discUV.y, nz));
-          // Gently gibbous illumination (~88% lit) so the moon reads as a lit sphere, not a flat sticker.
-          const gibbous = clamp(dot(moonN, normalize(vec3(0.32, 0.18, 0.93))).mul(0.65).add(0.48), 0.25, 1.0);
-          const limb = mix(float(0.68), float(1.0), pow(nz, 0.45));
-          const mariaN = fbm3(discUV.mul(2.8).add(vec2(1.4, -0.7)), float(0.0));
-          const maria = smoothstep(-0.08, 0.52, mariaN).mul(0.34);
-          const highlands = noise(discUV.mul(8.5)).mul(0.05);
-          const surface = float(1.0).sub(maria).add(highlands).clamp(0.55, 1.08);
-          moonColor.addAssign(vec3(1.0, 0.97, 0.91).mul(disc.mul(limb).mul(gibbous).mul(surface).mul(1.38)));
-        });
-        moonColor.mulAssign(this.moonLight);
-      });
-
-      const texColor = add(Lin, L0)
-        .mul(0.04)
-        .add(nightDome)
-        .add(lunarScatter)
-        .add(afterglow)
-        .add(vec3(0.36, 0.19, 0.28).mul(venusArch).mul(0.24))
-        .mul(float(1.0).sub(earthShadow))
-        .add(sundiscColor)
-        .add(moonColor)
-        .add(vec3(0.0, 0.0003, 0.00075))
-        .toVar();
-
-      // ---- Milky Way band (night only, main sky dome only: 0ms by day) ----
-      If(vSunDirection.y.lessThan(0.02).and(direction.y.greaterThan(0.01)).and(this.detail.greaterThan(0.5)), () => {
-        const mwVis = smoothstep(0.01, -0.14, vSunDirection.y).mul(this.overcast.mul(0.85).oneMinus());
-        // Tilted galactic frame sweeping obliquely across the island's night sky.
-        const galY = dot(direction, normalize(vec3(0.52, 0.62, -0.58)));
-        const galX = dot(direction, normalize(vec3(0.76, -0.12, 0.64)));
-        const band = exp(galY.mul(galY).mul(-16.0));
-        const starCloud = fbm3(vec2(galX.mul(4.2), galY.mul(6.5)), float(0.0)).mul(0.5).add(0.5).clamp(0.0, 1.0);
-        // Dark dust lane (Great Rift) threading through the luminous core.
-        const rift = smoothstep(0.02, 0.14, abs(galY.add(noise(vec2(galX.mul(5.5), 1.3)).mul(0.045))));
-        const dust = mix(float(0.32), float(1.0), rift);
-        const moonWash = float(1.0).sub(pow(max(cosMoon, 0.0), 3.0).mul(0.78).mul(this.moonLight));
-        const horExt = smoothstep(0.02, 0.26, dirY);
-        const coreWarmth = smoothstep(-0.3, 0.65, galX);
-        const mwCol = mix(vec3(0.16, 0.22, 0.36), vec3(0.30, 0.27, 0.24), coreWarmth);
-        texColor.addAssign(mwCol.mul(band).mul(starCloud.mul(0.75).add(0.25)).mul(dust).mul(horExt).mul(moonWash).mul(mwVis).mul(0.055));
-      });
-
-      // ---- High-altitude wispy cirrus layer (main sky dome, catches alpenglow down to -7°) ----
-      If(direction.y.greaterThan(0.015).and(this.detail.greaterThan(0.5)), () => {
-        const cirrusUV = this.shellUV(direction, float(4.2)).add(cloudTravel.mul(0.42));
-        // Stretch 3.2:1 along the wind vector and gently domain-warp for feathery streaks.
-        const along = dot(cirrusUV, windDir);
-        const across = cirrusUV.x.mul(windDir.y.negate()).add(cirrusUV.y.mul(windDir.x));
-        const stretched = vec2(along.mul(360.0), across.mul(1150.0));
-        const warp = noise(stretched.mul(0.45).add(vec2(cloudEvolve.mul(0.25), 0.0)));
-        const cNoise = fbm2(stretched.add(vec2(warp.mul(0.85), warp.mul(0.35))), cloudEvolve.mul(0.35)).toVar();
-        If(ultraTier.greaterThan(0.5), () => {
-          cNoise.addAssign(noise(stretched.mul(3.8).add(vec2(warp.mul(1.4), cloudEvolve.mul(0.5)))).mul(0.22));
-        });
-        const cirrusMask = smoothstep(0.32, 0.92, cNoise.mul(0.55).add(0.45));
-        const cirrusHor = smoothstep(0.015, 0.16, dirY);
-        const cirrusAlpha = cirrusMask.mul(cirrusHor).mul(mix(float(0.30), float(0.14), this.overcast));
-        // High cirrus stays sunlit deep into twilight (alpenglow).
-        const highSun = smoothstep(-0.13, 0.16, vSunDirection.y);
-        const alpen = smoothstep(0.14, -0.07, vSunDirection.y).mul(smoothstep(-0.15, -0.02, vSunDirection.y));
-        const cirrusSun = vSunE.mul(Fex).mul(0.011).add(vec3(0.42, 0.16, 0.12).mul(alpen));
-        const cirrusCol = cirrusSun.mul(highSun.add(alpen.mul(0.8))).add(vec3(0.016, 0.024, 0.044).mul(this.moonLight.add(0.25)));
-        texColor.assign(mix(texColor, cirrusCol, cirrusAlpha));
-      });
-
-      // ---- Volumetric-feel cumulus layer with directional sun-shadow marching & alpenglow ----
-      If(direction.y.greaterThan(0.0).and(this.cloudCoverage.greaterThan(0.0)), () => {
-        const { cloudUV, cloudMask, threshold, depth, alpha } = this.clouds(direction);
-        // Allow sunlit cloud flanks & undersides to blaze into twilight (-5°) before cooling to night.
-        const sunElev = vSunDirection.y;
-        const dayFactor = smoothstep(-0.10, 0.22, sunElev);
-        const twilightWarm = smoothstep(0.16, -0.02, sunElev).mul(smoothstep(-0.12, -0.01, sunElev));
-        const sunColor = vSunE.mul(Fex).mul(0.22).mul(0.04).add(vec3(0.68, 0.24, 0.10).mul(twilightWarm).mul(this.overcast.mul(0.55).oneMinus())).toVar();
-        const skyAmbient = Lin.mul(0.04).add(nightDome.mul(0.65)).add(vec3(0.0, 0.0003, 0.00075)).toVar();
-
-        // Directional sun-shadow march toward the sun along the spherical shell.
-        const sunOpt = depth.mul(1.2).toVar();
-        If(this.detail.greaterThan(0.5).and(alpha.greaterThan(0.005)), () => {
-          const sunStep = vSunDirection.xz.div(max(sunElev.abs(), 0.24)).mul(this.cloudScale);
-          const marchAt = (dist: number, weight: number) => {
-            const sampleUV = cloudUV.add(sunStep.mul(dist));
-            const sn = fbm2(sampleUV.mul(1000.0), cloudEvolve).mul(0.68).add(0.5).clamp(0.0, 1.0);
-            return max(0.0, sn.sub(threshold)).mul(weight);
-          };
-          sunOpt.assign(marchAt(0.14, 0.85).add(marchAt(0.36, 1.15)));
-          If(ultraTier.greaterThan(0.5), () => {
-            // Ultra: 4-step sun-march + subtle 2-slice parallax wall relief.
-            sunOpt.addAssign(marchAt(0.72, 0.95).add(marchAt(1.35, 0.65)));
-            sunOpt.mulAssign(0.68);
+        // ---- Moon: orthonormal tangent projection, sculpted maria, gibbous phase, and corona ----
+        const moonR = float(0.021);
+        const moonColor = vec3(0.0).toVar();
+        If(this.moonLight.greaterThan(0.002), () => {
+          // Soft lunar aureole + subtle diffraction corona outside the disc.
+          const innerHalo = pow(max(cosMoon, 0.0), 900.0).mul(0.085);
+          const outerHalo = pow(max(cosMoon, 0.0), 55.0).mul(0.018);
+          const coronaDist = acos(clamp(cosMoon, -1, 1)).div(moonR);
+          const coronaRing = exp(pow(coronaDist.sub(2.4), 2.0).mul(-1.6)).mul(0.022);
+          const coronaCol = mix(vec3(0.55, 0.65, 0.90), vec3(0.88, 0.78, 0.62), smoothstep(1.6, 3.0, coronaDist));
+          moonColor.assign(vec3(0.62, 0.70, 0.95).mul(innerHalo.add(outerHalo)).add(coronaCol.mul(coronaRing)));
+          If(cosMoon.greaterThan(0.9985), () => {
+            const fromCentre = coronaDist;
+            const disc = smoothstep(1.0, 0.93, fromCentre);
+            // Orthonormal basis on the lunar disc so surface features never distort with azimuth.
+            const moonRight = normalize(cross(vec3(0.0, 1.0, 0.0), this.moonDirection));
+            const moonUp = cross(this.moonDirection, moonRight);
+            const off = direction.sub(this.moonDirection).div(moonR);
+            const discUV = vec2(dot(off, moonRight), dot(off, moonUp));
+            const r2 = dot(discUV, discUV).clamp(0.0, 1.0);
+            const nz = sqrt(max(0.0, float(1.0).sub(r2)));
+            const moonN = normalize(vec3(discUV.x, discUV.y, nz));
+            // Gently gibbous illumination (~88% lit) so the moon reads as a lit sphere, not a flat sticker.
+            const gibbous = clamp(dot(moonN, normalize(vec3(0.32, 0.18, 0.93))).mul(0.65).add(0.48), 0.25, 1.0);
+            const limb = mix(float(0.68), float(1.0), pow(nz, 0.45));
+            const mariaN = fbm3(discUV.mul(2.8).add(vec2(1.4, -0.7)), float(0.0));
+            const maria = smoothstep(-0.08, 0.52, mariaN).mul(0.34);
+            const highlands = noise(discUV.mul(8.5)).mul(0.05);
+            const surface = float(1.0).sub(maria).add(highlands).clamp(0.55, 1.08);
+            moonColor.addAssign(vec3(1.0, 0.97, 0.91).mul(disc.mul(limb).mul(gibbous).mul(surface).mul(1.38)));
           });
+          moonColor.mulAssign(this.moonLight);
         });
 
-        const beer = exp(depth.mul(-4.2)).toVar();
-        const sunTrans = exp(sunOpt.mul(this.cloudDensity.mul(3.6).add(1.8)).negate());
-        const powder = sub(1.0, exp(depth.mul(-8.5)));
-        const directLit = mix(float(0.28), float(1.08), sunTrans.mul(mix(float(0.65), float(1.35), powder)).clamp(0.0, 1.0));
-        const phase = cloudPhase(cosTheta);
-        const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0);
-        const thinRim = exp(depth.mul(-3.2)).mul(edge.add(0.22));
+        texColor.assign(
+          add(Lin, L0)
+            .mul(0.04)
+            .add(nightDome)
+            .add(lunarScatter)
+            .add(afterglow)
+            .add(vec3(0.36, 0.19, 0.28).mul(venusArch).mul(0.24))
+            .mul(float(1.0).sub(earthShadow))
+            .add(sundiscColor)
+            .add(moonColor)
+            .add(vec3(0.0, 0.0003, 0.00075)),
+        );
 
-        // Base shading + silver lining; deepen thick thunderhead bellies in storms.
-        const cloudColor = skyAmbient.mul(mix(float(1.0), float(0.62), this.storm)).add(sunColor.mul(directLit)).toVar();
-        cloudColor.addAssign(sunColor.mul(phase).mul(thinRim).mul(0.42));
-        // Twilight underlighting catches golden-rose on cloud bottoms while tops stay deep violet-blue.
-        cloudColor.addAssign(vec3(0.55, 0.18, 0.12).mul(twilightWarm).mul(powder).mul(dirY.mul(3.5).clamp(0.0, 1.0).oneMinus().mul(0.55).add(0.35)).mul(this.overcast.mul(0.65).oneMinus()).mul(0.35));
-        cloudColor.mulAssign(dayFactor.max(0.04));
+        // ---- Milky Way band (night only, main sky dome only: 0ms by day) ----
+        If(vSunDirection.y.lessThan(0.02).and(direction.y.greaterThan(0.01)).and(this.detail.greaterThan(0.5)), () => {
+          const mwVis = smoothstep(0.01, -0.14, vSunDirection.y).mul(this.overcast.mul(0.85).oneMinus());
+          // Tilted galactic frame sweeping obliquely across the island's night sky.
+          const galY = dot(direction, normalize(vec3(0.52, 0.62, -0.58)));
+          const galX = dot(direction, normalize(vec3(0.76, -0.12, 0.64)));
+          const band = exp(galY.mul(galY).mul(-16.0));
+          const starCloud = fbm3(vec2(galX.mul(4.2), galY.mul(6.5)), float(0.0)).mul(0.5).add(0.5).clamp(0.0, 1.0);
+          // Dark dust lane (Great Rift) threading through the luminous core.
+          const rift = smoothstep(0.02, 0.14, abs(galY.add(noise(vec2(galX.mul(5.5), 1.3)).mul(0.045))));
+          const dust = mix(float(0.32), float(1.0), rift);
+          const moonWash = float(1.0).sub(pow(max(cosMoon, 0.0), 3.0).mul(0.78).mul(this.moonLight));
+          const horExt = smoothstep(0.02, 0.26, dirY);
+          const coreWarmth = smoothstep(-0.3, 0.65, galX);
+          const mwCol = mix(vec3(0.16, 0.22, 0.36), vec3(0.30, 0.27, 0.24), coreWarmth);
+          texColor.addAssign(mwCol.mul(band).mul(starCloud.mul(0.75).add(0.25)).mul(dust).mul(horExt).mul(moonWash).mul(mwVis).mul(0.055));
+        });
 
-        // Brooding storm underbelly on thick clouds.
-        const stormBelly = mix(vec3(0.055, 0.068, 0.095), vec3(0.008, 0.012, 0.022), nightFactor);
-        cloudColor.assign(mix(cloudColor, stormBelly, this.storm.mul(float(1.0).sub(beer)).mul(0.68)));
+        // ---- High-altitude wispy cirrus layer (main sky dome, catches alpenglow down to -7°) ----
+        If(direction.y.greaterThan(0.015).and(this.detail.greaterThan(0.5)), () => {
+          const cirrusUV = this.shellUV(direction, float(4.2)).add(cloudTravel.mul(0.42));
+          // Stretch 3.2:1 along the wind vector and gently domain-warp for feathery streaks.
+          const along = dot(cirrusUV, windDir);
+          const across = cirrusUV.x.mul(windDir.y.negate()).add(cirrusUV.y.mul(windDir.x));
+          const stretched = vec2(along.mul(360.0), across.mul(1150.0));
+          const warp = noise(stretched.mul(0.45).add(vec2(cloudEvolve.mul(0.25), 0.0)));
+          const cNoise = fbm2(stretched.add(vec2(warp.mul(0.85), warp.mul(0.35))), cloudEvolve.mul(0.35));
+          const cirrusMask = smoothstep(0.32, 0.92, cNoise.mul(0.55).add(0.45));
+          const cirrusHor = smoothstep(0.015, 0.16, dirY);
+          const cirrusAlpha = cirrusMask.mul(cirrusHor).mul(mix(float(0.30), float(0.14), this.overcast));
+          // High cirrus stays sunlit deep into twilight (alpenglow).
+          const highSun = smoothstep(-0.13, 0.16, vSunDirection.y);
+          const alpen = smoothstep(0.14, -0.07, vSunDirection.y).mul(smoothstep(-0.15, -0.02, vSunDirection.y));
+          const cirrusSun = vSunE.mul(Fex).mul(0.011).add(vec3(0.42, 0.16, 0.12).mul(alpen));
+          const cirrusCol = cirrusSun.mul(highSun.add(alpen.mul(0.8))).add(vec3(0.016, 0.024, 0.044).mul(this.moonLight.add(0.25)));
+          texColor.assign(mix(texColor, cirrusCol, cirrusAlpha));
+        });
 
-        texColor.subAssign(L0.mul(0.04).add(sundiscColor).add(moonColor).mul(alpha));
-        const cloudAerial = mix(texColor, cloudColor, Fex);
-        texColor.assign(mix(texColor, cloudAerial, alpha));
+        // ---- Volumetric-feel cumulus layer with directional sun-shadow marching & alpenglow ----
+        If(direction.y.greaterThan(0.0).and(this.cloudCoverage.greaterThan(0.0)), () => {
+          const { cloudUV, cloudMask, threshold, depth, alpha } = this.clouds(direction);
+          // Allow sunlit cloud flanks & undersides to blaze into twilight (-5°) before cooling to night.
+          const sunElev = vSunDirection.y;
+          const dayFactor = smoothstep(-0.10, 0.22, sunElev);
+          const twilightWarm = smoothstep(0.16, -0.02, sunElev).mul(smoothstep(-0.12, -0.01, sunElev));
+          const sunColor = vSunE.mul(Fex).mul(0.22).mul(0.04).add(vec3(0.68, 0.24, 0.10).mul(twilightWarm).mul(this.overcast.mul(0.55).oneMinus())).toVar();
+          const skyAmbient = Lin.mul(0.04).add(nightDome.mul(0.65)).add(vec3(0.0, 0.0003, 0.00075)).toVar();
 
-        // Nocturnal moonlight silvering + thin-cloud lunar corona boost + internal crevice sheet lightning.
-        const low = smoothstep(0.02, 0.18, direction.y);
-        const moonSilver = pow(max(cosMoon, 0.0), 14.0).mul(edge.add(0.35));
-        const moonCorona = pow(max(cosMoon, 0.0), 48.0).mul(thinRim).mul(1.8);
-        const moonlit = vec3(0.022, 0.028, 0.048).mul(directLit.mul(0.55).add(0.35).add(moonSilver.mul(2.2)).add(moonCorona)).mul(this.moonLight);
-        const toFlash = max(dot(direction, this.flashDirection), 0.0);
-        // Thick thunderheads silhouette dark against electric-blue crevices lit behind them.
-        const crevice = pow(beer, 1.45).mul(0.78).add(edge.mul(0.68));
-        const flashLit = vec3(0.64, 0.72, 1.0).mul(pow(toFlash, 5.0).mul(0.82).add(0.18).mul(this.flash)).mul(crevice);
-        texColor.addAssign(moonlit.add(flashLit).mul(alpha).mul(low));
-      });
+          // Directional sun-shadow march toward the sun along the spherical shell (2 steps High, 3 steps Ultra).
+          const sunOpt = depth.mul(1.2).toVar();
+          If(this.detail.greaterThan(0.5).and(alpha.greaterThan(0.005)), () => {
+            const sunStep = vSunDirection.xz.div(max(sunElev.abs(), 0.24)).mul(this.cloudScale);
+            const march2 = (dist: number, weight: number) => {
+              const sampleUV = cloudUV.add(sunStep.mul(dist));
+              const sn = fbm2(sampleUV.mul(1000.0), cloudEvolve).mul(0.68).add(0.5).clamp(0.0, 1.0);
+              return max(0.0, sn.sub(threshold)).mul(weight);
+            };
+            sunOpt.assign(march2(0.15, 0.85).add(march2(0.42, 1.15)));
+            If(ultraTier.greaterThan(0.5), () => {
+              const farUV = cloudUV.add(sunStep.mul(1.05));
+              const farN = noise(farUV.mul(1000.0).add(cloudEvolve)).mul(0.68).add(0.5).clamp(0.0, 1.0);
+              sunOpt.addAssign(max(0.0, farN.sub(threshold)).mul(0.95));
+              sunOpt.mulAssign(0.76);
+            });
+          });
 
-      // ---- Horizon aerial mist unification (melts the sky base seamlessly into the fog colour) ----
-      If(this.detail.greaterThan(0.5), () => {
-        const mistBand = exp(dirY.negate().mul(mix(float(26.0), float(9.5), this.overcast))).mul(0.86);
-        const belowHor = smoothstep(0.015, -0.02, direction.y);
-        const horizonBlend = max(mistBand, belowHor);
-        texColor.assign(mix(texColor, this.horizonColor, horizonBlend));
+          const beer = exp(depth.mul(-4.2)).toVar();
+          const sunTrans = exp(sunOpt.mul(this.cloudDensity.mul(3.6).add(1.8)).negate());
+          const powder = sub(1.0, exp(depth.mul(-8.5)));
+          const directLit = mix(float(0.28), float(1.08), sunTrans.mul(mix(float(0.65), float(1.35), powder)).clamp(0.0, 1.0));
+          const phase = cloudPhase(cosTheta);
+          const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0);
+          const thinRim = exp(depth.mul(-3.2)).mul(edge.add(0.22));
+
+          // Base shading + silver lining; deepen thick thunderhead bellies in storms.
+          const cloudColor = skyAmbient.mul(mix(float(1.0), float(0.62), this.storm)).add(sunColor.mul(directLit)).toVar();
+          cloudColor.addAssign(sunColor.mul(phase).mul(thinRim).mul(0.42));
+          // Twilight underlighting catches golden-rose on cloud bottoms while tops stay deep violet-blue.
+          cloudColor.addAssign(vec3(0.55, 0.18, 0.12).mul(twilightWarm).mul(powder).mul(dirY.mul(3.5).clamp(0.0, 1.0).oneMinus().mul(0.55).add(0.35)).mul(this.overcast.mul(0.65).oneMinus()).mul(0.35));
+          cloudColor.mulAssign(dayFactor.max(0.04));
+
+          // Brooding storm underbelly on thick clouds.
+          const stormBelly = mix(vec3(0.055, 0.068, 0.095), vec3(0.008, 0.012, 0.022), nightFactor);
+          cloudColor.assign(mix(cloudColor, stormBelly, this.storm.mul(float(1.0).sub(beer)).mul(0.68)));
+
+          texColor.subAssign(L0.mul(0.04).add(sundiscColor).add(moonColor).mul(alpha));
+          const cloudAerial = mix(texColor, cloudColor, Fex);
+          texColor.assign(mix(texColor, cloudAerial, alpha));
+
+          // Nocturnal moonlight silvering + thin-cloud lunar corona boost + internal crevice sheet lightning.
+          const low = smoothstep(0.02, 0.18, direction.y);
+          const moonSilver = pow(max(cosMoon, 0.0), 14.0).mul(edge.add(0.35));
+          const moonCorona = pow(max(cosMoon, 0.0), 48.0).mul(thinRim).mul(1.8);
+          const moonlit = vec3(0.022, 0.028, 0.048).mul(directLit.mul(0.55).add(0.35).add(moonSilver.mul(2.2)).add(moonCorona)).mul(this.moonLight);
+          const toFlash = max(dot(direction, this.flashDirection), 0.0);
+          // Thick thunderheads silhouette dark against electric-blue crevices lit behind them.
+          const crevice = pow(beer, 1.45).mul(0.78).add(edge.mul(0.68));
+          const flashLit = vec3(0.64, 0.72, 1.0).mul(pow(toFlash, 5.0).mul(0.82).add(0.18).mul(this.flash)).mul(crevice);
+          texColor.addAssign(moonlit.add(flashLit).mul(alpha).mul(low));
+        });
+
+        // ---- Horizon aerial mist unification (melts the sky base seamlessly into the fog colour) ----
+        If(this.detail.greaterThan(0.5), () => {
+          const mistBand = exp(dirY.negate().mul(mix(float(26.0), float(9.5), this.overcast))).mul(0.86);
+          const belowHor = smoothstep(0.015, -0.02, direction.y);
+          const horizonBlend = max(mistBand, belowHor);
+          texColor.assign(mix(texColor, this.horizonColor, horizonBlend));
+        });
       });
 
       return vec4(texColor, 1.0);

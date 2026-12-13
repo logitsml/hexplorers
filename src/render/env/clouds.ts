@@ -36,7 +36,7 @@ const SIZE = 512;
 const SPAN = 192;
 /** Milliseconds between bakes (time-paced rather than frame-counted so 120 Hz screens don't bake twice as often; smoother on Ultra). */
 const BAKE_MS = 110;
-const BAKE_MS_ULTRA = 60;
+const BAKE_MS_ULTRA = 100;
 
 /** Where the sun ray through world xz (height y) meets the cloud layer, in the field's coordinates. */
 const layerPoint = (p: Node<'vec3'>) => {

@@ -229,11 +229,13 @@ export class LampLights {
     }
     if (this.group.parent !== scene) scene.add(this.group);
     // Daytime with real point lights off and no ground pools needed: skip per-frame world matrix
-    // queries for every lamp, pruning detached anchors only periodically.
-    if (!this.enabled && pools === 0 && this.allOff && ++this.pruneTick % 60 !== 0) {
+    // queries for every lamp, pruning detached anchors only periodically (crediting the skipped frames).
+    const idleStep = !this.enabled && pools === 0 && this.allOff;
+    if (idleStep && ++this.pruneTick % 30 !== 0) {
       glow?.end();
       return;
     }
+    const awayInc = idleStep ? 30 : 1;
     let anyVisible = false;
     for (const lamp of this.lamps) {
       const { light, anchor } = lamp;
@@ -247,7 +249,7 @@ export class LampLights {
       while (root.parent) root = root.parent;
       if (root !== scene) {
         light.visible = false;
-        if (++lamp.away > AWAY_FRAMES) {
+        if ((lamp.away += awayInc) > AWAY_FRAMES) {
           light.removeFromParent();
           anchor.removeFromParent();
           this.lamps.delete(lamp);

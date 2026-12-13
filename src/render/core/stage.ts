@@ -137,7 +137,7 @@ export const QUALITY: Record<Quality, QualitySettings> = {
   low: { pixelRatio: 1, shadowMap: 1024, ao: false, aoPrepass: false, dof: false, bloom: false, aa: 'reproject', motionBlur: false, foliage: 0.35, terrainRings: 28, reflections: 0, pointLights: false, supersample: 1, shadowEvery: 2, seaLow: true, cap60: true, cap60At90: true, displayRatio: 1 },
   medium: { pixelRatio: 1.25, shadowMap: 2048, ao: true, aoPrepass: false, dof: false, bloom: true, aa: 'reproject', motionBlur: false, foliage: 0.6, terrainRings: 36, reflections: 0, pointLights: false, supersample: 1, shadowEvery: 2, seaLow: false, cap60: true, cap60At90: false, displayRatio: 2 },
   high: { pixelRatio: 1.5, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1, terrainRings: 36, reflections: 0.5, pointLights: true, supersample: 1, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
-  ultra: { pixelRatio: 2, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1.4, terrainRings: 40, reflections: 0.7, pointLights: true, supersample: 1.5, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
+  ultra: { pixelRatio: 2, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1.4, terrainRings: 36, reflections: 0.48, pointLights: true, supersample: 1.5, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
 };
 
 /**
@@ -244,10 +244,13 @@ export class Stage {
   fogColorAt = Fn(([dir]: [Node<'vec3'>]) => {
     const s = max(dot(dir, this.fogSunDir), 0);
     const glow = pow(s, 32).mul(0.42).add(pow(s, 8).mul(0.52)).add(pow(s, 2).mul(0.16)).clamp(0, 1);
-    const sunlit = mix(this.fogColor, this.fogSun, glow);
-    const m = max(dot(dir, this.fogMoonDir), 0);
-    const moonHaze = pow(m, 6).mul(0.24).mul(this.fogMoonStrength);
-    return mix(sunlit, vec3(0.32, 0.42, 0.68), moonHaze);
+    const col = mix(this.fogColor, this.fogSun, glow).toVar();
+    If(this.fogMoonStrength.greaterThan(0.005), () => {
+      const m = max(dot(dir, this.fogMoonDir), 0);
+      const moonHaze = pow(m, 6).mul(0.24).mul(this.fogMoonStrength);
+      col.assign(mix(col, vec3(0.32, 0.42, 0.68), moonHaze));
+    });
+    return col;
   });
   /** The renderer's default lighting, and the clustered lighting used while lamps cast light. */
   private plainLighting: THREE.Lighting | null = null;
@@ -303,12 +306,15 @@ export class Stage {
     // adjust; the fog actually drawn combines range haze with low coastal sea mist in the distance.
     this.scene.fog = new THREE.Fog(0xbcd6e6, 38, 210);
     const fogFactor = Fn(() => {
-      const range = rangeFogFactor(this.fogNear, this.fogFar);
-      const dist = length(positionWorld.sub(cameraPosition));
-      const hAboveSea = max(positionWorld.y.sub(SEA_LEVEL), 0);
-      const liftFade = float(1).sub(smoothstep(0, 18, this.fogLiftU));
-      const mist = exp(hAboveSea.negate().mul(0.32)).mul(this.seaMist).mul(smoothstep(14, 72, dist)).mul(liftFade);
-      return clamp(range.add(mist.mul(float(1).sub(range))), 0, 1);
+      const range = rangeFogFactor(this.fogNear, this.fogFar).toVar();
+      If(this.seaMist.greaterThan(0.002), () => {
+        const dist = length(positionWorld.sub(cameraPosition));
+        const hAboveSea = max(positionWorld.y.sub(SEA_LEVEL), 0);
+        const liftFade = float(1).sub(smoothstep(0, 18, this.fogLiftU));
+        const mist = exp(hAboveSea.negate().mul(0.32)).mul(this.seaMist).mul(smoothstep(14, 72, dist)).mul(liftFade);
+        range.assign(clamp(range.add(mist.mul(float(1).sub(range))), 0, 1));
+      });
+      return range;
     })();
     this.scene.fogNode = fog(this.fogColorAt(normalize(positionWorld.sub(cameraPosition))), fogFactor);
 
@@ -626,16 +632,16 @@ export class Stage {
     // far better than post-process AA, and stabilises shimmering on thin geometry.
     let lit: Node<'vec4'> = vec4(color.rgb, float(1));
 
-    const aoScale = q.pixelRatio > 1.25 ? 0.5 : 0.75;
+    const aoScale = q.pixelRatio > 1.5 ? 0.36 : q.pixelRatio > 1.25 ? 0.5 : 0.75;
     const tuneAO = (aoPass: ReturnType<typeof ao>, temporal: boolean) => {
       aoPass.resolutionScale = aoScale;
       aoPass.radius.value = 0.35;
       aoPass.scale.value = 1.15;
       aoPass.thickness.value = 0.8;
-      // On TRAA tiers, temporal GTAO rotates slice directions across frames (resolved by TRAA),
-      // giving cleaner occlusion at 10 samples instead of 16 for a large GPU saving on High & Ultra.
+      // On TRAA tiers, temporal GTAO rotates slice directions across 6 frames (resolved by TRAA),
+      // giving 48 effective directions at 8 samples for crisp occlusion with generous GPU headroom.
       aoPass.useTemporalFiltering = temporal;
-      aoPass.samples.value = temporal ? 10 : 12;
+      aoPass.samples.value = temporal ? 8 : 10;
       return aoPass;
     };
     let context: ReturnType<typeof builtinAOContext> | null = null;
@@ -735,17 +741,24 @@ export class Stage {
       // (r186 has getTextureNode on the depth of field; its type declaration doesn't.)
       const dofTex = dofNode ? (dofNode as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode() : null;
       const src = dofTex ?? (this.own(convertToTexture(lit)) as unknown as THREE.TextureNode);
-      const useDof = step(0.005, this.bokeh);
       // three's motionBlur with 10 taps, except that with the camera still (inside the dead
       // zone) every tap reads the same texel, so it takes one. (It averages n + 1 taps over n,
       // so a still frame comes out 11/10 as bright: kept, as the grade was tuned with it. With
       // the setting off a still frame is 10/10, as with no blur in the chain at all.)
       // Explicit-level reads, as texture lookups in a per-pixel branch must be.
       const blurred = Fn(() => {
-        // The centre tap from the depth of field node itself: that keeps the node in the graph,
-        // which is what makes it render each frame (its texture alone wouldn't).
-        const centre = dofNode && preDof ? mix(preDof.sample(uv()).level(float(0)), dofNode as unknown as Node<'vec4'>, useDof) : src.sample(uv());
-        const c = centre.toVar();
+        // The centre tap from the depth of field node itself when active (keeping the node in the
+        // graph), or straight from preDof when DoF is bypassed — uniform branch avoids sampling both.
+        const c = vec4(0, 0, 0, 1).toVar();
+        if (dofNode && preDof) {
+          If(this.bokeh.greaterThanEqual(0.005), () => {
+            c.assign(dofNode as unknown as Node<'vec4'>);
+          }).Else(() => {
+            c.assign(preDof.sample(uv()).level(float(0)));
+          });
+        } else {
+          c.assign(src.sample(uv()));
+        }
         If(length(capped).greaterThan(0), () => {
           Loop({ start: int(1), end: int(10), type: 'int', condition: '<=' }, ({ i }: { i: Node<'int'> }) => {
             const p = uv().add(capped.mul(float(i).div(9).sub(0.5)));
@@ -773,7 +786,7 @@ export class Stage {
     // gradients, stars and the moon halo stay silky smooth while board geometry stays crisp.
     let out = lit;
     let frostLit = lit;
-    const nonSky = smoothstep(0.9999, 0.9995, depth.sample(screenUV).r);
+    const nonSky = smoothstep(0.9999, 0.9995, depth.load(ivec2(screenCoordinate.xy)).r);
     if (q.aa === 'taa') {
       const isTexture = (lit as unknown as { isTextureNode?: boolean }).isTextureNode;
       const litTex = (isTexture ? lit : this.own(convertToTexture(lit))) as unknown as THREE.TextureNode;
@@ -789,9 +802,9 @@ export class Stage {
       // milky veil over the island when looking towards the sun.
       const b = this.own(bloom(lit, this.bloomMood.strength, this.bloomMood.radius, this.bloomMood.threshold));
       b.smoothWidth.value = 1.0;
-      // On 2x/supersampled Ultra, bloom is low-frequency so 0.35x gives the same silky halo at half the GPU cost.
+      // On High/Ultra, bloom is low-frequency so a slightly lower internal resolution gives the same silky halo cheaper.
       if (q.aa === 'reproject') this.scaled.push((k) => b.setResolutionScale(0.5 * k));
-      else if (q.pixelRatio > 1.5) b.setResolutionScale(0.35);
+      else b.setResolutionScale(q.pixelRatio > 1.5 ? 0.3 : 0.45);
       this.bloomNode = b;
       this.setBloomMood(this.bloomMood.strength, this.bloomMood.radius, this.bloomMood.threshold, this.bloomMood.warm, this.bloomMood.night);
       out = vec4(out.rgb.add(b.rgb), 1);
@@ -817,8 +830,10 @@ export class Stage {
         const inShadow = smoothstep(0.62, 0.1, tl).mul(g.shadows.w);
         const inLight = smoothstep(0.45, 0.95, tl).mul(g.highlights.w);
         c.assign(c.mul(mix(vec3(1), g.shadows.xyz, inShadow)).mul(mix(vec3(1), g.highlights.xyz, inLight)));
-        // Gentle moonlight shadow floor lift so dark nocturnal relief stays legible rather than crushing.
-        c.assign(pow(c.max(0), vec3(mix(float(1.01), float(0.975), this.nightToe))));
+        // Gentle moonlight shadow floor lift so dark nocturnal relief stays legible (0ms by day).
+        If(this.nightToe.greaterThan(0.01), () => {
+          c.assign(pow(c.max(0), vec3(mix(float(1.0), float(0.97), this.nightToe))));
+        });
         // Asymmetrical vignette: lighter along the upper sky so dawn and twilight stay wide and luminous.
         const pUV = uv();
         const d = length(pUV.sub(0.5).mul(vec2(1.0, 0.85)));
@@ -836,7 +851,10 @@ export class Stage {
     // screen's 8 bits either way, so the sky's and the fog's long gradients (dusk's and night's
     // dark ones most) don't step into bands.
     const shown = gradeAndShow(out);
-    const frostSource = q.aa === 'taa' ? gradeAndShow(frostLit) : shown;
+    // Frosted glass panels blur the backdrop heavily, so they only need white-balance & tone-mapping (skipping vibrance/vignette/depth-mask).
+    const frostSource = q.aa === 'taa'
+      ? renderOutput(cdl(vec4(frostLit.rgb, 1), g.balance, vec3(0), vec3(1), g.saturation), this.renderer.toneMapping, this.renderer.outputColorSpace)
+      : shown;
     const dither = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).div(255);
     pipeline.outputColorTransform = false;
     // (The glass panels' frost goes in under them on the way to the screen: see frost.ts. Only

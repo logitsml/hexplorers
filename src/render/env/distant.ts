@@ -424,7 +424,7 @@ export class DistantScenery {
     }
   }
 
-  /** Fill any spare ocean wake slots with the distant tall ships (zero allocations per frame). */
+  /** Fill any spare ocean wake slots with nearby distant tall ships (zero allocations per frame). */
   fillSpareWakes(wakes: THREE.Vector4[], shapes: THREE.Vector4[]): boolean {
     let any = false;
     let si = 0;
@@ -433,6 +433,7 @@ export class DistantScenery {
         any = true;
         continue;
       }
+      while (si < this.ships.length && Math.hypot(this.ships[si].obj.position.x, this.ships[si].obj.position.z) > 19) si++;
       if (si >= this.ships.length) break;
       const s = this.ships[si++];
       const a = -s.obj.rotation.y;
