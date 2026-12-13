@@ -639,13 +639,15 @@ function harbourParts(): HarbourParts {
     return sailAlbedo.mul(globalSunTint).mul(back.mul(0.4).add(0.05)).mul(cloudShadeHere);
   })();
   // Live breeze billowing in the gaff sail belly and crisp flutter in the masthead pennant,
-  // pinned cleanly at the mast luff (x ≈ 0.0525).
+  // pinned cleanly at the mast luff (x ≈ 0.0525). (Where on the sail a point is, from the boat's
+  // own geometry: batched, as on WebGPU, positionLocal already stands on the board.)
   sailMat.positionNode = Fn(() => {
     const p = positionLocal.toVar();
-    const aft = max(float(0), float(0.0525).sub(p.x));
+    const g = positionGeometry;
+    const aft = max(float(0), float(0.0525).sub(g.x));
     const loose = smoothstep(0.005, 0.08, aft);
-    const pennant = smoothstep(0.275, 0.286, p.y);
-    const billow = sin(windTravel.mul(2.1).add(positionWorld.x.mul(1.7)).add(positionWorld.z.mul(1.3)).add(p.y.mul(11))).mul(0.5).add(0.5);
+    const pennant = smoothstep(0.275, 0.286, g.y);
+    const billow = sin(windTravel.mul(2.1).add(positionWorld.x.mul(1.7)).add(positionWorld.z.mul(1.3)).add(g.y.mul(11))).mul(0.5).add(0.5);
     const flutter = sin(windTravel.mul(7.5).add(aft.mul(75)).add(positionWorld.x.mul(5)));
     const push = billow.mul(0.011).add(flutter.mul(pennant.mul(0.007).add(0.0018))).mul(loose).mul(windStrength);
     p.z.addAssign(push);

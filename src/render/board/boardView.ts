@@ -307,6 +307,10 @@ export class BoardView {
   private roadMeshes: THREE.InstancedMesh[] = [];
   /** The expansions' pieces (a game with modules: render/expansions.ts). */
   private marks: ModuleMarks | null = null;
+  /** Whether the expansions' pieces are here: they set the sea's wake slots each frame (see World). */
+  get hasMarks() {
+    return this.marks !== null;
+  }
   private roadSlots = new Set<THREE.Object3D>();
   private ghostMat = this.parts.ghostMat;
   private travellerMat = this.parts.travellerMat;

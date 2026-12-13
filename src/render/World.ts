@@ -985,9 +985,10 @@ export class World {
     }
     for (const fn of this.frameHandlers) fn(dt, t);
     // Fill any spare wake slots with the distant tall ships (marks.ts fills priority board hulls first).
+    // (Without marks, as in a base game, nothing else clears them: a ship's wake would stay where it was.)
     if (draw && this.ocean) {
       const shapes = seaWakeShape.array as THREE.Vector4[];
-      if (!this.boardView || !this.boardGroup.visible) for (const s of shapes) s.x = 0;
+      if (!this.boardView || !this.boardGroup.visible || !this.boardView.hasMarks) for (const s of shapes) s.x = 0;
       const any = this.distant.fillSpareWakes(seaWakes.array as THREE.Vector4[], shapes);
       seaWakesOn.value = any ? 1 : 0;
     }

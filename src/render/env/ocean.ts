@@ -944,16 +944,19 @@ export class Ocean {
       shadow.autoUpdate = false;
       // Align TRAA subpixel jitter with ReflectorNode's screenUV.flipX(): zero jitter when held
       // across still frames (stopping odd/even jump), negate horizontal jitter when moving so it
-      // matches the main pass after flipX().
+      // matches the main pass after flipX(). (Only the jitter: the lens's shift for the HUD, in
+      // the same two places, stays as it is, or the reflection jumps by it as the camera stops.)
       const pe = cam ? cam.projectionMatrix.elements : null;
       const jx = pe ? pe[8] : 0;
       const jy = pe ? pe[9] : 0;
       if (pe) {
+        const lens = cam!.userData.lensShift as { x: number; y: number } | undefined;
+        const lx = lens?.x ?? 0, ly = lens?.y ?? 0;
         if (still) {
-          pe[8] = 0;
-          pe[9] = 0;
+          pe[8] = lx;
+          pe[9] = ly;
         } else {
-          pe[8] = -jx;
+          pe[8] = lx - (jx - lx);
         }
       }
       const prevDetail = opts.skyDetail?.value ?? 1;

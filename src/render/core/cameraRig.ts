@@ -241,10 +241,15 @@ export class CameraRig {
       project();
       const o = this.offAxis;
       this.madeAxis.copy(o);
+      // (Kept with the camera, so the sea's mirror can tell the shift from the AA's jitter: both are here.)
+      const lens = (camera.userData.lensShift ??= { x: 0, y: 0 }) as { x: number; y: number };
+      lens.x = lens.y = 0;
       if (o.x === 0 && o.y === 0) return;
       const e = camera.projectionMatrix.elements;
-      e[8] -= (2 * o.x) / Math.max(1, this.width());
-      e[9] += (2 * o.y) / Math.max(1, this.height());
+      lens.x = -(2 * o.x) / Math.max(1, this.width());
+      lens.y = (2 * o.y) / Math.max(1, this.height());
+      e[8] += lens.x;
+      e[9] += lens.y;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     };
     this.box = { w: dom.clientWidth, h: dom.clientHeight };
