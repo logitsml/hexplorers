@@ -166,6 +166,24 @@ describe('the moves of a hand pick, made in turn', () => {
     expect(useUI.getState().batch).toEqual([]);
   });
 
+  it('waits online for the in-flight batch head to land before sending the next move', () => {
+    const s = owing({ kind: 'guilds/discard', left: 2 }, { wool: 3 });
+    const { p, idle, host } = presenter(s);
+    host.remote = true;
+    const wool: Action = { type: 'guilds/discardCard', card: 'wool' };
+    expect(p.actAll([wool, wool])).toBeNull();
+    expect(host.submit).toHaveBeenCalledTimes(1);
+    // An intervening animation settles while batch[0] is still in flight: must not drop batch[0] or send batch[1].
+    idle();
+    expect(host.submit).toHaveBeenCalledTimes(1);
+    expect(useUI.getState().batch).toHaveLength(2);
+    // Once batch[0] lands (batchSent cleared), afterIdle sends batch[1].
+    (p as unknown as { batchSent: string | null }).batchSent = null;
+    idle();
+    expect(host.submit).toHaveBeenCalledTimes(2);
+    expect(useUI.getState().batch).toHaveLength(1);
+  });
+
   it('opens its dialog once when the decision falls to you, and not again once put aside', () => {
     const s = owing({ kind: 'guilds/discard', left: 2 }, { wool: 4 });
     const { p } = presenter(s);

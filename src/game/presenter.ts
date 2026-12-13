@@ -201,7 +201,7 @@ export class Presenter {
         if (this.disposed) break;
         // Advance a multi-move batch only once the move we actually sent has landed (an intervening
         // player's or bot's record arriving online must not shift the batch early).
-        if (this.batchSent !== null && m.actor === this.me) {
+        if (this.batchSent && m.actor === this.me) {
           if (m.action && JSON.stringify(m.action) === this.batchSent) {
             this.batchSent = null;
           } else {
@@ -312,9 +312,9 @@ export class Presenter {
 
   private afterIdle() {
     if (this.disposed) return;
-    // (Mid-batch, the decision isn't settled yet: wait for the in-flight move to land, then send the next.)
+    // (Mid-batch, the decision isn't settled yet: online, wait for the in-flight move to land.)
     if (ui().batch.length) {
-      if (this.batchSent !== null) return;
+      if (this.host.remote && this.batchSent) return;
       if (this.nextInBatch()) return;
     }
     // (A pacing default you've asked for answers for you before the decision is offered at all.)
@@ -427,7 +427,7 @@ export class Presenter {
   actAll(actions: Parameters<GameHost['submit']>[1][]): string | null {
     if (!actions.length) return null;
     ui().set({ batch: actions });
-    this.batchSent = JSON.stringify(actions[0]);
+    this.batchSent = this.host.remote ? JSON.stringify(actions[0]) : null;
     const err = this.act(actions[0]);
     if (err) {
       this.batchSent = null;
@@ -450,7 +450,7 @@ export class Presenter {
     }
     ui().set({ batch: [next, ...rest] });
     const key = JSON.stringify(next);
-    this.batchSent = key;
+    this.batchSent = this.host.remote ? key : null;
     if (!legalActions(this.host.state, this.me).some((a) => JSON.stringify(a) === key) || this.act(next) !== null) {
       this.batchSent = null;
       ui().set({ batch: [] });
