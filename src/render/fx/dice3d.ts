@@ -52,9 +52,9 @@ const SKINS = [
   ['#fff4dc', 'red'],
 ] as const;
 
-/** A 3×2 512px-per-face atlas of the six faces: veined ivory/crimson lacquer with stepped drilled pips. */
+/** A 3×2 256px-per-face atlas of the six faces: veined ivory/crimson lacquer with stepped drilled pips. */
 function faceAtlas(pip: string, kind: 'ivory' | 'red' | 'event' = 'ivory') {
-  const S = 512;
+  const S = 256;
   const make = () => {
     const c = document.createElement('canvas');
     c.width = S * 3;

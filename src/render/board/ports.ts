@@ -143,10 +143,10 @@ function parchment(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 
 /** What each harbour can trade, in the order of the emblem atlas's shields. */
 const PORT_TYPES: PortType[] = ['brick', 'wood', 'wool', 'wheat', 'ore', 'any'];
-const SHIELD_PX = 512;
-const SHIELD_PY = Math.round((512 * SHIELD_H) / SHIELD_W);
-const RIBBON_PX = 1024;
-const RIBBON_PY = Math.round((1024 * RIBBON_H) / RIBBON_W);
+const SHIELD_PX = 256;
+const SHIELD_PY = Math.round((256 * SHIELD_H) / SHIELD_W);
+const RIBBON_PX = 512;
+const RIBBON_PY = Math.round((512 * RIBBON_H) / RIBBON_W);
 const ATLAS_W = SHIELD_PX * PORT_TYPES.length;
 const ATLAS_H = SHIELD_PY + RIBBON_PY;
 
