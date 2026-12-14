@@ -8,11 +8,13 @@ import { buildTileGeometry, createTileShape } from './board/terrain';
 import { pack, type PackedGeometry, type TerrainJob, type TerrainResult } from './board/terrainPack';
 import { planScenery, type SceneryPlan } from './env/distantShapes';
 import { detailNormals } from './env/oceanDetail';
+import { generatePbrMaps, PBR_KEYS, type PbrBuffers } from './board/pbrMaps';
 
 /** What the scenery job sends back. */
 export interface SceneryResult {
   plan: SceneryPlan<PackedGeometry>;
   detail: Uint8Array;
+  pbr: PbrBuffers;
 }
 
 /** The message that asks for the scenery (a tile's is its TerrainJob). */
@@ -27,7 +29,9 @@ function scenery() {
   const plan = planScenery();
   const detail = detailNormals();
   transfer.push(detail.buffer);
-  const result: SceneryResult = { plan: { ships: plan.ships, pieces: plan.pieces.map((p) => ({ ...p, geometry: pack(p.geometry, transfer) })) }, detail };
+  const pbr = generatePbrMaps();
+  for (const k of PBR_KEYS) transfer.push(pbr[k].buffer);
+  const result: SceneryResult = { plan: { ships: plan.ships, pieces: plan.pieces.map((p) => ({ ...p, geometry: pack(p.geometry, transfer) })) }, detail, pbr };
   (self as unknown as Worker).postMessage(result, transfer);
 }
 

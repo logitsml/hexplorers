@@ -85,7 +85,11 @@ export function makeLandmass(seed: number, noise: Noise, o: LandShape): { geomet
         const bulge = o.undercut * Math.sin(v * Math.PI) * noise.noise2(Math.cos(a) * 2 + seed, Math.sin(a) * 2 + 4);
         const ledge = 0.03 * Math.sin(y * 9 / Math.max(0.5, o.rim) + noise.noise2(a * 3, seed) * 3);
         const crag = 0.07 * noise.noise3(Math.cos(a) * 3 + seed, (y * 2.5) / Math.max(0.5, o.rim), Math.sin(a) * 3);
-        r *= 1 + bulge + ledge + crag + 0.14 * THREE.MathUtils.smoothstep(v, 0.65, 1);
+        // Columnar basalt vertical fluting & wave-cut basal undercut on steep sea stacks.
+        const stack = o.undercut >= 0.12 ? 1 : 0;
+        const flute = stack * (Math.abs(Math.sin(a * 11 + seed)) - 0.5) * 0.055 * Math.sin(v * Math.PI);
+        const waveNotch = stack * -0.08 * Math.exp(-Math.pow((y - 0.12) / 0.32, 2));
+        r *= 1 + bulge + ledge + crag + flute + waveNotch + 0.14 * THREE.MathUtils.smoothstep(v, 0.65, 1);
       }
       pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
       depth.push(rimY[s] - y);

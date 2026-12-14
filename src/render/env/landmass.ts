@@ -17,17 +17,20 @@ import {
   smoothstep,
   positionWorld,
   normalWorld,
+  normalWorldGeometry,
   cameraPosition,
+  dFdx,
+  dFdy,
   dot,
   max,
   mx_noise_float,
   mx_fractal_noise_float,
-  mx_worley_noise_vec2,
   attribute,
   color,
   vertexColor,
 } from 'three/tsl';
 import { bumpedNormal, globalSunDir } from '../board/materials';
+import { pbrTextures, packTangentPbr, sampleDualXZ, sampleTriplanar, unpackTangentDN, worldNormalToView } from '../board/pbrTextures';
 import { SEA_LEVEL } from '../board/layout';
 import { cloudShadeHere } from './clouds';
 
@@ -52,7 +55,7 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6, clou
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
   const f = 1 / scale;
   const p = positionWorld;
-  const up = normalWorld.y;
+  const up = normalWorldGeometry.y;
   const h = p.y.sub(SEA_LEVEL);
   // Fine detail fades out once it would be smaller than a pixel or so.
   const near = smoothstep(scale * 70, scale * 18, cameraPosition.sub(p).length());
@@ -62,24 +65,6 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6, clou
   // running down from the top, over a tone that varies in broad patches.
   const strata = sin(p.y.mul(f * 16).add(broad.mul(3)).add(mid.mul(1.6))).mul(0.5).add(0.5);
   const streak = mx_noise_float(vec3(p.x.mul(f * 3.2), p.y.mul(f * 0.35), p.z.mul(f * 3.2))).mul(0.5).add(0.5);
-  // Gate close-range rock Worley columns, bedding lines and fine grain behind near > 0.005 so
-  // far islands and planar mirror passes skip expensive 3D Worley cell loops completely.
-  const nearRock = Fn(() => {
-    const out = vec4(0, 0, 0, 0).toVar();
-    If(near.greaterThan(0.005), () => {
-      const fineV = mx_noise_float(p.mul(f * 7)).mul(near);
-      const bedV = smoothstep(0.88, 1.0, sin(p.y.mul(f * 23).add(broad.mul(2.5)))).mul(near);
-      const columns = mx_worley_noise_vec2(vec3(p.x.mul(f * 1.9), p.y.mul(f * 0.22), p.z.mul(f * 1.9)));
-      const jointV = smoothstep(0.06, 0.0, columns.y.sub(columns.x)).mul(smoothstep(-0.1, 0.25, mid)).mul(near);
-      const tuftV = mx_noise_float(p.mul(f * 18)).mul(near);
-      out.assign(vec4(fineV, bedV, jointV, tuftV));
-    });
-    return out;
-  })();
-  const fine = nearRock.x;
-  const bed = nearRock.y;
-  const joint = nearRock.z;
-  const tuftFine = nearRock.w;
   // Ground cover from slope: flat ground grows turf, steep ground stays bare.
   const turf = smoothstep(turfSlope, turfSlope + 0.24, up.add(mid.mul(0.14)));
   const forest = smoothstep(0.05, 0.3, mx_noise_float(p.mul(f * 0.8)).add(broad.mul(0.3))).mul(turf);
@@ -94,21 +79,38 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6, clou
   const snow = Number.isFinite(snowLine)
     ? smoothstep(snowLine - scale * 0.6, snowLine + scale * 0.6, p.y.add(mid.mul(scale * 0.8))).mul(smoothstep(0.45, 0.75, up))
     : float(0);
+  // Triplanar stratifiedRock + dual-scale grassTurf replaces 3D Worley columns & fBM on near stacks.
+  const lTex = pbrTextures();
+  const landPbr = Fn(() => {
+    const lDpx = dFdx(positionWorld).toVar();
+    const lDpy = dFdy(positionWorld).toVar();
+    const nG = normalWorldGeometry;
+    const dN = vec3(0, 0, 0).toVar();
+    const ao = float(0.84).toVar();
+    const rough = float(0.92).toVar();
+    If(near.greaterThan(0.005), () => {
+      const rS = sampleTriplanar(lTex.stratifiedRock, p, nG, f * 0.95, lDpx, lDpy);
+      const gS = sampleDualXZ(lTex.grassTurf, p.xz, f * 0.85, lDpx.xz, lDpy.xz);
+      dN.assign(mix(rS.dN.mul(0.55), gS.dN.mul(0.28), turf).mul(near));
+      ao.assign(mix(float(0.84), mix(rS.ao, gS.ao, turf), near));
+      rough.assign(mix(float(0.92), mix(rS.rough, gS.rough, turf), near));
+    });
+    return packTangentPbr(dN, ao, rough, nG);
+  })();
   m.colorNode = Fn(() => {
+    const cav = landPbr.z.sub(0.76).mul(0.62).add(1).clamp(0.64, 1.14);
     const rock = mix(color('#3b342e'), color('#8a7e70'), strata.mul(0.5).add(mid.mul(0.3)).add(0.2).clamp(0, 1))
       .mul(mix(float(0.72), float(1.06), streak))
-      .mul(joint.mul(0.5).add(bed.mul(0.25)).oneMinus())
-      .mul(fine.mul(0.1).add(1))
+      .mul(cav)
       .toVar();
     // Moss and weed on the ledges just above the sea.
     rock.assign(mix(rock, color('#46552a'), smoothstep(shore * 0.8, shore * 0.15, h).mul(smoothstep(0.2, 0.55, up)).mul(0.6)));
     rock.assign(mix(rock, color('#3a2a1c'), soil.mul(0.85)));
     // Turf: greens varying in broad patches, sun-dried where the ground is highest and flattest.
-    // Clumpy grass: dark hollows and lit tufts at two scales, so the turf never reads flat.
-    const tufts = tuftFine.mul(0.5).add(mx_noise_float(p.mul(f * 4.5)).mul(0.5));
-    const meadow = mix(color('#405e22'), color('#6a8a35'), broad.mul(0.5).add(0.5)).mul(tufts.mul(0.3).add(1)).toVar();
+    const tufts = mx_noise_float(p.mul(f * 4.5)).mul(0.25).add(1);
+    const meadow = mix(color('#405e22'), color('#6a8a35'), broad.mul(0.5).add(0.5)).mul(tufts).mul(cav).toVar();
     meadow.assign(mix(meadow, color('#9a9450'), smoothstep(0.25, 0.6, mid).mul(0.35)));
-    const canopy = mix(color('#22391d'), color('#36522a'), fine.mul(0.5).add(0.5));
+    const canopy = mix(color('#22391d'), color('#36522a'), landPbr.z);
     const ground = mix(meadow, canopy, forest);
     const c = mix(rock, ground, turf).toVar();
     c.assign(mix(c, color('#cdbc8e'), beach));
@@ -118,9 +120,8 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6, clou
     return vec4(c, 1);
   })();
   // Tide-washed rock catches wet sky and sun specular highlights right down to the surf line.
-  m.roughnessNode = mix(mix(float(0.95), float(0.18), wet), float(0.6), snow);
-  const relief = strata.mul(0.4).sub(joint.mul(0.7)).sub(bed.mul(0.3)).add(streak.mul(0.3)).add(fine.mul(0.35)).mul(turf.oneMinus()).add(fine.mul(forest).mul(0.5));
-  m.normalNode = bumpedNormal(relief as Node<'float'>, scale * 0.03);
+  m.roughnessNode = mix(mix(landPbr.w.clamp(0.58, 0.96), float(0.18), wet), float(0.6), snow);
+  m.normalNode = worldNormalToView(unpackTangentDN(landPbr, normalWorldGeometry), 1);
   return m;
 }
 

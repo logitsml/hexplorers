@@ -36,7 +36,7 @@ export interface HeadlandSpec {
   seed: number;
 }
 
-const LEVELS = [0, -0.025, -0.07, -0.15, -0.27, -0.44, -0.68, -1.05];
+const LEVELS = [0, -0.025, -0.07, -0.15, -0.27, -0.38, -0.46, -0.66, -1.05];
 
 /**
  * Attributes the terrain and cliff shaders expect: exactly the set the island's own tops and
@@ -130,10 +130,12 @@ export function makeHeadland(spec: HeadlandSpec): { top: THREE.BufferGeometry; w
       const x0 = tp[(rimStart + j) * 3], y0 = tp[(rimStart + j) * 3 + 1], z0 = tp[(rimStart + j) * 3 + 2];
       const depth = -dy;
       const dx = x0 - ox, dz = z0 - oz;
-      // Ledges and bulges near the top, then a talus slope spreading out to the sea floor.
+      // Ledges, turf-lip tuck and wave-cut surf notch near SEA_LEVEL, then a flared talus shelf below water.
       const ledge = Math.round(noise.noise3(x0 * 6, li * 0.7, z0 * 6) * 3) / 3;
-      const bulge = 1 + Math.min(1, depth * 3) * (0.1 * noise.noise2(x0 * 7 + li, z0 * 7) + 0.05 * ledge) + 0.32 * Math.pow(depth, 1.3);
       const y = y0 + dy;
+      const lip = li === 1 ? -0.018 : li === 2 ? -0.009 : 0;
+      const notch = -0.032 * Math.exp(-Math.pow((y + 0.4) / 0.068, 2));
+      const bulge = 1 + lip + notch + Math.min(1, depth * 3) * (0.1 * noise.noise2(x0 * 7 + li, z0 * 7) + 0.05 * ledge) + 0.36 * Math.pow(depth, 1.3);
       wp.push(ox + dx * bulge, y, oz + dz * bulge);
       if (li <= 1) c.copy(soil).lerp(base, li === 0 ? 0.5 : 0);
       else if (y > -0.45) {
@@ -170,13 +172,27 @@ export function makeHeadlandRocks(spec: HeadlandSpec): THREE.BufferGeometry {
     const a = Math.atan2(spec.dirZ, spec.dirX) + (i / (n - 1) - 0.5) * 2.6;
     const r = spec.radius * (1.25 + 0.25 * Math.abs(noise.noise2(i * 3.1, 2)));
     const s = 0.045 + 0.04 * (noise.noise2(i * 1.7, 5) * 0.5 + 0.5);
-    const g = new THREE.IcosahedronGeometry(s, 1);
+    const g = new THREE.IcosahedronGeometry(s, 2);
     g.deleteAttribute('uv');
     const p = g.getAttribute('position');
+    // Sculpt planar-cleaved crags with 5 seeded shear planes instead of rounded potato noise.
+    const planes = Array.from({ length: 5 }, (_, pi) => {
+      const th = (pi * 1.2566 + i * 0.9 + spec.seed * 0.37) % (Math.PI * 2);
+      const ph = ((pi * 0.73 + i * 0.41) % 1.4) - 0.5;
+      const cph = Math.cos(ph);
+      return [Math.cos(th) * cph, Math.sin(ph), Math.sin(th) * cph, 0.72 + (noise.noise2(pi * 3.1 + i, spec.seed) * 0.5 + 0.5) * 0.22] as const;
+    });
     for (let k = 0; k < p.count; k++) {
-      const x = p.getX(k), y = p.getY(k), z = p.getZ(k);
-      const d = 1 + noise.noise3(x * 30 + i, y * 30, z * 30) * 0.25;
-      p.setXYZ(k, x * d, y * d * 0.7, z * d);
+      let x = p.getX(k) / s, y = p.getY(k) / s, z = p.getZ(k) / s;
+      const r0 = Math.hypot(x, y, z) || 1;
+      x /= r0; y /= r0; z /= r0;
+      let rad = 1 + noise.noise3(x * 3.6 + i, y * 3.6, z * 3.6) * 0.14;
+      for (const [nx, ny, nz, cut] of planes) {
+        const dp = x * nx + y * ny + z * nz;
+        if (dp > 0.15) rad = Math.min(rad, cut / dp);
+      }
+      rad = Math.max(0.56, Math.min(1.16, rad));
+      p.setXYZ(k, x * rad * s, y * rad * s * 0.72, z * rad * s);
     }
     g.translate(Math.cos(a) * r + spec.dirX * spec.radius * 0.35, -0.4 + s * 0.15, Math.sin(a) * r + spec.dirZ * spec.radius * 0.35);
     // Match terrain cliffRock's sqrt(linear) palette so headland boulders don't square to black lumps.

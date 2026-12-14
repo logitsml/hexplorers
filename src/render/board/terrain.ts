@@ -321,17 +321,22 @@ export function createTileShape(ctx: TileContext, noise: Noise): TileShape {
       }
       features.peaks = mounds;
       fn = (x, z) => {
+        const wx = x + cx, wz = z + cz;
         let h = 0.025 * (wn(x, z, 2.2) * 0.5 + 0.5);
         for (const m of mounds) h += m.h * bump(x, z, m.x, m.z, m.r) * (0.85 + 0.3 * wn(x, z, 4, 7));
+        // Subtle rain-wash erosion rills down steeper clay hill flanks.
+        if (h > 0.05) h += (noise.ridged2(wx * 6.5, wz * 6.5, 2) - 0.5) * 0.014 * smoothstep(0.05, 0.16, h);
         // Level yard around the kiln.
         const kd = Math.hypot(x - kiln.x, z - kiln.z);
         h = 0.03 + (h - 0.03) * smoothstep(0.12, 0.22, kd);
-        const pd = Math.hypot(x - pit.x, z - pit.z) / pit.r;
+        const pdRaw = Math.hypot(x - pit.x, z - pit.z) / pit.r;
+        // Organic hand-dug edge rather than a compass-perfect circular clay pit.
+        const pd = pdRaw * (1 + noise.noise2(wx * 5.2 + 3, wz * 5.2 - 2) * 0.11);
         if (pd < 1) {
-          // Terraced clay pit: flat benches with steep cut faces between them.
+          // Terraced clay pit: flat benches with crisp cut faces between them.
           const depth = 0.17 * Math.min(1, (1 - pd) * 1.4);
           const k = depth / 0.04;
-          const stepped = (Math.floor(k) + smoothstep(0.75, 1, k - Math.floor(k))) * 0.04;
+          const stepped = (Math.floor(k) + smoothstep(0.82, 1, k - Math.floor(k))) * 0.04;
           h = Math.min(h, 0.05) - stepped;
         }
         return baseRim(x, z) + mask(x, z) * h;
@@ -378,6 +383,8 @@ export function createTileShape(ctx: TileContext, noise: Noise): TileShape {
       const faceK = features.peaks.map((_, i) => (i === count ? 0.1 : rnd.range(0.22, 0.4)));
       const peakAngles = features.peaks.map(() => rnd.range(0, Math.PI * 2));
       const peakRidges = features.peaks.map(() => 5 + rnd.int(3));
+      const dipAng = rnd.range(0, Math.PI * 2);
+      const dipX = Math.cos(dipAng) * 0.09, dipZ = Math.sin(dipAng) * 0.09;
       fn = (x, z) => {
         let h = 0.05 * (wn(x, z, 2.6) * 0.5 + 0.5);
         const wx = x + cx, wz = z + cz;
@@ -389,12 +396,12 @@ export function createTileShape(ctx: TileContext, noise: Noise): TileShape {
           const cone = Math.max(0, 1 - d);
           // Concave alpine profile: steep near the summit, flattening into the foothills.
           const prof = Math.pow(cone, 1.35);
-          // Arêtes radiating from the summit with couloirs between them (domain-warped angle).
+          // Asymmetric sharp arêtes radiating from the summit with couloirs between them.
           const ang = Math.atan2(dz, dx) + warp + peakAngles[i];
-          const ridges = Math.pow(Math.abs(Math.cos(ang * peakRidges[i] * 0.5)), 1.4);
+          const ridges = Math.pow(1 - Math.abs(Math.sin(ang * peakRidges[i] * 0.5)), 1.65);
           const midSlope = Math.sin(Math.min(1, cone * 1.25) * Math.PI);
           const gully = noise.ridged2(wx * 7.5, wz * 7.5, 3);
-          let v = p.h * prof * (0.8 + 0.2 * ridges * (1 - cone * 0.4)) + (gully - 0.3) * 0.05 * midSlope;
+          let v = p.h * prof * (0.78 + 0.22 * ridges * (1 - cone * 0.35)) + (gully - 0.3) * 0.055 * midSlope;
           // Sharpen the summit slightly.
           v += p.h * Math.pow(cone, 6) * 0.08;
           // Smooth maximum blends neighbouring peaks into saddles instead of creases.
@@ -402,11 +409,11 @@ export function createTileShape(ctx: TileContext, noise: Noise): TileShape {
           const hh = Math.max(k - Math.abs(h - v), 0) / k;
           h = Math.max(h, v) + hh * hh * k * 0.25;
         });
-        // Strata ledges: gently terraced rock bands on the upper slopes.
+        // Dip-tilted geological strata ledges on the upper slopes (angled bedding rather than flat contour rings).
         if (h > 0.18) {
-          const t = h * 15;
-          const terr = (Math.floor(t) + smoothstep(0.35, 0.65, t - Math.floor(t))) / 15;
-          h = h + (terr - h) * 0.35 * smoothstep(0.18, 0.3, h);
+          const t = (h + wx * dipX + wz * dipZ) * 16;
+          const terr = (Math.floor(t) + smoothstep(0.35, 0.65, t - Math.floor(t))) / 16 - (wx * dipX + wz * dipZ);
+          h = h + (terr - h) * 0.36 * smoothstep(0.18, 0.3, h);
         }
         const lf = smoothstep(0.1, 0.19, ledge(x, z));
         h = 0.05 * (1 - lf) + h * lf;
@@ -989,7 +996,8 @@ export function buildTileGeometry(shape: TileShape, noise: Noise, rings = 36, ba
       colors[v * 3 + 2] = tmp.b;
     }
     if (shape.terrain === 'mountains') rocky[v] = Math.max(0.12, smoothstep(0.08, 0.3, y)) * (1 - smoothstep(0.62, 0.8, y) * (slope < 0.9 ? 1 : 0.3));
-    else if (shape.terrain === 'hills') rocky[v] = smoothstep(0.35, 0.9, slope) * 0.6;
+    // Keep terracotta clay hills on the dedicated clayLoam PBR material (only trace rock on the steepest pit cuts).
+    else if (shape.terrain === 'hills') rocky[v] = smoothstep(0.72, 1.15, slope) * 0.16;
     // Where ore veins may show in the rock (below the snow).
     if (shape.terrain === 'mountains') ore[v] = smoothstep(0.14, 0.24, y) * smoothstep(0.35, 0.8, slope) * (1 - smoothstep(0.5, 0.62, y));
     // Where tiny wildflowers may be speckled into the ground.
@@ -1079,7 +1087,8 @@ const LOOK_EXTRAS: Partial<Record<Terrain, Extras>> = {
 /** Rocky layered cliff walls around the tile perimeter (only open sides are visible). */
 function buildWalls(shape: TileShape, noise: Noise, perimStart: number, rings: number, topPos: number[]): { walls: THREE.BufferGeometry; inner: THREE.BufferGeometry } {
   const perim = 6 * rings;
-  const levels = [-0.02, -0.06, -0.13, -0.24, -0.38, -0.56, -0.78, -1.02, -1.3, CLIFF_BOTTOM];
+  // 12 vertical cliff rings with denser sampling around SEA_LEVEL (-0.40) for a sculpted wave-cut notch.
+  const levels = [-0.02, -0.055, -0.11, -0.19, -0.29, -0.37, -0.43, -0.52, -0.68, -0.92, -1.25, CLIFF_BOTTOM];
   const pos: number[] = [];
   const col: number[] = [];
   const cove: number[] = [];
@@ -1122,12 +1131,13 @@ function buildWalls(shape: TileShape, noise: Noise, perimStart: number, rings: n
       // Chunky blocks: quantised noise gives faceted ledges like broken basalt.
       const blk = noise.noise3(wx * 3.2, Math.floor(y * 9) * 0.37, wz * 3.2);
       const bulge = noise.noise3(wx * 2.6, y * 3.2, wz * 2.6) * 0.06 * depthT + Math.round(blk * 3) / 3 * 0.035 * depthT + noise.noise3(wx * 8, y * 9, wz * 8) * 0.016 * depthT;
-      // The top row must sit exactly on the turf edge (no slit to the sea below); the next
-      // row tucks in under the turf lip.
-      const lip = li === 1 ? -0.004 : 0;
-      const spread = y < SEA_LEVEL ? (SEA_LEVEL - y) * 0.07 : 0;
+      // The top row sits flush on the turf edge (no slit to the sea); the next two tuck beneath
+      // the overhanging turf lip, and surf carves a subtle wave-cut notch at SEA_LEVEL above a flared reef shelf.
+      const lip = li === 1 ? -0.015 : li === 2 ? -0.008 : 0;
+      const notch = -0.022 * Math.exp(-Math.pow((y - SEA_LEVEL) / 0.065, 2));
+      const spread = y < SEA_LEVEL ? (SEA_LEVEL - y) * 0.12 : 0;
       const jw = junctionFade(i);
-      const r = 1 + (lip + bulge + strata + spread) * jw;
+      const r = 1 + (lip + notch + bulge + strata + spread) * jw;
       row.push(pos.length / 3);
       pos.push(tx * r, y + noise.noise2(wx * 6 + li, wz * 6) * 0.012 * depthT * jw, tz * r);
       const band = noise.noise2(y * 7 + wx * 0.3, (wx + wz) * 1.2) * 0.5 + 0.5;

@@ -21,12 +21,12 @@ const SEAL_SCALE = 0.75;
 
 const C = (h: string) => new THREE.Color(h);
 
-/** A crescent of sand along one sea side, from the cliff foot down under the water. */
+/** A crescent of sand along one sea side, tucked beneath the undercut cliff down under the water. */
 function makeBeach(ax: number, az: number, bx: number, bz: number, rnd: Rand): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const U = 22;
-  const K = [0.99, 1.04, 1.1, 1.17, 1.25, 1.33];
-  const dry = C('#e3d09e'), damp = C('#c9b07c'), wet = C('#a68e62');
+  const U = 28;
+  const K = [0.975, 1.01, 1.055, 1.11, 1.175, 1.245, 1.315, 1.38];
+  const shingle = C('#a89b84'), dry = C('#e3d09e'), damp = C('#c9b07c'), wet = C('#a68e62');
   const rows: number[][] = [];
   const bulge = rnd.range(0.06, 0.12);
   const c = new THREE.Color();
@@ -39,8 +39,11 @@ function makeBeach(ax: number, az: number, bx: number, bz: number, rnd: Rand): T
       const x = (ax + (bx - ax) * u) * k;
       const z = (az + (bz - az) * u) * k;
       const t = j / (K.length - 1);
-      const y = SEA_LEVEL + 0.07 - t * 0.2 - (1 - taper) * 0.05 + Math.sin(u * 37 + j) * 0.004;
+      // Slight raised shingle berm at the cliff foot (j <= 1) sloping cleanly across the foreshore.
+      const bermBump = j === 1 ? 0.008 * taper : 0;
+      const y = SEA_LEVEL + 0.072 + bermBump - t * 0.205 - (1 - taper) * 0.05 + Math.sin(u * 37 + j) * 0.004;
       c.copy(dry).lerp(damp, Math.min(1, t * 1.6)).lerp(wet, Math.max(0, t * 2 - 0.9));
+      if (j <= 1) c.lerp(shingle, j === 0 ? 0.45 : 0.24);
       if (Math.sin(u * 120 + j * 7) > 0.92) c.multiplyScalar(0.85);
       row.push(b.vertex(x, y, z, c.clone()));
     });
@@ -48,13 +51,17 @@ function makeBeach(ax: number, az: number, bx: number, bz: number, rnd: Rand): T
   }
   for (let i = 0; i < U; i++)
     for (let j = 0; j < K.length - 1; j++) b.quad(rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1]);
-  // Pebbles and a shell or two along the tideline.
-  for (let n = 0; n < 9; n++) {
-    const u = rnd.range(0.15, 0.85), k = rnd.range(1.08, 1.16);
-    const p = smoothSphere(rnd.range(0.008, 0.016), 1);
-    p.scale(1, 0.55, 0.8);
-    const shell = rnd.chance(0.25);
-    b.addGeometry(p, compose((ax + (bx - ax) * u) * k, SEA_LEVEL + 0.035 - (k - 1) * 0.5, (az + (bz - az) * u) * k, 0, rnd.range(0, 6), 0), shell ? C('#f4e6d4') : C(rnd.chance(0.5) ? '#8d8478' : '#6f675e'));
+  // Pebbles, shingle cobbles and a few cream sea shells clustered along the berm & cove horns.
+  for (let n = 0; n < 20; n++) {
+    const horn = n < 8;
+    const u = horn ? (n % 2 ? rnd.range(0.08, 0.26) : rnd.range(0.74, 0.92)) : rnd.range(0.14, 0.86);
+    const k = horn ? rnd.range(1.02, 1.11) : rnd.range(1.03, 1.18);
+    const rad = horn ? rnd.range(0.011, 0.022) : rnd.range(0.007, 0.015);
+    const p = smoothSphere(rad, 1);
+    p.scale(1, rnd.range(0.45, 0.62), rnd.range(0.72, 0.95));
+    const shell = !horn && rnd.chance(0.28);
+    const y = SEA_LEVEL + 0.052 - (k - 1) * 0.48;
+    b.addGeometry(p, compose((ax + (bx - ax) * u) * k, y, (az + (bz - az) * u) * k, rnd.range(-0.15, 0.15), rnd.range(0, 6.28), rnd.range(-0.15, 0.15)), shell ? C('#f4e6d4') : C(rnd.chance(0.5) ? '#91877b' : '#70675e'));
     p.dispose();
   }
   return b.build(true);

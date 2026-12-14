@@ -13,6 +13,7 @@ import { WIND, windStrength, windTravel } from './wind';
 import { landMaterial, rangeMaterial } from './landmass';
 import { planScenery, type SceneryPlan } from './distantShapes';
 import { detailNormals } from './oceanDetail';
+import { generatePbrMaps, type PbrBuffers } from '../board/pbrMaps';
 import { unpack } from '../board/terrainPack';
 import { startScenery } from './sceneryJob';
 import { waterBurst, type ParticleSystem } from '../fx/particles';
@@ -583,10 +584,11 @@ export class DistantScenery {
   }
 }
 
-/** The scenery's plan and the sea's ripple normals, built by render/buildWorker.ts. */
+/** The scenery's plan, sea ripple normals and tileable PBR maps, built by render/buildWorker.ts. */
 export interface Scenery {
   plan: SceneryPlan;
   detail: Uint8Array;
+  pbr: PbrBuffers;
 }
 
 /**
@@ -596,7 +598,7 @@ export interface Scenery {
  */
 export async function loadScenery(): Promise<Scenery> {
   const built = await startScenery();
-  if (!built) return { plan: planScenery(), detail: detailNormals() };
-  const { plan, detail } = built;
-  return { plan: { ships: plan.ships, pieces: plan.pieces.map((p) => ({ ...p, geometry: unpack(p.geometry) })) }, detail };
+  if (!built) return { plan: planScenery(), detail: detailNormals(), pbr: generatePbrMaps() };
+  const { plan, detail, pbr } = built;
+  return { plan: { ships: plan.ships, pieces: plan.pieces.map((p) => ({ ...p, geometry: unpack(p.geometry) })) }, detail, pbr };
 }

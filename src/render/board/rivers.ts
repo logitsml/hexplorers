@@ -5,9 +5,10 @@
 // river pours over the cliff lip into the sea in a curtain of white water with spray at its foot.
 
 import * as THREE from 'three/webgpu';
-import { Fn, If, attribute, clamp, float, int, mix, mx_noise_float, mx_worley_noise_float, normalLocal, normalWorld, positionLocal, positionWorld, reflect, sin, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
+import { Fn, If, attribute, clamp, dFdx, dFdy, float, int, mix, mx_noise_float, normalLocal, normalWorld, positionLocal, positionWorld, reflect, sin, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
 import type { Node } from 'three/webgpu';
 import { pooled, bumpedNormal, detailFade, rockMaterial, foliageMaterial, type TileEffects } from './materials';
+import { pbrTextures, sampleGrad2D } from './pbrTextures';
 import { windDir, windStrength } from '../env/wind';
 import { cloudShadeHere } from '../env/clouds';
 import { lampColor } from '../fx/lamps';
@@ -123,9 +124,13 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
   const froth = max(streak.mul(0.65).add(pocket.mul(0.35)), rapidFroth.mul(0.88));
   const foam = smoothstep(float(1.0).sub(carry.mul(0.6)), float(1.1).sub(carry.mul(0.45)), froth).mul(oil.oneMinus());
   // The island's fresh water (FRESH: the lake's): deep in the middle, paler and greener in the
-  // shallows at the banks. Parallax submerged cobble riverbed shows cleanly beneath clear flow.
+  // shallows at the banks. Parallax submerged cobble riverbed uses a single mipmapped clayLoam
+  // lookup instead of a 27-cell 3D Worley loop.
   const cobbleFade = detailFade(48);
+  const bedTex = pbrTextures().clayLoam;
   const bedCol = Fn(() => {
+    const rDpx = dFdx(positionWorld.xz).toVar();
+    const rDpy = dFdy(positionWorld.xz).toVar();
     const out = vec3(0, 0, 0).toVar();
     const clearBed = smoothstep(0.65, 0.05, tumble).mul(calm.oneMinus()).mul(oil.oneMinus()).mul(foam.oneMinus()).mul(cobbleFade);
     If(clearBed.greaterThan(0.01), () => {
@@ -133,10 +138,9 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
       // Parabolic river cross-section depth: deepest in channel middle, shallowing toward rocky banks.
       const depth = float(1).sub(w.w.mul(w.w).clamp(0, 1)).mul(0.022).add(0.004);
       const refrP = positionWorld.xz.sub(view.xz.div(max(view.y, 0.35)).mul(depth)).add(vec2(ripple.mul(0.004), warp.mul(0.004)));
-      const stoneCell = mx_worley_noise_float(vec3(refrP.mul(46), 1.7));
-      const cobble = smoothstep(0.68, 0.16, stoneCell);
-      const tintN = mx_noise_float(vec3(refrP.mul(22), 4.1)).mul(0.5).add(0.5);
-      const stoneCol = mix(vec3(0.08, 0.075, 0.062), vec3(0.18, 0.165, 0.13), tintN).mul(cobble.mul(0.45).add(0.6));
+      const s = sampleGrad2D(bedTex, refrP.mul(4.5), rDpx.mul(4.5), rDpy.mul(4.5));
+      const cobble = smoothstep(0.45, 0.92, s.ao);
+      const stoneCol = mix(vec3(0.075, 0.07, 0.058), vec3(0.18, 0.165, 0.13), s.rough.oneMinus().mul(0.65).add(0.2)).mul(cobble.mul(0.5).add(0.55));
       out.assign(stoneCol.mul(clearBed));
     });
     return out;

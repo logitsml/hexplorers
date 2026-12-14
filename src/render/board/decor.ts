@@ -263,30 +263,58 @@ export class Decor {
     map.commit();
   }
 
-  /** Dark, chunky boulders piled at the foot of every sea cliff, breaking up the hex outline. */
+  /** Organic coastal crag & tidal-rock clusters piled at the foot of sea cliffs, breaking up hex outlines. */
   private shoreRocks(t: TileInfo, rnd: Rand) {
     const land = t.shape.ctx.landSide;
+    const place = (x: number, z: number, s: number, sy: number, sink: number) => {
+      this.batches.get(`shoreRock${rnd.int(3)}`).add({
+        matrix: trs(t.hex.x + x, SEA_LEVEL - s * sink, t.hex.z + z, rnd.range(0, 6.28), s, sy, rnd.range(-0.28, 0.28), rnd.range(-0.28, 0.28)),
+        tile: t.hex.id,
+        // Order round the island (0..1), for the intro's wave of rising boulders.
+        phase: Math.min(1, Math.max(0, (Math.atan2(t.hex.x + x, t.hex.z + z) + Math.PI) / (Math.PI * 2) + rnd.range(-0.03, 0.03))),
+        color: this.tint(rnd, '#ffffff', 0.02, 0.08),
+      });
+    };
     for (let side = 0; side < 6; side++) {
       if (land[side]) continue;
       const [ax, az] = CORNER_OFFSETS[side];
       const [bx, bz] = CORNER_OFFSETS[(side + 1) % 6];
-      // A sandy cove keeps just a rock or two at each horn, framing it.
       const beach = isBeachSide(t.shape.seed, side);
-      const n = beach ? 3 : 5 + rnd.int(5);
-      for (let i = 0; i < n; i++) {
-        const u = beach ? (i % 2 ? rnd.range(-0.05, 0.1) : rnd.range(0.9, 1.05)) : rnd.range(-0.05, 1.05);
-        const out = rnd.range(1.03, 1.16);
-        const x = (ax + (bx - ax) * u) * out;
-        const z = (az + (bz - az) * u) * out;
-        const s = rnd.range(0.07, 0.17);
-        const y = SEA_LEVEL - s * rnd.range(0.2, 0.7);
-        this.batches.get(`shoreRock${rnd.int(3)}`).add({
-          matrix: trs(t.hex.x + x, y, t.hex.z + z, rnd.range(0, 6.28), s, s * rnd.range(0.8, 1.6), rnd.range(-0.3, 0.3), rnd.range(-0.3, 0.3)),
-          tile: t.hex.id,
-          // Order round the island (0..1), for the intro's wave of rising boulders.
-          phase: Math.min(1, Math.max(0, (Math.atan2(t.hex.x + x, t.hex.z + z) + Math.PI) / (Math.PI * 2) + rnd.range(-0.03, 0.03))),
-          color: this.tint(rnd, '#ffffff', 0.02, 0.08),
-        });
+      if (beach) {
+        // Sandy coves keep framed rocky horns (a hero outcrop + 1–2 low tidal cobbles on each horn).
+        for (const hornU of [rnd.range(-0.03, 0.08), rnd.range(0.92, 1.03)]) {
+          const out = rnd.range(1.04, 1.13);
+          const hx = (ax + (bx - ax) * hornU) * out;
+          const hz = (az + (bz - az) * hornU) * out;
+          const hs = rnd.range(0.10, 0.16);
+          place(hx, hz, hs, hs * rnd.range(0.85, 1.35), rnd.range(0.25, 0.55));
+          const sx = hx + rnd.range(-0.09, 0.09), sz = hz + rnd.range(-0.09, 0.09);
+          const ss = rnd.range(0.05, 0.085);
+          place(sx, sz, ss, ss * rnd.range(0.7, 1.05), rnd.range(0.4, 0.72));
+        }
+        continue;
+      }
+      // Cliff sides group into 2–3 natural formations: a hero crag flanked by wet tidal rocks + occasional offshore skerry.
+      const clusters = 2 + rnd.int(2);
+      for (let c = 0; c < clusters; c++) {
+        const u = ((c + 0.5) / clusters + rnd.range(-0.14, 0.14));
+        const out = rnd.range(1.03, 1.13);
+        const cx = (ax + (bx - ax) * u) * out;
+        const cz = (az + (bz - az) * u) * out;
+        const hs = rnd.range(0.12, 0.19);
+        place(cx, cz, hs, hs * rnd.range(0.9, 1.5), rnd.range(0.2, 0.5));
+        const flanks = 2 + rnd.int(2);
+        for (let k = 0; k < flanks; k++) {
+          const ang = rnd.range(0, 6.28);
+          const dist = hs * rnd.range(0.65, 1.25);
+          const fs = rnd.range(0.05, 0.095);
+          place(cx + Math.cos(ang) * dist, cz + Math.sin(ang) * dist, fs, fs * rnd.range(0.65, 1.15), rnd.range(0.35, 0.72));
+        }
+      }
+      if (rnd.chance(0.45)) {
+        const su = rnd.range(0.2, 0.8), sout = rnd.range(1.22, 1.33);
+        const ss = rnd.range(0.065, 0.11);
+        place((ax + (bx - ax) * su) * sout, (az + (bz - az) * su) * sout, ss, ss * rnd.range(0.6, 0.95), rnd.range(0.45, 0.75));
       }
     }
   }

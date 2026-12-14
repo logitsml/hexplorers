@@ -26,6 +26,7 @@ import { discSpots } from './board/discSpots';
 import { TileSet, terrainRings } from './board/tiles';
 import { TerrainPool } from './board/terrainPool';
 import { TileEffects, globalSunDir, globalSunTint, skyReflTint, weatherWet } from './board/materials';
+import { disposePbrTextures, initPbrTextures } from './board/pbrTextures';
 import { Decor, pieceAnchors, type Reserved } from './board/decor';
 import { ParticleSystem, SpriteTextures, waterBurst } from './fx/particles';
 import type { LifeContext, LifeModule } from './board/life/common';
@@ -356,6 +357,7 @@ export class World {
     const scenery = await this.scenery;
     this.distant.fill(scenery.plan);
     this.oceanDetail = scenery.detail;
+    initPbrTextures(scenery.pbr);
   }
 
   /**
@@ -1710,6 +1712,7 @@ export class World {
     this.time.dispose();
     this.rig.dispose();
     this.stage.dispose();
+    disposePbrTextures();
     this.frameHandlers.clear();
   }
 }

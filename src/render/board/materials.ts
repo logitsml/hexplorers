@@ -32,7 +32,6 @@ import {
   luminance,
   time,
   mx_noise_float,
-  mx_fractal_noise_float,
   clamp,
   color,
   floor,
@@ -63,6 +62,7 @@ import {
   renderGroup,
 } from 'three/tsl';
 import { MAX_LAND } from '../../engine/maps/custom';
+import { pbrTextures, packTangentPbr, sampleDualXZ, sampleGrad2D, sampleTriplanar, unpackTangentDN, worldNormalToView } from './pbrTextures';
 import { SEA_LEVEL } from './layout';
 import { WATERLINE } from './terrain';
 import { ContactMap, TrailMap } from './contact';
@@ -520,17 +520,15 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     });
     return v;
   })();
-  // Rock strata, grain, crags and moss (x, y, z, w) on rocky ground, shared by the relief and
-  // the shading so the fragment shader evaluates the noise once.
+  // Macro rock strata & moss mask on rocky ground (heavy 3D fBM/Worley grain is now supplied by
+  // mipmapped triplanar `stratifiedRock` PBR DataTexture below, cutting fragment ALU sharply).
   const rockNoise = Fn(() => {
-    const v = vec4(0, 0, 0, 0).toVar();
+    const v = vec2(0, 0).toVar();
     If(rocky.greaterThan(0), () => {
       const p = positionWorld;
       v.assign(
-        vec4(
+        vec2(
           sin(p.y.mul(46).add(mx_noise_float(p.mul(vec3(3, 1, 3))).mul(3.6))),
-          mx_fractal_noise_float(p.mul(vec3(14, 30, 14)), 3, 2, 0.5),
-          mx_worley_noise_float(p.mul(9)),
           mx_noise_float(p.mul(5.5)).mul(0.5).add(0.5),
         ),
       );
@@ -538,7 +536,6 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     return v;
   })();
   const strata = rockNoise.x;
-  const grain = rockNoise.y;
   // The expansions' looks tell the shader two more things through the signs of attributes that
   // are never negative on the classic tiles (see terrain.ts): standing water and its soaked
   // margin through `meadow`, and gold in the gravel through `ore`.
@@ -601,10 +598,10 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     return v;
   })();
   const snowMask = smoothstep(0.82, 0.9, luminance(vertexColor().rgb)).mul(smoothstep(0.6, 0.85, normalWorldGeometry.y));
-  const mossMask = rocky.mul(smoothstep(0.55, 0.85, normalWorldGeometry.y)).mul(smoothstep(0.45, 0.05, dot(normalWorldGeometry, effects.sunDir.normalize()))).mul(smoothstep(0.35, 0.7, rockNoise.w));
+  const mossMask = rocky.mul(smoothstep(0.55, 0.85, normalWorldGeometry.y)).mul(smoothstep(0.45, 0.05, dot(normalWorldGeometry, effects.sunDir.normalize()))).mul(smoothstep(0.35, 0.7, rockNoise.y));
   // Detect dry warm desert/oasis sand only (high green distinguishes golden sand from terracotta
   // clay, and gold.oneMinus() keeps bounty ochre separate); use normalWorldGeometry because
-  // windRelief feeds m.normalNode (reading normalWorld there would create a shader normal cycle).
+  // terrainPbr feeds m.normalNode (reading normalWorld there would create a shader normal cycle).
   const sandMask = smoothstep(0.16, 0.3, vertexColor().r.sub(vertexColor().b))
     .mul(smoothstep(0.32, 0.46, vertexColor().g))
     .mul(grassy(vertexColor().rgb).oneMinus())
@@ -613,62 +610,74 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     .mul(snowMask.oneMinus())
     .mul(standing.oneMinus())
     .mul(smoothstep(0.72, 0.9, normalWorldGeometry.y));
+  const greenMask = grassy(vertexColor().rgb).mul(rocky.oneMinus()).mul(standing.oneMinus());
+  const clayMask = greenMask.oneMinus().mul(rocky.oneMinus()).mul(sandMask.oneMinus()).mul(snowMask.oneMinus()).mul(standing.oneMinus());
   const puddleRings = rainRings(positionWorld.xz, effects.rain, 26).mul(0.35).mul(detailFade(26));
-  // Close-up micro-detail gated cleanly past default High/Ultra table overview (zero cost afar, crisp tactile relief zoomed in).
-  const closeFade = detailFade(78).toVar();
-  const fineFade = detailFade(140).toVar();
-  const sastrugiFade = detailFade(42).toVar();
-  const rockMicro = Fn(() => {
-    const v = vec2(0, 0).toVar();
-    If(rocky.mul(closeFade).greaterThan(0.002), () => {
-      const p = positionWorld;
-      // Multi-octave mineral grit + angular cellular micro-facets (no zero-crossing contour loops on clay hills).
-      const grit = mx_fractal_noise_float(p.mul(vec3(36, 72, 36)), 3, 2.1, 0.52).mul(closeFade);
-      const crystal = float(0).toVar();
-      If(fineFade.greaterThan(0.002), () => {
-        crystal.assign(mx_noise_float(p.mul(125)).mul(fineFade));
-      });
-      const facets = mx_worley_noise_float(p.mul(32)).sub(0.5).mul(closeFade);
-      v.assign(vec2(grit.mul(0.58).add(crystal.mul(0.42)), facets));
-    });
-    return v;
-  })();
-  const turfMicro = Fn(() => {
-    const v = float(0).toVar();
-    If(rocky.oneMinus().mul(closeFade).greaterThan(0.002), () => {
-      const p = positionWorld;
-      const base = mx_noise_float(p.mul(58)).mul(0.6).mul(closeFade).toVar();
-      If(fineFade.greaterThan(0.002), () => {
-        base.addAssign(mx_noise_float(p.mul(130)).mul(0.4).mul(fineFade));
-      });
-      v.assign(base);
-    });
-    return v;
-  })();
-  // Wind-carved alpine snow sastrugi and aeolian desert ripples (close-up relief only, 0ms afar).
-  const windRelief = Fn(() => {
-    const h = float(0).toVar();
+  const pbrTex = pbrTextures();
+  // Biome-branched mipmapped PBR sampling (grassTurf, stratifiedRock, clayLoam, windSand):
+  // replaces ~17 per-pixel 3D Simplex/Worley calls with 1-pixel sharp anisotropic hardware textures.
+  const terrainPbr = Fn(() => {
     const p = positionWorld;
-    If(snowMask.mul(sastrugiFade).greaterThan(0.002), () => {
-      const along = dot(p.xz, windDir).mul(14);
-      const across = p.x.mul(windDir.y.negate()).add(p.z.mul(windDir.x)).mul(44);
-      const ridge = mx_noise_float(vec3(along, across, p.y.mul(8)));
-      h.addAssign(ridge.mul(0.0022).mul(snowMask).mul(sastrugiFade));
+    // Hoist linear screen derivatives into Fn-local vars unconditionally before any If() for WGSL uniformity.
+    const dpx = dFdx(p).toVar();
+    const dpy = dFdy(p).toVar();
+    const nG = normalWorldGeometry;
+    const dN = vec3(0, 0, 0).toVar();
+    const aoAcc = float(0).toVar();
+    const roughAcc = float(0).toVar();
+    const wAcc = float(0).toVar();
+    const wornHint = max(contactSample.y, smoothstep(0.5, 1, trailSample).mul(0.85)).mul(rocky.oneMinus());
+    const wGrass = greenMask.mul(wornHint.mul(0.85).oneMinus());
+    const wClay = clamp(clayMask.add(greenMask.mul(wornHint.mul(0.85))), 0, 1);
+    const wRock = rocky.mul(snowMask.oneMinus());
+    const wSand = max(sandMask, snowMask);
+    If(wGrass.greaterThan(0.005), () => {
+      const s = sampleDualXZ(pbrTex.grassTurf, p.xz, 1.55, dpx.xz, dpy.xz);
+      dN.addAssign(s.dN.mul(wGrass.mul(0.26)));
+      aoAcc.addAssign(s.ao.mul(wGrass));
+      roughAcc.addAssign(s.rough.mul(wGrass));
+      wAcc.addAssign(wGrass);
     });
-    If(sandMask.mul(closeFade).greaterThan(0.002), () => {
-      const along = dot(p.xz, windDir).mul(48);
-      const across = p.x.mul(windDir.y.negate()).add(p.z.mul(windDir.x)).mul(9);
-      const warp = mx_noise_float(vec3(p.xz.mul(5.2), 1.3)).mul(2.4);
-      const ripple = sin(along.add(warp).add(sin(across).mul(0.4))).mul(0.5).add(0.5);
-      h.addAssign(ripple.mul(0.0016).mul(sandMask).mul(closeFade));
+    If(wRock.greaterThan(0.005), () => {
+      const s = sampleTriplanar(pbrTex.stratifiedRock, p, nG, 1.45, dpx, dpy);
+      dN.addAssign(s.dN.mul(wRock.mul(0.58)));
+      aoAcc.addAssign(s.ao.mul(wRock));
+      roughAcc.addAssign(s.rough.mul(wRock));
+      wAcc.addAssign(wRock);
     });
-    return h;
+    If(wClay.greaterThan(0.005), () => {
+      const s = sampleDualXZ(pbrTex.clayLoam, p.xz, 1.85, dpx.xz, dpy.xz);
+      dN.addAssign(s.dN.mul(wClay.mul(0.38)));
+      aoAcc.addAssign(s.ao.mul(wClay));
+      roughAcc.addAssign(s.rough.mul(wClay));
+      wAcc.addAssign(wClay);
+    });
+    If(wSand.greaterThan(0.005), () => {
+      // Align aeolian ripples & alpine snow sastrugi along the prevailing wind vector.
+      const along = dot(p.xz, windDir);
+      const across = p.x.mul(windDir.y.negate()).add(p.z.mul(windDir.x));
+      const dAx = vec2(dot(dpx.xz, windDir), dpx.x.mul(windDir.y.negate()).add(dpx.z.mul(windDir.x)));
+      const dAy = vec2(dot(dpy.xz, windDir), dpy.x.mul(windDir.y.negate()).add(dpy.z.mul(windDir.x)));
+      const sc = mix(float(2.45), float(1.15), snowMask);
+      const s = sampleGrad2D(pbrTex.windSand, vec2(along, across).mul(sc), dAx.mul(sc), dAy.mul(sc));
+      const nxW = windDir.x.mul(s.nx).sub(windDir.y.mul(s.ny));
+      const nzW = windDir.y.mul(s.nx).add(windDir.x.mul(s.ny));
+      const sandStr = mix(float(0.24), float(0.18), snowMask);
+      dN.addAssign(vec3(nxW, float(0), nzW).mul(wSand).mul(sandStr));
+      aoAcc.addAssign(mix(s.ao, float(0.92), snowMask.mul(0.55)).mul(wSand));
+      roughAcc.addAssign(mix(s.rough, float(0.60), snowMask).mul(wSand));
+      wAcc.addAssign(wSand);
+    });
+    const invW = float(1).div(wAcc.max(1e-4));
+    const normAo = wAcc.greaterThan(0.001).select(aoAcc.mul(invW), float(0.84));
+    const normRough = wAcc.greaterThan(0.001).select(roughAcc.mul(invW), float(0.88));
+    return packTangentPbr(dN, normAo, normRough, nG);
   })();
   m.normalNode = Fn(() => {
-    const p = positionWorld;
-    const rock = strata.mul(0.005).add(grain.mul(0.007)).add(rockNoise.z.mul(0.012)).add(rockMicro.x.mul(0.0042)).add(rockMicro.y.mul(0.0038));
-    const turf = mx_noise_float(p.mul(28)).mul(0.0022).mul(detailFade(28)).add(turfMicro.mul(0.0024));
-    const ground = bumpedNormal(mix(turf, rock, rocky).add(windRelief), 1);
+    const dN = unpackTangentDN(terrainPbr, normalWorldGeometry);
+    // Subtle macro strata slope tilt on steep mountain faces layered cleanly with 1-pixel PBR normals.
+    const strataTilt = vec3(normalWorldGeometry.x, float(0), normalWorldGeometry.z).mul(strata.mul(0.11).mul(rocky));
+    const ground = worldNormalToView(dN.add(strataTilt), 1);
     // Puddles: flat water, ringed by double-crest raindrops while it rains.
     const water = transformNormalToView(normalize(vec3(puddleRings.x.negate().add(ripples.x), 1, puddleRings.y.negate().add(ripples.y))));
     return normalize(mix(ground, water, max(pool.x, standing)));
@@ -686,29 +695,27 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
   const wetness = max(effects.wet, emergedWet);
   m.colorNode = Fn(() => {
     const p = positionWorld;
-    // Fine variation, filtered so it never turns to sparkle in the distance, under broad
-    // island-wide and per-tile variation that breaks up repeats.
-    const micro = mx_noise_float(p.mul(22)).mul(0.07).mul(detailFade(22)).add(mx_noise_float(p.mul(6.5)).mul(0.05).mul(detailFade(6.5))).add(turfMicro.mul(0.075));
-    const c = vertexAlbedo().mul(micro.add(1)).mul(vertexTint()).mul(tileTint(tile)).toVar();
+    // Broad island-wide variation + mean-normalized micro-cavity AO from the tileable PBR maps
+    // (deepens grass roots, rock fissures, clay pebble sockets and sand troughs without dulling daylight).
+    const broad = mx_noise_float(p.mul(6.5)).mul(0.055).mul(detailFade(6.5));
+    const cavStrength = mix(float(0.44), float(0.72), rocky);
+    const cavityShade = terrainPbr.z.sub(0.78).mul(cavStrength).add(1).clamp(0.68, 1.14);
+    const c = vertexAlbedo().mul(broad.add(1)).mul(cavityShade).mul(vertexTint()).mul(tileTint(tile)).toVar();
     const green = grassy(vertexColor().rgb).mul(rocky.oneMinus());
     // Gusts sweeping over the turf: blades bent by the wind show their paler sides.
     c.assign(c.mul(gust(p.xz).mul(green).mul(0.08).add(1)));
-    // Rock strata, mineral grain, and crisp close-up cellular micro-facets on steep rocky ground.
-    const rockShade = mix(float(1), strata.mul(0.15).add(0.97).mul(grain.mul(0.15).add(0.97)).mul(rockMicro.x.mul(0.14).add(1)).mul(rockMicro.y.mul(0.16).add(1)), rocky);
+    // Macro strata bands on steep mountain faces (micro facets come from stratifiedRock cavity AO).
+    const rockShade = mix(float(1), strata.mul(0.14).add(0.97), rocky);
     c.assign(c.mul(rockShade));
     // Moss settles on rock that faces up but away from the sun (damp, shaded ledges), and
-    // gravel collects on the moderately steep ground at the foot of crags.
+    // scree highlights pick up on moderately steep foothills via the texture's cavity crests.
     const sunward = dot(normalWorld, effects.sunDir.normalize());
     c.assign(mix(c, vec3(0.03, 0.05, 0.012), mossMask.mul(0.55)));
     // Alpine snow shadow tint: cool glacial blue in shaded hollows so peaks read crisp and sculptural.
     c.assign(mix(c, c.mul(vec3(0.86, 0.93, 1.06)), snowMask.mul(smoothstep(0.32, -0.1, sunward)).mul(0.55)));
     const gravel = rocky.mul(smoothstep(0.5, 0.7, normalWorld.y)).mul(smoothstep(0.92, 0.75, normalWorld.y));
-    const fade60 = detailFade(60).toVar();
-    const pebbles = float(0).toVar();
-    If(gravel.mul(fade60).greaterThan(0), () => {
-      pebbles.assign(smoothstep(0.55, 0.8, mx_worley_noise_float(p.mul(60)).oneMinus()).mul(fade60));
-    });
-    c.assign(mix(c, c.mul(1.25).add(0.008), gravel.mul(pebbles).mul(0.6)));
+    const screeCrest = smoothstep(0.74, 0.94, terrainPbr.z);
+    c.assign(mix(c, c.mul(1.22).add(0.006), gravel.mul(screeCrest).mul(0.55)));
     // Where things stand: darker in their shade, and bare, trodden earth round buildings and
     // the ends of roads (reusing the hoisted contact and trail samples).
     const contact = contactSample;
@@ -723,7 +730,7 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     });
     // Packed earth is paler and dustier than the turf it replaces (a darker brown just reads
     // as shaded grass).
-    c.assign(mix(c, vec3(0.11, 0.075, 0.04).mul(micro.add(1)), trodden.mul(0.9)));
+    c.assign(mix(c, vec3(0.11, 0.075, 0.04).mul(cavityShade), trodden.mul(0.9)));
     // Contact shade last, hugging whatever stands there.
     c.assign(c.mul(contact.x.mul(0.5).oneMinus()));
     // Ore veins: thin blue-silver seams threading through the mountain rock.
@@ -813,26 +820,30 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
       const gF = pow(max(dot(H, fF), 0), 120).mul(step(0.93, hF)).mul(fade240).mul(3.0);
       sparkle.addAssign(vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b).mul(vec3(0.94, 0.97, 1.04)).mul(gM.add(gF)).mul(snow).mul(cloud));
     });
-    // Subtle sunlit quartz sand sparkle close up on dry desert & oasis dunes (0ms afar).
-    If(sandMask.mul(fade240).greaterThan(0.002), () => {
+    // Delicate circular sunlit quartz pinpoints on dry desert & oasis dunes (circular cell mask
+    // avoids square voxel artifacts when zoomed close to a dune).
+    const fade320 = detailFade(320).toVar();
+    If(sandMask.mul(fade320).greaterThan(0.002), () => {
       const view = normalize(cameraPosition.sub(p));
       const H = normalize(view.add(effects.sunDir.normalize()));
-      const cQ = floor(p.mul(220));
+      const cQ = floor(p.mul(320));
       const hQ = fract(sin(dot(cQ, vec3(23.14, 61.82, 47.33))).mul(43758.5453));
       const fQ = normalize(normalWorld.add(vec3(fract(hQ.mul(17.3)).sub(0.5), 0, fract(hQ.mul(29.1)).sub(0.5)).mul(0.8)));
-      const gQ = pow(max(dot(H, fQ), 0), 90).mul(step(0.955, hQ)).mul(fade240).mul(1.1);
+      const spot = smoothstep(0.32, 0.08, fract(p.xz.mul(320)).sub(0.5).length());
+      const gQ = pow(max(dot(H, fQ), 0), 110).mul(step(0.96, hQ)).mul(spot).mul(fade320).mul(0.85);
       sparkle.addAssign(vec3(1.0, 0.93, 0.78).mul(effects.sunTint).mul(gQ).mul(sandMask).mul(wetness.mul(0.7).oneMinus()).mul(cloud));
     });
-    // Analytical Fresnel sky mirror reflection + sun glint on rainwater puddles (0ms in dry weather).
+    // Analytical Fresnel sky mirror reflection + sun glint on rainwater puddles (gentler sky glaze
+    // now that split specular IBL reflects the live sky & clouds physically).
     const puddleMirror = vec3(0, 0, 0).toVar();
     If(effects.puddles.greaterThanEqual(0.01), () => {
       const view = normalize(cameraPosition.sub(p));
       const pN = normalize(vec3(puddleRings.x.negate(), 1, puddleRings.y.negate()));
       const ndv = max(dot(pN, view), 0);
       const fr = float(0.04).add(float(0.96).mul(pow(float(1).sub(ndv), 4)));
-      const skyMirror = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(mix(float(0.32), float(0.14), effects.night));
+      const skyMirror = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(mix(float(0.18), float(0.08), effects.night));
       const rSun = reflect(view.negate(), pN);
-      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 96)).mul(0.65).mul(cloud);
+      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 96)).mul(0.6).mul(cloud);
       puddleMirror.assign(skyMirror.add(sunGlint).mul(pool.x).mul(standing.oneMinus()));
     });
     // (No sunflecks on a polluted tile: its canopy is dying or gone.)
@@ -844,9 +855,9 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
       const wN = normalize(vec3(ripples.x.negate(), 1, ripples.y.negate()));
       const ndv = max(dot(wN, view), 0);
       const fr = float(0.03).add(float(0.97).mul(pow(float(1).sub(ndv), 4.2)));
-      const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(mix(float(0.28), float(0.11), effects.night));
+      const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(mix(float(0.16), float(0.07), effects.night));
       const rSun = reflect(view.negate(), wN);
-      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 110)).mul(0.55).mul(cloud);
+      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 110)).mul(0.52).mul(cloud);
       const shallowRim = smoothstep(WATERLINE + 0.55, WATERLINE + 0.04, wetMark);
       const cWeb = sin(p.x.mul(18).add(sin(p.z.mul(15).add(effects.now.mul(1.3))).mul(1.2)))
         .mul(sin(p.z.mul(19).sub(effects.now.mul(1.1)))).mul(0.5).add(0.5).pow(3.0);
@@ -856,9 +867,9 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     });
     return glow.add(hover).add(shimmer).add(sparkle.mul(scarFor(effects, tile).oneMinus())).add(puddleMirror).add(dapple).add(standWater).add(embers(effects, scarFor(effects, tile)));
   })();
-  // Dry PBR roughness breakup (turf 0.93, rock 0.80, moss 0.72, crystalline snow 0.62); exclude
-  // snow from rain wetRough so mountain peaks never turn into glossy wet plastic in a storm.
-  const dryRough = mix(mix(mix(float(0.93), float(0.8), rocky), float(0.72), mossMask), float(0.62), snowMask);
+  // Physical micro-roughness breakup driven by the tileable PBR maps (waxy blades/quartz/pebbles
+  // catch subtle sky glints while soil hollows & fissures stay velvety matte); snow stays matte in storms.
+  const dryRough = mix(mix(terrainPbr.w.clamp(0.52, 0.97), float(0.72), mossMask), float(0.60), snowMask);
   const wetRough = mix(float(0.56), float(0.20), smoothstep(0.86, 0.98, normalWorld.y));
   const rainWetOn = wetness.mul(snowMask.oneMinus());
   m.roughnessNode = mix(mix(mix(mix(dryRough, wetRough, rainWetOn), float(0.28), max(oreVein, goldFleck)), float(0.58), soaked.mul(standing.oneMinus())), float(0.03), max(max(pool.x, standing), pool.y.mul(0.5)));
@@ -936,23 +947,38 @@ function makeBeachMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     });
     return out;
   })();
-  // Micro-relief normal for sand grain, foreshore contour ripples, glassy receding sheet and raised foam lip.
-  const sandGrain = mx_noise_float(p.mul(60)).mul(0.06).mul(detailFade(60)).add(mx_noise_float(p.mul(14)).mul(0.06));
-  const sandRipples = sin(p.y.mul(233).add(mx_noise_float(p.mul(vec3(5, 2, 5))).mul(7))).mul(0.07).mul(detailFade(22));
+  // Mipmapped windSand ripples blended with clayLoam shingle berm at the cliff foot (replaces
+  // 2×2 quad-quantized scalar sand bump with crisp 1-pixel normal + roughness + cavity AO).
+  const bTex = pbrTextures();
+  const berm = smoothstep(SEA_LEVEL + 0.036, SEA_LEVEL + 0.068, p.y);
+  const beachPbr = Fn(() => {
+    const dpx = dFdx(positionWorld.xz).toVar();
+    const dpy = dFdy(positionWorld.xz).toVar();
+    const sandS = sampleDualXZ(bTex.windSand, positionWorld.xz, 2.2, dpx, dpy);
+    const shingleS = sampleDualXZ(bTex.clayLoam, positionWorld.xz, 3.0, dpx, dpy);
+    const dN = mix(sandS.dN.mul(0.32), shingleS.dN.mul(0.45), berm.mul(0.65));
+    const ao = mix(sandS.ao, shingleS.ao, berm.mul(0.65));
+    const rough = mix(sandS.rough, shingleS.rough, berm.mul(0.65));
+    return packTangentPbr(dN, ao, rough, normalWorldGeometry);
+  })();
   const damp = smoothstep(SEA_LEVEL + 0.045, SEA_LEVEL - 0.01, p.y);
+  const contourWave = sin(p.y.mul(220).add(mx_noise_float(p.mul(vec3(5, 2, 5))).mul(6))).mul(0.06).mul(detailFade(22));
   m.normalNode = Fn(() => {
-    const sandH = sandGrain.mul(0.0018).add(sandRipples.mul(damp).mul(0.0032)).mul(backwash.oneMinus()).add(foam.mul(0.0048));
-    return bumpedNormal(sandH, 1);
+    const beachDN = unpackTangentDN(beachPbr, normalWorldGeometry);
+    const foamBump = vec3(normalWorldGeometry.x, float(0), normalWorldGeometry.z).mul(foam.mul(0.24));
+    const dN = beachDN.mul(backwash.oneMinus()).add(foamBump);
+    return worldNormalToView(dN, 1);
   })();
   m.colorNode = Fn(() => {
-    const c = vertexAlbedo().mul(sandGrain.add(1)).mul(sandRipples.mul(damp).add(1)).toVar();
+    const cav = beachPbr.z.sub(0.8).mul(0.42).add(1).clamp(0.74, 1.12);
+    const c = vertexAlbedo().mul(cav).mul(contourWave.mul(damp).add(1)).toVar();
     c.assign(c.mul(wet.mul(0.42).oneMinus()));
     // Under the swash the sand shows through shallow sea water, greener and darker.
     c.assign(mix(c, c.mul(vec3(0.3, 0.45, 0.45)).add(vec3(0.02, 0.15, 0.18)), sheet.mul(0.85)));
     c.assign(mix(c, vec3(0.92, 0.95, 0.96), foam.mul(0.92)));
     return vec4(blight(scorch(c, scarFor(effects, tileNode).mul(0.7)), fx.y), 1);
   })();
-  m.roughnessNode = mix(mix(float(0.95), float(0.16), wet), float(0.03), backwash.mul(foam.oneMinus()));
+  m.roughnessNode = mix(mix(beachPbr.w.clamp(0.58, 0.94), float(0.15), wet), float(0.03), backwash.mul(foam.oneMinus()));
   m.emissiveNode = Fn(() => {
     const base = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(foam.mul(luminance(effects.sunTint).mul(0.12).add(0.02)))).toVar();
     // Mirror-smooth receding water sheet + wet-sand Fresnel sky reflection and sun glint.
@@ -960,8 +986,8 @@ function makeBeachMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     const ndv = max(dot(normalWorld, view), 0);
     const fr = float(0.03).add(float(0.97).mul(pow(float(1).sub(ndv), 3.8)));
     const film = max(wet.mul(0.58), backwash).mul(foam.oneMinus());
-    const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(film).mul(mix(float(0.36), float(0.12), effects.night));
-    const sunSpec = effects.sunTint.mul(pow(max(dot(reflect(view.negate(), normalWorld), effects.sunDir.normalize()), 0), 76)).mul(film).mul(0.42).mul(cloudShadeHere);
+    const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(film).mul(mix(float(0.20), float(0.08), effects.night));
+    const sunSpec = effects.sunTint.mul(pow(max(dot(reflect(view.negate(), normalWorld), effects.sunDir.normalize()), 0), 76)).mul(film).mul(0.38).mul(cloudShadeHere);
     base.addAssign(skyGlaze.add(sunSpec));
     return base;
   })();
@@ -994,50 +1020,42 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
   const topsoil = smoothstep(0.08, 0.035, depth);
   const subsoil = smoothstep(0.03, 0.07, depth).mul(smoothstep(0.27, 0.2, depth));
   const rock = smoothstep(0.19, 0.29, depth);
-  // Each noise below only runs where its result is used: elsewhere it would be multiplied by
-  // zero. (Screen derivatives stay outside the branches.)
-  // Stones in the subsoil and rock (x = stone, y = dome, z = its tint): Worley cells in a
-  // squashed space so they read as rounded cobbles in the bank.
-  const stones = Fn(() => {
-    const v = vec3(0, 0, 0).toVar();
-    If(subsoil.add(rock).greaterThan(0), () => {
-      const stoneSpace = vec3(positionWorld.x.mul(15), depth.mul(21), positionWorld.z.mul(15));
-      const f1 = mx_worley_noise_float(stoneSpace);
-      // Stone size and density vary across the bank: gravelly patches and bare clay.
-      const sizeN = mx_noise_float(positionWorld.mul(3.1)).mul(0.5).add(0.5);
-      const radius = sizeN.mul(0.16).add(0.14);
-      const density = smoothstep(-0.35, 0.15, mx_noise_float(positionWorld.mul(1.7).add(7)));
-      const stone = smoothstep(radius.add(0.05), radius.sub(0.03), f1).mul(subsoil.add(rock.mul(0.35))).mul(density);
-      // Dome shading: light crown, darker toward the rim, so cobbles read as raised.
-      const dome = f1.div(radius.add(0.05)).clamp(0, 1).oneMinus();
-      v.assign(vec3(stone, dome, mx_noise_float(stoneSpace.mul(0.37)).mul(0.5).add(0.5)));
+  // Mipmapped triplanar PBR cliff strata (`stratifiedRock` on lower bedrock, `clayLoam` cobble-earth
+  // on upper topsoil & subsoil): replaces 4× 27-cell 3D Worley loops and 3-oct fBM with 1-pixel sharp
+  // anisotropic textures while preserving macro bedding bands, hanging turf roots and surf lace.
+  const cTex = pbrTextures();
+  const cliffPbr = Fn(() => {
+    const p = positionWorld;
+    const cDpx = dFdx(p).toVar();
+    const cDpy = dFdy(p).toVar();
+    const nG = normalWorldGeometry;
+    const dN = vec3(0, 0, 0).toVar();
+    const aoAcc = float(0).toVar();
+    const roughAcc = float(0).toVar();
+    const wAcc = float(0).toVar();
+    const wSoil = clamp(topsoil.add(subsoil), 0, 1);
+    const wRock = rock;
+    If(wSoil.greaterThan(0.005), () => {
+      const s = sampleTriplanar(cTex.clayLoam, p, nG, 2.2, cDpx, cDpy);
+      dN.addAssign(s.dN.mul(wSoil.mul(0.55)));
+      aoAcc.addAssign(s.ao.mul(wSoil));
+      roughAcc.addAssign(s.rough.mul(wSoil));
+      wAcc.addAssign(wSoil);
     });
-    return v;
+    If(wRock.greaterThan(0.005), () => {
+      const s = sampleTriplanar(cTex.stratifiedRock, p, nG, 1.85, cDpx, cDpy);
+      dN.addAssign(s.dN.mul(wRock.mul(0.68)));
+      aoAcc.addAssign(s.ao.mul(wRock));
+      roughAcc.addAssign(s.rough.mul(wRock));
+      wAcc.addAssign(wRock);
+    });
+    const invW = float(1).div(wAcc.max(1e-4));
+    const normAo = wAcc.greaterThan(0.001).select(aoAcc.mul(invW), float(0.78));
+    const normRough = wAcc.greaterThan(0.001).select(roughAcc.mul(invW), float(0.86));
+    return packTangentPbr(dN, normAo, normRough, nG);
   })();
-  const stone = stones.x;
-  const dome = stones.y;
   const bed = sin(depth.mul(115).add(mx_noise_float(positionWorld.mul(vec3(4, 1, 4))).mul(5)));
   const bedLine = smoothstep(0.86, 1, bed).mul(rock);
-  const crack = Fn(() => {
-    const v = float(0).toVar();
-    If(rock.greaterThan(0), () => {
-      v.assign(smoothstep(0.06, 0.0, mx_worley_noise_float(positionWorld.mul(vec3(9, 3.5, 9))).sub(0.12).abs()).mul(rock));
-    });
-    return v;
-  })();
-  const grain = Fn(() => {
-    const fade = detailFade(50).toVar();
-    const fine = detailFade(120).toVar();
-    const v = float(0).toVar();
-    If(fade.greaterThan(0.002), () => {
-      const g = mx_fractal_noise_float(positionWorld.mul(vec3(36, 70, 36)), 3, 2, 0.5).mul(fade).toVar();
-      If(fine.greaterThan(0.002), () => {
-        g.addAssign(mx_noise_float(positionWorld.mul(120)).mul(0.32).mul(fine));
-      });
-      v.assign(g);
-    });
-    return v;
-  })();
   const breaker = breakerAt(effects);
   // Behind a sandy cove the breakers run up the beach instead (see beachMaterial), so the
   // cliff stays dry and white water doesn't climb it.
@@ -1064,28 +1082,24 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
   })();
 
   m.normalNode = Fn(() => {
-    const p = positionWorld;
-    const strata = sin(p.y.mul(38).add(mx_noise_float(p.mul(vec3(2.5, 1, 2.5))).mul(5)));
-    const blocks = mx_worley_noise_float(p.mul(vec3(7, 13, 7)));
-    const h = strata.mul(0.006).add(blocks.mul(0.016)).add(grain.mul(0.005)).add(stone.mul(dome.pow(0.5)).mul(0.014)).sub(crack.mul(0.006)).add(bed.mul(rock).mul(0.002));
-    return bumpedNormal(h, 1);
+    const dN = unpackTangentDN(cliffPbr, normalWorldGeometry);
+    const strataBend = vec3(float(0), bed.mul(rock).mul(0.14), float(0));
+    return worldNormalToView(dN.add(strataBend), 1);
   })();
   m.colorNode = Fn(() => {
     const p = positionWorld;
-    const base = vertexAlbedo().mul(grain.mul(0.16).add(1));
+    const cav = cliffPbr.z.sub(0.72).mul(0.75).add(1).clamp(0.56, 1.18);
+    const base = vertexAlbedo().mul(cav);
     const c = base.toVar();
     // Humus + subtle overhang micro-AO right under the grass turf lip, with pale roots hanging down.
-    const lipAO = smoothstep(0.055, 0.0, depth).mul(0.24);
+    const lipAO = smoothstep(0.055, 0.0, depth).mul(0.26);
     c.assign(mix(c, c.mul(vec3(0.55, 0.5, 0.45)), topsoil.mul(0.55)).mul(lipAO.oneMinus()));
     const roots = smoothstep(0.94, 1, sin(p.x.add(p.z).mul(160).add(mx_noise_float(p.mul(9)).mul(8)))).mul(topsoil).mul(smoothstep(0.004, 0.02, depth)).mul(detailFade(160));
     c.assign(mix(c, vec3(0.16, 0.1, 0.05), roots.mul(0.55)));
-    // Subsoil mottling, then the stones with their own varied greys.
-    c.assign(c.mul(mx_noise_float(p.mul(11)).mul(0.1).add(1)));
-    const stoneTint = mix(vec3(0.15, 0.12, 0.09), vec3(0.1, 0.085, 0.07), stones.z);
-    const lit = stoneTint.mul(dome.pow(0.6).mul(0.45).add(0.65));
-    c.assign(mix(c, lit.mul(base.mul(0.4).add(0.75)), stone.mul(0.9)));
-    // Bedded rock: thin dark bedding planes and hairline cracks.
-    c.assign(c.mul(float(1).sub(bedLine.mul(0.32)).sub(crack.mul(0.35))));
+    // Subsoil cobble highlights from clayLoam pebble crests + dark sedimentary bedding grooves.
+    const pebblePop = smoothstep(0.82, 0.95, cliffPbr.z).mul(subsoil);
+    c.assign(mix(c, c.mul(1.18).add(vec3(0.016, 0.014, 0.011)), pebblePop.mul(0.5)));
+    c.assign(c.mul(float(1).sub(bedLine.mul(0.32))));
     const y = p.y.sub(riseFor(effects, tile));
     // Damp just above the waterline, plus rain darkening so cliffs stay visually wet in showers.
     const damp = smoothstep(-0.22, -0.42, y).mul(0.3);
@@ -1094,7 +1108,7 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     return vec4(wetC, 1);
   })();
   const wetFace = max(smoothstep(-0.3, -0.42, positionWorld.y.sub(riseFor(effects, tile))), cliffWet);
-  m.roughnessNode = mix(mix(float(0.95), float(0.42), effects.wet), float(0.14), wetFace);
+  m.roughnessNode = mix(mix(cliffPbr.w.clamp(0.56, 0.96), float(0.38), effects.wet), float(0.14), wetFace);
   // The sides light up with the tile when it produces, catch wet-cliff Fresnel sheen, and pick up
   // shadow-coupled underwater caustics below sea level.
   m.emissiveNode = Fn(() => {
@@ -1102,7 +1116,7 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
     const out = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(splash.mul(luminance(effects.sunTint).mul(0.12).add(0.02)))).toVar();
     const view = normalize(cameraPosition.sub(p));
     const fr = pow(float(1).sub(max(dot(normalWorld, view), 0)), 4);
-    out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wetFace).mul(splash.oneMinus()).mul(0.16));
+    out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wetFace).mul(splash.oneMinus()).mul(0.10));
     return out;
   })();
   withUnderwaterCaustics(m, effects.sunDir, 2.4);
@@ -1385,40 +1399,37 @@ function makeRockMaterial(effects: TileEffects, mossy: boolean, shore: boolean) 
       m.positionNode = positionLocal.mul(smoothstep(-0.6, -0.05, r)).add(vec3(0, r.mul(inv), 0));
     }
   }
-  m.normalNode = Fn(() => {
-    const p = positionWorld;
-    // The fine relief only where it's still resolved (screen derivatives outside the branches).
-    const f22 = detailFade(22).toVar();
-    const f40 = detailFade(40).toVar();
-    const h = float(0).toVar();
-    If(f22.greaterThan(0), () => {
-      h.addAssign(mx_worley_noise_float(p.mul(22)).mul(0.006).mul(f22));
-    });
-    If(f40.greaterThan(0), () => {
-      h.addAssign(mx_fractal_noise_float(p.mul(40), 2, 2, 0.5).mul(0.003).mul(f40));
-    });
-    return bumpedNormal(h, 1);
+  // Triplanar mipmapped stratifiedRock replaces 3D Worley + 2× fBM on every island/shore boulder.
+  const rockTex = pbrTextures().stratifiedRock;
+  const rockPbr = Fn(() => {
+    const rDpx = dFdx(positionWorld).toVar();
+    const rDpy = dFdy(positionWorld).toVar();
+    const rS = sampleTriplanar(rockTex, positionWorld, normalWorldGeometry, 2.6, rDpx, rDpy);
+    return packTangentPbr(rS.dN.mul(0.58), rS.ao, rS.rough, normalWorldGeometry);
   })();
+  m.normalNode = worldNormalToView(unpackTangentDN(rockPbr, normalWorldGeometry), 1);
   // Shore boulders are washed by breakers; all rocks darken and glisten on upward faces in rain.
   const rainWet = effects.wet.mul(smoothstep(0.25, 0.8, normalWorld.y));
   const wet = shore ? max(breakerAt(effects).wet, rainWet) : rainWet;
+  const rockMoss = mossy
+    ? smoothstep(0.35, 0.85, normalWorld.y.add(mx_noise_float(positionWorld.mul(9)).mul(0.35)))
+    : float(0);
   m.colorNode = Fn(() => {
-    const p = positionWorld;
-    const base = vertexAlbedo().mul(mx_fractal_noise_float(p.mul(14), 3, 2, 0.5).mul(0.16).mul(detailFade(14)).add(1)).mul(vertexTint()).toVar();
+    const cav = rockPbr.z.sub(0.72).mul(0.68).add(1).clamp(0.58, 1.16);
+    const base = vertexAlbedo().mul(cav).mul(vertexTint()).toVar();
     if (mossy) {
-      const up = smoothstep(0.35, 0.85, normalWorld.y.add(mx_noise_float(p.mul(9)).mul(0.35)));
-      base.assign(mix(base, vec3(0.028, 0.048, 0.009), up.mul(0.85)));
+      base.assign(mix(base, vec3(0.028, 0.048, 0.009), rockMoss.mul(0.85)));
     }
     return vec4(blight(soot(base.mul(wet.mul(0.28).oneMinus()), scarFor(effects, tile).mul(0.8)), fx.y), 1);
   })();
-  m.roughnessNode = mix(float(0.88), float(shore ? 0.16 : 0.34), wet);
+  m.roughnessNode = mix(mix(rockPbr.w.clamp(0.66, 0.96), float(0.88), rockMoss.mul(0.7)), float(shore ? 0.18 : 0.36), wet);
   m.emissiveNode = shore
     ? Fn(() => {
         const p = positionWorld;
         const out = tileGlow(effects, fx, 0.2).toVar();
         const view = normalize(cameraPosition.sub(p));
         const fr = pow(float(1).sub(max(dot(normalWorld, view), 0)), 4);
-        out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wet).mul(0.15));
+        out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wet).mul(0.09));
         return out;
       })()
     : tileGlow(effects, fx, 0.2);
