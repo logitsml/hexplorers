@@ -69,7 +69,7 @@ import { ContactMap, TrailMap } from './contact';
 import { gust, windFor, windDir, windStrength } from '../env/wind';
 import { rainRings, sinceBreaker, surfSet, withUnderwaterCaustics } from '../env/surf';
 import { cloudShadeHere } from '../env/clouds';
-import { surfacePBR, worldScale } from './surfaces';
+import { SURFACE, surfaceMetal, surfaceNormal, surfacePBR, worldScale } from './surfaces';
 import { batchMatrix } from '../core/batchMatrix';
 
 /** Global weather wetness (0..1, set by World from Weather.wet) so player pieces and piers glisten in rain too. */
@@ -1132,6 +1132,8 @@ interface FoliageOptions {
   roughness?: number;
   /** Use per-instance colour attribute `aColor` (vec3) multiplied with vertex colours. */
   instanceColor?: boolean;
+  /** Restrict `aColor` tinting to neutral white vertices (so wildflower green stems stay crisp green). */
+  petalMask?: boolean;
   flatShading?: boolean;
   /** Trees: the trunk sways slowly, branches bob faster and leaves tremble at their tips. */
   tree?: boolean;
@@ -1247,9 +1249,16 @@ function makeFoliageMaterial(effects: TileEffects, o: FoliageOptions): THREE.Mes
       return bumpedNormal(h, 1);
     })();
   }
+  const petalTint = (base: Vec3Node): Vec3Node => {
+    if (!o.instanceColor) return base;
+    const tint = attribute<'vec3'>('aColor', 'vec3');
+    if (!o.petalMask) return base.mul(tint);
+    const vc = vertexColor().rgb;
+    const isPetal = smoothstep(0.55, 0.82, min(vc.r, min(vc.g, vc.b)));
+    return base.mul(mix(vec3(1, 1, 1), tint, isPetal));
+  };
   m.colorNode = Fn(() => {
-    let c: Vec3Node = vertexAlbedo();
-    if (o.instanceColor) c = c.mul(attribute<'vec3'>('aColor', 'vec3'));
+    let c: Vec3Node = petalTint(vertexAlbedo());
     const micro = mx_noise_float(positionWorld.mul(30)).mul(0.08).mul(detailFade(30)).add(1);
     if (o.tree) {
       // Soft interior-crown ambient occlusion + subtle late-summer warmth on broadleaf crowns as the season ripens.
@@ -1282,8 +1291,7 @@ function makeFoliageMaterial(effects: TileEffects, o: FoliageOptions): THREE.Mes
     const backDir = normalize(effects.sunDir.negate().add(normalWorld.mul(0.45)));
     const back = pow(max(dot(view, backDir), 0), 3).mul(tr).mul(flicker);
     const wrap = max(dot(normalWorld, effects.sunDir).mul(-0.5).add(0.5), 0).mul(tr * 0.35);
-    let c: Vec3Node = vertexAlbedo();
-    if (o.instanceColor) c = c.mul(attribute<'vec3'>('aColor', 'vec3'));
+    const c: Vec3Node = petalTint(vertexAlbedo());
     const rawSss = c.mul(vec3(1.1, 1.25, 0.62)).mul(back.add(wrap)).mul(leafMask).mul(effects.sunTint).mul(cloudShadeHere);
     const sss = rawSss.div(rawSss.mul(0.5).add(1));
     const pulse = sin(effects.now.mul(5)).mul(0.25).add(0.75);
@@ -1343,29 +1351,45 @@ function makePropMaterial(effects: TileEffects, opts: PropOptions, asInstance = 
     const left = smoothstep(1, 0.8, scarFor(effects, tile));
     m.positionNode = (m.positionNode as Node<'vec3'>).add(vec3(0, positionGeometry.y.mul(left.sub(1)).div(attribute<'float'>('aRiseScale', 'float')), 0));
   }
-  // Optional surface PBR (albedo shade, micro-relief bump, roughness, metalness) + upward-facing rain wetness.
+  // Optional surface PBR (albedo shade, 1-px tangent normals, roughness, metalness) + upward-facing rain wetness.
+  const surfId = attribute<'float'>('surface', 'float');
   const size = asInstance ? worldScale.mul(attribute<'float'>('aScale', 'float')) : batch ? worldScale.mul(varying(mat3(batchMatrix(batch)).mul(vec3(1, 0, 0)).length() as unknown as FloatNode) as unknown as FloatNode) : worldScale;
-  const pbr = opts.surfaces ? surfacePBR(attribute<'float'>('surface', 'float'), positionGeometry, normalGeometry, size) : null;
+  const pbr = opts.surfaces ? surfacePBR(surfId, positionGeometry, normalGeometry, size) : null;
   const upWet = effects.wet.mul(smoothstep(0.32, 0.84, normalWorld.y));
-  const albedo = pbr ? vertexAlbedo().mul(pbr.x) : vertexAlbedo();
+  const albedo = pbr ? vertexAlbedo().mul(pbr.z) : vertexAlbedo();
   if (pbr) {
-    m.normalNode = bumpedNormal(pbr.y, 0.007);
-    m.metalnessNode = max(float(opts.metalness ?? 0), pbr.w);
+    m.normalNode = surfaceNormal(pbr, normalGeometry, size, 0.52);
+    m.metalnessNode = max(float(opts.metalness ?? 0), surfaceMetal(surfId));
   }
-  const wetRough = pbr ? min(pbr.z, float(0.22)) : float(0.22);
-  m.roughnessNode = mix(pbr ? pbr.z : float(opts.roughness ?? 0.75), wetRough, upWet);
+  const baseRough = pbr ? pbr.w : float(opts.roughness ?? 0.75);
+  // Wool and velvet stay softly matte even in rain (never turning sheep fleece into shiny plastic).
+  const isWool = opts.surfaces ? step(SURFACE.wool - 0.5, surfId).mul(step(surfId, SURFACE.wool + 0.5)) : float(opts.fuzz ? 1 : 0);
+  const isVelvet = opts.surfaces ? step(SURFACE.velvet - 0.5, surfId).mul(step(surfId, SURFACE.velvet + 0.5)) : float(0);
+  const wetFloor = opts.surfaces ? mix(mix(float(0.22), float(0.68), isVelvet), float(0.82), isWool) : float(opts.fuzz ? 0.82 : 0.22);
+  const wetRough = min(baseRough, wetFloor);
+  m.roughnessNode = mix(baseRough, wetRough, upWet);
   m.colorNode = Fn(() => vec4(blight(soot(albedo.mul(upWet.mul(0.14).oneMinus()), scarFor(effects, tile)), fx.y), 1))();
   m.emissiveNode = Fn(() => {
     const pulse = sin(effects.now.mul(5)).mul(0.25).add(0.75);
     const glow = GOLD.mul(glowLight(effects)).mul(fx.x.mul(0.18).mul(pulse));
     if (!opts.fuzz) return glow;
-    // Fleece: the fibres scatter light at the silhouette (a soft sheen, brightest on the lit
-    // side) and let it wrap a little past the terminator, so wool reads soft, not plastic.
+    // Fleece: merino fibres scatter warm sunlight at the silhouette and wrap past the terminator
+    // while leaving glossy eyes and brass bells purely specular (fuzzMask = 0 on gloss/metal).
+    const fuzzMask = opts.surfaces
+      ? max(isWool, step(surfId, 0.5)).add(isVelvet.mul(0.26)).clamp(0, 1)
+      : float(1);
     const view = normalize(cameraPosition.sub(positionWorld));
-    const ndl = dot(normalWorld, effects.sunDir.normalize());
-    const rim = pow(float(1).sub(max(dot(normalWorld, view), 0)), 3).mul(ndl.mul(0.5).add(0.5));
+    const sDir = effects.sunDir.normalize();
+    const ndl = dot(normalWorld, sDir);
+    const fresnel = pow(float(1).sub(max(dot(normalWorld, view), 0)), 2.8);
+    const rim = fresnel.mul(ndl.mul(0.45).add(0.55));
+    const backHalo = fresnel.mul(pow(max(dot(view, sDir.negate()), 0), 2.5)).mul(0.32);
     const wrap = max(ndl.mul(0.5).add(0.5).sub(max(ndl, 0)), 0);
-    return glow.add(blight(vertexAlbedo(), fx.y).mul(effects.sunTint).mul(rim.mul(0.4).add(wrap.mul(0.15))));
+    const litBase = blight(albedo, fx.y);
+    const woolScatter = litBase.mul(effects.sunTint).mul(rim.mul(0.34).add(backHalo).add(wrap.mul(0.14))).mul(cloudShadeHere);
+    // Gentle sunlit meadow bounce under bellies & chins keeps sheep warm and grounded on the grass.
+    const bellyBounce = litBase.mul(vec3(0.34, 0.42, 0.22)).mul(smoothstep(0.15, -0.85, normalWorld.y)).mul(0.14).mul(effects.sunTint).mul(cloudShadeHere);
+    return glow.add(woolScatter.add(bellyBounce).mul(fuzzMask));
   })();
   return m;
 }
@@ -1486,16 +1510,18 @@ function makeTilePropMaterial(effects: TileEffects, tile: number | null, opts: T
   const own = tile === null ? positionLocal.sub(attribute<'vec3'>('aPivot', 'vec3')) : positionLocal;
   m.positionNode = risen(effects, tileNode).sub(own.mul(left.oneMinus()));
   // Optional surface PBR (whitewash, kiln brick, roof, stone, timber, metal, water) + upward-facing rain wetness.
+  const surfId = attribute<'float'>('surface', 'float');
   const size = tile === null ? worldScale.mul(attribute<'float'>('aScale', 'float')) : worldScale;
-  const pbr = opts.surfaces ? surfacePBR(attribute<'float'>('surface', 'float'), positionGeometry, normalGeometry, size) : null;
+  const pbr = opts.surfaces ? surfacePBR(surfId, positionGeometry, normalGeometry, size) : null;
   const upWet = effects.wet.mul(smoothstep(0.32, 0.84, normalWorld.y));
-  const albedo = pbr ? vertexAlbedo().mul(pbr.x) : vertexAlbedo();
+  const albedo = pbr ? vertexAlbedo().mul(pbr.z) : vertexAlbedo();
   if (pbr) {
-    m.normalNode = bumpedNormal(pbr.y, 0.007);
-    m.metalnessNode = max(float(opts.metalness ?? 0), pbr.w);
+    m.normalNode = surfaceNormal(pbr, normalGeometry, size, 0.52);
+    m.metalnessNode = max(float(opts.metalness ?? 0), surfaceMetal(surfId));
   }
-  const wetRough = pbr ? min(pbr.z, float(0.22)) : float(0.22);
-  m.roughnessNode = mix(pbr ? pbr.z : float(opts.roughness ?? 0.8), wetRough, upWet);
+  const baseRough = pbr ? pbr.w : float(opts.roughness ?? 0.8);
+  const wetRough = min(baseRough, float(0.22));
+  m.roughnessNode = mix(baseRough, wetRough, upWet);
   m.colorNode = Fn(() => vec4(blight(soot(albedo.mul(upWet.mul(0.14).oneMinus()), scarFor(effects, tileNode)), fx.y), 1))();
   const em = opts.emissive;
   m.emissiveNode = Fn(() => {

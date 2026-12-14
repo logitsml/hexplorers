@@ -15,10 +15,12 @@ import {
   dFdy,
   dot,
   float,
+  Fn,
   mix,
   normalView,
   normalWorldGeometry,
   normalize,
+  positionGeometry,
   positionView,
   pow,
   sign,
@@ -188,6 +190,37 @@ export function sampleTriplanar(
 }
 
 /**
+ * Model-space triplanar PBR sampling returning the negative 3D height gradient `-(dh/dp)`
+ * without `sign(nGeom)` flipping, matching `modelPerturbNormal()` where outward `normalView`
+ * already supplies the face orientation.
+ */
+export function sampleTriplanarLocal(
+  tex: THREE.DataTexture,
+  p: Node<'vec3'>,
+  nGeom: Node<'vec3'>,
+  scale: number,
+  dpx: Node<'vec3'>,
+  dpy: Node<'vec3'>,
+): PbrSample {
+  const wRaw = pow(abs(nGeom), vec3(4)).max(vec3(1e-4));
+  const w = wRaw.div(wRaw.x.add(wRaw.y).add(wRaw.z));
+  const sX = texture(tex, p.zy.mul(scale)).grad(dpx.zy.mul(scale), dpy.zy.mul(scale));
+  const sY = texture(tex, p.xz.mul(scale)).grad(dpx.xz.mul(scale), dpy.xz.mul(scale));
+  const sZ = texture(tex, p.xy.mul(scale)).grad(dpx.xy.mul(scale), dpy.xy.mul(scale));
+  const nX = sX.xy.mul(2).sub(1);
+  const nY = sY.xy.mul(2).sub(1);
+  const nZ = sZ.xy.mul(2).sub(1);
+  const dN = vec3(
+    w.y.mul(nY.x).add(w.z.mul(nZ.x)),
+    w.x.mul(nX.y).add(w.z.mul(nZ.y)),
+    w.x.mul(nX.x).add(w.y.mul(nY.y)),
+  );
+  const ao = w.x.mul(sX.z).add(w.y.mul(sY.z)).add(w.z.mul(sZ.z));
+  const rough = w.x.mul(sX.w).add(w.y.mul(sY.w)).add(w.z.mul(sZ.w));
+  return { dN, ao, rough };
+}
+
+/**
  * Convert a world-space normal perturbation into normalized view-space normal for `m.normalNode`.
  * Always reads `normalWorldGeometry` (never `normalWorld`) so TSL never hits a normal cycle.
  */
@@ -241,5 +274,18 @@ export function modelPerturbNormal(
   const dhx = dot(dNLocal, dg1).negate().mul(k);
   const dhy = dot(dNLocal, dg2).negate().mul(k);
   const grad = r1.mul(dhx).add(r2.mul(dhy)).mul(sign(det));
-  return normalize(n.mul(abs(det)).sub(grad));
+  return normalize(n.mul(abs(det).max(1e-10)).sub(grad));
+}
+
+/** Convenience wrapper computing model-space derivatives inside its own Fn for `m.normalNode`. */
+export function perturbModelNormal(
+  dNLocal: Node<'vec3'>,
+  worldUnits: Node<'float'> | number,
+  strength: Node<'float'> | number = 1,
+): Node<'vec3'> {
+  return Fn(() => {
+    const dg1 = dFdx(positionGeometry).toVar();
+    const dg2 = dFdy(positionGeometry).toVar();
+    return modelPerturbNormal(dNLocal, dg1, dg2, worldUnits, strength);
+  })();
 }

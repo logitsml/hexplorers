@@ -131,7 +131,7 @@ export class Decor {
     wheatMat.side = THREE.DoubleSide;
     const fernMat = fol({ swayHeight: 0.06, swayAmount: 0.008, translucency: 0.5, instanceColor: true, trample: true, dapple: true });
     fernMat.side = THREE.DoubleSide;
-    const flowerMat = fol({ swayHeight: 0.05, swayAmount: 0.006, translucency: 0.3, instanceColor: true, trample: true });
+    const flowerMat = fol({ swayHeight: 0.05, swayAmount: 0.006, translucency: 0.3, instanceColor: true, petalMask: true, trample: true });
     flowerMat.side = THREE.DoubleSide;
     const bushMat = fol({ swayHeight: 0.1, swayAmount: 0.004, translucency: 0.4, instanceColor: true, dapple: true });
     const rockMossy = rockMaterial(effects, true);

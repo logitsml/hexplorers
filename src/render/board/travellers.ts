@@ -518,11 +518,12 @@ export class Travellers {
   private tmp = new THREE.Matrix4();
   /** Stopped where they stand (the island is going under). */
   stopped = false;
+  private ownedMat: THREE.Material | null = null;
 
   constructor(
     private board: Board,
     private colors: PlayerColor[],
-    private material: THREE.Material,
+    private material: THREE.Material | ((batch: THREE.BatchedMesh) => THREE.Material),
     private ground: (x: number, z: number) => number,
     private roads: Map<number, { owner: PlayerId; obj: THREE.Object3D }>,
     private buildings: Map<number, { owner: PlayerId; obj: THREE.Object3D; kind: string }>,
@@ -569,7 +570,13 @@ export class Travellers {
     if (!geo.getAttribute('surface')) geo.setAttribute('surface', new THREE.Float32BufferAttribute(new Float32Array(geo.getAttribute('position').count), 1));
     let batch = this.batch;
     if (!batch) {
-      batch = this.batch = new THREE.BatchedMesh(BATCH_PARTS, this.batchRoom.vertices, this.batchRoom.indices, this.material);
+      if (typeof this.material === 'function') {
+        batch = this.batch = new THREE.BatchedMesh(BATCH_PARTS, this.batchRoom.vertices, this.batchRoom.indices);
+        this.ownedMat = this.material(batch);
+        batch.material = this.ownedMat;
+      } else {
+        batch = this.batch = new THREE.BatchedMesh(BATCH_PARTS, this.batchRoom.vertices, this.batchRoom.indices, this.material);
+      }
       batch.castShadow = true;
       batch.receiveShadow = true;
       batch.frustumCulled = false;
@@ -592,7 +599,14 @@ export class Travellers {
       this.geoIds.set(geo, gid);
     }
     // (Never reached in play: see BATCH_PARTS.)
-    if (batch.instanceCount >= batch.maxInstanceCount) batch.setInstanceCount(batch.maxInstanceCount * 2);
+    if (batch.instanceCount >= batch.maxInstanceCount) {
+      batch.setInstanceCount(batch.maxInstanceCount * 2);
+      if (typeof this.material === 'function') {
+        this.ownedMat?.dispose();
+        this.ownedMat = this.material(batch);
+        batch.material = this.ownedMat;
+      }
+    }
     return batch.addInstance(gid);
   }
 
@@ -1287,6 +1301,8 @@ export class Travellers {
   dispose() {
     this.batch?.dispose();
     this.batch = null;
+    this.ownedMat?.dispose();
+    this.ownedMat = null;
     for (const g of this.geos.values()) g.dispose();
     this.geos.clear();
     this.walkers = [];

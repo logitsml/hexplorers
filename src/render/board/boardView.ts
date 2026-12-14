@@ -170,7 +170,6 @@ interface ViewParts {
   pieceMat: THREE.MeshStandardNodeMaterial;
   roadMat: THREE.MeshStandardNodeMaterial;
   ghostMat: THREE.MeshStandardNodeMaterial;
-  travellerMat: THREE.MeshStandardNodeMaterial;
   flagMat: THREE.MeshStandardNodeMaterial;
   robberGeo: THREE.BufferGeometry;
   robberMat: THREE.MeshStandardNodeMaterial;
@@ -236,8 +235,6 @@ function viewParts(): ViewParts {
     pieceMat: pieceMaterial(piecesNight),
     roadMat: roadMaterial(piecesNight),
     ghostMat,
-    // Travellers aren't game pieces: they keep to the scene's light when pieces are brightened.
-    travellerMat: pieceMaterial(piecesNight, { bright: false }),
     flagMat: flagMaterial(piecesNight),
     robberGeo: makeRobber(),
     robberMat: robberMaterial(piecesNight),
@@ -314,7 +311,6 @@ export class BoardView {
   }
   private roadSlots = new Set<THREE.Object3D>();
   private ghostMat = this.parts.ghostMat;
-  private travellerMat = this.parts.travellerMat;
   private geos = this.parts.geos;
   buildings = new Map<number, PieceRec>();
   roads = new Map<number, PieceRec>();
@@ -423,7 +419,7 @@ export class BoardView {
     this.travellers = new Travellers(
       this.board,
       this.colors,
-      this.travellerMat,
+      (batch) => pieceMaterial(piecesNight, { bright: false }, batch),
       (x, z) => this.groundY(x, z),
       this.roads,
       this.buildings,
@@ -495,9 +491,9 @@ export class BoardView {
       else if (r?.kind === 'bridge') this.bridges.set(e, r.owner);
       if (r && r.kind !== 'road') this.crossings.set(e, r.owner);
     });
-    // The expansions' pieces, in one batch with the pieces' material (see marks.ts).
+    // The expansions' pieces, in one batch with a batch-bound piece material so surface scale & cloth sway honour each instance's transform.
     if (ext) {
-      const marks = new ext.ModuleMarks(this.board, this.pieceMat, {
+      const marks = new ext.ModuleMarks(this.board, (batch) => pieceMaterial(piecesNight, {}, batch), {
       ground: (x, z) => this.groundY(x, z),
       smoke: world.particles.smoke,
       spray: world.particles.spray,

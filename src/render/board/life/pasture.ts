@@ -31,17 +31,34 @@ const SHEEP_CLEAR = 0.06;
 
 // ---------------------------------------------------------------- geometry
 
-function makeSheep(seed: number, opts: { lamb?: boolean; black?: boolean }): { body: THREE.BufferGeometry; head: THREE.BufferGeometry; leg: THREE.BufferGeometry } {
+function makeSheep(
+  seed: number,
+  opts: { lamb?: boolean; black?: boolean; bell?: boolean },
+): { body: THREE.BufferGeometry; head: THREE.BufferGeometry; leg: THREE.BufferGeometry } {
   const r = new Rand(seed);
-  const s = opts.lamb ? 0.72 : 1;
-  const wool = opts.black ? C('#3d3735') : C('#ece5d6');
-  const woolShade = opts.black ? C('#2a2524') : C('#cfc5b3');
-  const face = opts.black ? C('#18120f') : C('#2f2622');
+  const s = opts.lamb ? 0.74 : 1;
+  // Palette lifted for vertexAlbedo()'s squaring so white fleece reads warm sunlit cream,
+  // black sheep read soft heather-charcoal (never crushed black void), and faces read warm velvety brown.
+  const wool = opts.black ? C('#847a75') : C('#f8f1e4');
+  const woolMid = opts.black ? C('#726863') : C('#ede2ce');
+  const woolShade = opts.black ? C('#5c534f') : C('#d2c3a9');
+  const topknotWool = opts.black && opts.lamb ? C('#f4ebda') : wool;
+  const face = opts.black ? C('#62554f') : C('#7a6960');
+  const cheek = opts.black ? C('#6e5f59') : C('#88756b');
+  const muzzleCol = opts.black ? C('#846e66') : C('#a6897d');
+  const earPink = C('#f0b2a8');
+  const eyeDark = C('#261b17');
+  const catchlight = C('#fffdf7');
+  const noseCol = C('#4c3d38');
+  const hoofCol = C('#423936');
+
   const b = new MeshBuilder();
-  // Round, compact fleece: lumpy wool puffs over an ellipsoid, a little shorter than real
-  // sheep so the head reads clearly in front of it from above.
-  const puffs = 26;
-  const ex = 0.043 * s, ey = 0.032 * s, ez = 0.036 * s;
+  b.surfaceId = SURFACE.wool;
+  // Plump, stop-motion needle-felted fleece: 28 organically displaced detail=1 curls over a
+  // soft core (~53% fewer triangles than smooth detail=2 spheres, yet far woollier and cuter).
+  const puffs = 28;
+  const ex = 0.043 * s, ey = 0.032 * s, ez = 0.037 * s;
+  const cy = 0.054 * s;
   for (let i = 0; i < puffs; i++) {
     const u = (i + 0.5) / puffs;
     const th = Math.acos(1 - 2 * u);
@@ -49,72 +66,182 @@ function makeSheep(seed: number, opts: { lamb?: boolean; black?: boolean }): { b
     const x = Math.cos(ph) * Math.sin(th) * ex;
     const y = Math.cos(th) * ey;
     const z = Math.sin(ph) * Math.sin(th) * ez;
-    if (y < -ey * 0.55) continue;
-    const pr = (0.016 + r.range(0, 0.005)) * s;
-    const g = smoothSphere(pr, 2);
-    b.addGeometry(g, compose(x, y + 0.054 * s, z), (_x, yy, _z, o) => o.copy(woolShade).lerp(wool, Math.min(1, Math.max(0, (yy - 0.03 * s) / (0.055 * s)))));
+    if (y < -ey * 0.52) continue;
+    const pr = (0.0175 + r.range(0, 0.005)) * s;
+    const g = smoothSphere(pr, 1);
+    const sx = 0.9 + r.range(0, 0.22);
+    const sy = 0.85 + r.range(0, 0.22);
+    const sz = 0.9 + r.range(0, 0.22);
+    g.scale(sx, sy, sz);
+    const pSeed = i * 19.3 + seed * 7.1;
+    displace(g, (px, py, pz) => Math.sin(px * 460 + pSeed) * Math.cos(py * 420 - pSeed) * Math.sin(pz * 460 + pSeed * 0.5) * 0.0018 * s);
+    b.addGeometry(g, compose(x, y + cy, z, r.range(-0.4, 0.4), r.range(0, 6.28), r.range(-0.4, 0.4)), (_x, yy, _z, o) => {
+      const h = Math.min(1, Math.max(0, (yy - 0.026 * s) / (0.058 * s)));
+      return h < 0.45 ? o.copy(woolShade).lerp(woolMid, h / 0.45) : o.copy(woolMid).lerp(wool, (h - 0.45) / 0.55);
+    });
     g.dispose();
   }
-  const core = smoothSphere(0.038 * s, 3);
-  core.scale(1.1, 0.82, 0.9);
-  b.addGeometry(core, compose(0, 0.054 * s, 0), woolShade);
+  // Plush chest & neck wool ruff bridging seamlessly behind the head when dipping to graze.
+  for (const [rx, ry, rz, rr] of [
+    [0.036, 0.062, 0.0, 0.017],
+    [0.032, 0.056, 0.014, 0.0145],
+    [0.032, 0.056, -0.014, 0.0145],
+  ] as const) {
+    const ruff = smoothSphere(rr * s, 1);
+    displace(ruff, (px, py, pz) => Math.sin(px * 520 + py * 480 + pz * 520) * 0.0014 * s);
+    b.addGeometry(ruff, compose(rx * s, ry * s, rz * s), wool);
+    ruff.dispose();
+  }
+  const core = smoothSphere(0.039 * s, 2);
+  core.scale(1.12, 0.85, 0.94);
+  b.addGeometry(core, compose(0, cy, 0), woolShade);
   core.dispose();
-  const tail = smoothSphere(0.01 * s, 1);
-  b.addGeometry(tail, compose(-0.047 * s, 0.064 * s, 0), wool);
-  tail.dispose();
-  const body = b.build(false);
-  // Shade the fleece as one soft mass rather than a pile of balls: normals bent towards the
-  // direction from its centre, and the crevices between the puffs darker.
-  const cy = 0.054 * s;
-  softenNormals(body, v3(0, cy, 0), 0.6);
-  const bp = body.getAttribute('position'), bc = body.getAttribute('color');
-  const hx = ex + 0.019 * s, hy = ey + 0.019 * s, hz = ez + 0.019 * s;
-  for (let i = 0; i < bp.count; i++) {
-    const d = Math.hypot(bp.getX(i) / hx, (bp.getY(i) - cy) / hy, bp.getZ(i) / hz);
-    const k = 0.82 + 0.18 * THREE.MathUtils.smoothstep(d, 0.72, 1.0);
-    bc.setXYZ(i, bc.getX(i) * k, bc.getY(i) * k, bc.getZ(i) * k);
+  // Cute stubby drooping tufted sheep tail.
+  const tailBase = smoothSphere(0.0105 * s, 1);
+  tailBase.scale(1.25, 0.85, 0.9);
+  b.addGeometry(tailBase, compose(-0.047 * s, 0.059 * s, 0, 0, 0, -0.52), woolMid);
+  tailBase.dispose();
+  const tailTip = smoothSphere(0.0075 * s, 1);
+  tailTip.scale(1.15, 0.85, 0.85);
+  b.addGeometry(tailTip, compose(-0.055 * s, 0.051 * s, 0, 0, 0, -0.75), wool);
+  tailTip.dispose();
+
+  // Optional lead-ewe crimson felt collar and tiny brushed-brass grazing bell.
+  const woolVerts = b.vertexCount;
+  if (opts.bell) {
+    b.surfaceId = SURFACE.velvet;
+    const collar = new THREE.TorusGeometry(0.019 * s, 0.0036 * s, 6, 14);
+    b.addGeometry(collar, compose(0.039 * s, 0.064 * s, 0, 0, Math.PI / 2, 0.35), C('#cc5d52'));
+    collar.dispose();
+    b.surfaceId = SURFACE.metal;
+    const bell = new THREE.ConeGeometry(0.0062 * s, 0.0115 * s, 8);
+    b.addGeometry(bell, compose(0.049 * s, 0.044 * s, 0, 0, 0, 0.18), C('#e8c675'));
+    bell.dispose();
+    const clapper = smoothSphere(0.0022 * s, 1);
+    b.addGeometry(clapper, compose(0.050 * s, 0.038 * s, 0), C('#b59246'));
+    clapper.dispose();
   }
 
-  // Head, modelled from the neck joint (origin) forward along +x so it can dip to graze
-  // without sinking into the fleece. Big relative to the body, with sideways ears that
-  // show from above, a wool topknot and large glossy eyes.
+  const body = b.build(false);
+  // Shade the wool fleece as one soft plush mass (leaving collar & brass bell normals crisp).
+  const bn = body.getAttribute('normal');
+  const bp = body.getAttribute('position'), bc = body.getAttribute('color');
+  const hx = ex + 0.02 * s, hy = ey + 0.02 * s, hz = ez + 0.02 * s;
+  const savedNormals = opts.bell ? new Float32Array((bn.count - woolVerts) * 3) : null;
+  if (savedNormals) {
+    for (let i = woolVerts; i < bn.count; i++) {
+      const o = (i - woolVerts) * 3;
+      savedNormals[o] = bn.getX(i);
+      savedNormals[o + 1] = bn.getY(i);
+      savedNormals[o + 2] = bn.getZ(i);
+    }
+  }
+  softenNormals(body, v3(0, cy, 0), 0.52);
+  if (savedNormals) {
+    for (let i = woolVerts; i < bn.count; i++) {
+      const o = (i - woolVerts) * 3;
+      bn.setXYZ(i, savedNormals[o], savedNormals[o + 1], savedNormals[o + 2]);
+    }
+  }
+  for (let i = 0; i < woolVerts; i++) {
+    const d = Math.hypot(bp.getX(i) / hx, (bp.getY(i) - cy) / hy, bp.getZ(i) / hz);
+    const k = 0.84 + 0.16 * THREE.MathUtils.smoothstep(d, 0.72, 1.0);
+    bc.setXYZ(i, bc.getX(i) * k, bc.getY(i) * k, bc.getZ(i) * k);
+  }
+  const finalBody = body;
+
+  // Expressive adorable head, pivoted from neck origin forward along +x so it dips naturally
+  // to graze: chubby velvet cheeks, rosy cupped ears, tousled wool topknot, wet nose & sparkling eyes.
   const h = new MeshBuilder();
-  const skull = smoothSphere(0.019 * s, 2);
-  skull.scale(1.25, 1, 1);
-  h.addGeometry(skull, compose(0.019 * s, 0, 0), face);
+  h.surfaceId = SURFACE.velvet;
+  const skull = smoothSphere(0.0195 * s, 2);
+  skull.scale(1.18, 1.02, 1.04);
+  h.addGeometry(skull, compose(0.0185 * s, 0.0005 * s, 0), face);
   skull.dispose();
-  const muzzle = smoothSphere(0.011 * s, 2);
-  muzzle.scale(1.1, 0.85, 1);
-  h.addGeometry(muzzle, compose(0.036 * s, -0.005 * s, 0), face.clone().lerp(C('#6b5148'), 0.35));
-  muzzle.dispose();
-  const knot = smoothSphere(0.014 * s, 2);
-  displace(knot, (x, _y, z) => Math.sin(x * 900) * Math.sin(z * 900) * 0.0015);
-  h.addGeometry(knot, compose(0.012 * s, 0.014 * s, 0), wool);
-  knot.dispose();
+  // Soft plump cheeks give lambs and ewes a friendly rounded charm.
   for (const side of [-1, 1]) {
-    const ear = smoothSphere(0.0095 * s, 1);
-    ear.scale(0.7, 0.35, 1.7);
-    h.addGeometry(ear, compose(0.012 * s, 0.004 * s, side * 0.027 * s, side * 0.35, 0, 0), face);
+    const ch = smoothSphere(0.0105 * s, 1);
+    ch.scale(1.05, 0.9, 0.85);
+    h.addGeometry(ch, compose(0.025 * s, -0.0045 * s, side * 0.0115 * s), cheek);
+    ch.dispose();
+  }
+  const muzzle = smoothSphere(0.0115 * s, 2);
+  muzzle.scale(1.08, 0.86, 1.04);
+  h.addGeometry(muzzle, compose(0.0355 * s, -0.005 * s, 0), muzzleCol);
+  muzzle.dispose();
+
+  // Tiny glossy wet nose tip.
+  h.surfaceId = SURFACE.gloss;
+  const nose = smoothSphere(0.0036 * s, 1);
+  nose.scale(0.85, 0.72, 1.25);
+  h.addGeometry(nose, compose(0.0462 * s, -0.0025 * s, 0), noseCol);
+  nose.dispose();
+
+  // Lush 4-puff tousled wool topknot crowning the forehead (extra fluffy on lambs!).
+  h.surfaceId = SURFACE.wool;
+  const knotScale = opts.lamb ? 1.15 : 1;
+  const knots: [number, number, number, number][] = [
+    [0.011, 0.0165, 0, 0.0125],
+    [0.018, 0.0155, 0.0065, 0.0095],
+    [0.018, 0.0155, -0.0065, 0.0095],
+    [0.023, 0.0135, 0, 0.0085],
+  ];
+  for (let i = 0; i < knots.length; i++) {
+    const [kx, ky, kz, kr] = knots[i];
+    const k = smoothSphere(kr * s * knotScale, 1);
+    displace(k, (px, py, pz) => Math.sin(px * 650 + i * 2.1) * Math.cos(pz * 650 - py * 550) * 0.0014 * s);
+    h.addGeometry(k, compose(kx * s, ky * s, kz * s), i === 0 ? woolMid : topknotWool);
+    k.dispose();
+  }
+
+  for (const side of [-1, 1]) {
+    // Cupped velvet ears angled playfully out and slightly forward (perky on lambs, gently drooped on ewes).
+    const earDroop = opts.lamb ? 0.16 : 0.36;
+    h.surfaceId = SURFACE.velvet;
+    const ear = smoothSphere(0.0102 * s, 1);
+    ear.scale(0.74, 0.36, 1.75);
+    h.addGeometry(ear, compose(0.0115 * s, 0.005 * s, side * 0.0275 * s, side * earDroop, -side * 0.16, 0), face);
     ear.dispose();
-    const inner = smoothSphere(0.006 * s, 1);
-    inner.scale(0.6, 0.25, 1.5);
-    h.addGeometry(inner, compose(0.0135 * s, 0.006 * s, side * 0.028 * s, side * 0.35, 0, 0), C('#d9908a'));
+    const inner = smoothSphere(0.0066 * s, 1);
+    inner.scale(0.62, 0.24, 1.48);
+    h.addGeometry(inner, compose(0.0135 * s, 0.0062 * s, side * 0.0285 * s, side * earDroop, -side * 0.16, 0), earPink);
     inner.dispose();
-    // Small dark bead eyes set on the sides of the head, as on a real sheep.
-    const eye = smoothSphere(0.0026 * s, 1);
-    h.addGeometry(eye, compose(0.027 * s, 0.006 * s, side * 0.0172 * s), C('#0b0807'));
+
+    // Large, warm, forward-set glossy espresso eyes with twin baked cream catchlight beads so
+    // every sheep looks irresistibly expressive and alive even in soft shade.
+    h.surfaceId = SURFACE.gloss;
+    const ex0 = 0.0285 * s;
+    const ey0 = 0.0062 * s;
+    const ez0 = side * 0.0156 * s;
+    const eye = smoothSphere(0.0038 * s, 1);
+    h.addGeometry(eye, compose(ex0, ey0, ez0), eyeDark);
     eye.dispose();
+    // Primary upper-front catchlight bead.
+    const glint1 = smoothSphere(0.0013 * s, 1);
+    h.addGeometry(glint1, compose(ex0 + 0.0024 * s, ey0 + 0.0016 * s, ez0 + side * 0.0021 * s), catchlight);
+    glint1.dispose();
+    // Subtle secondary rim glint.
+    const glint2 = smoothSphere(0.0007 * s, 1);
+    h.addGeometry(glint2, compose(ex0 + 0.0015 * s, ey0 - 0.0013 * s, ez0 + side * 0.0029 * s), catchlight);
+    glint2.dispose();
   }
   const head = h.build(false);
-  // A leg hangs from its hip joint (origin) so it can swing; dark hoof at the bottom.
+
+  // Cute legs hanging from the hip joint: plush woolly thigh cuff, velvety shin & dainty hoof.
   const l = new MeshBuilder();
-  const shin = new THREE.CylinderGeometry(0.0054 * s, 0.0046 * s, 0.034 * s, 6);
-  l.addGeometry(shin, compose(0, -0.017 * s, 0), face);
+  l.surfaceId = SURFACE.wool;
+  const cuff = smoothSphere(0.0092 * s, 1);
+  cuff.scale(1.0, 1.12, 1.0);
+  l.addGeometry(cuff, compose(0, -0.003 * s, 0), woolShade);
+  cuff.dispose();
+  l.surfaceId = SURFACE.velvet;
+  const shin = new THREE.CylinderGeometry(0.0052 * s, 0.0044 * s, 0.03 * s, 6);
+  l.addGeometry(shin, compose(0, -0.019 * s, 0), face);
   shin.dispose();
-  const hoof = new THREE.CylinderGeometry(0.005 * s, 0.0055 * s, 0.005 * s, 6);
-  l.addGeometry(hoof, compose(0, -0.0335 * s, 0), C('#141010'));
+  const hoof = new THREE.CylinderGeometry(0.0046 * s, 0.0056 * s, 0.0056 * s, 6);
+  l.addGeometry(hoof, compose(0.0006 * s, -0.0338 * s, 0), hoofCol);
   hoof.dispose();
-  return { body, head, leg: l.build(false) };
+  return { body: finalBody, head, leg: l.build(false) };
 }
 
 const HIPS: [number, number][] = [
@@ -128,10 +255,10 @@ function makePost(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   b.surfaceId = SURFACE.timber;
   const g = new THREE.CylinderGeometry(0.0075, 0.009, 0.07, 6);
-  b.addGeometry(g, compose(0, 0.035, 0), (_x, y, _z, o) => o.set(y > 0.066 ? '#b08a5c' : '#7a5636'));
+  b.addGeometry(g, compose(0, 0.035, 0), (_x, y, _z, o) => o.set(y > 0.066 ? '#c4a072' : '#9c7852'));
   g.dispose();
   const cap = new THREE.ConeGeometry(0.0095, 0.008, 6);
-  b.addGeometry(cap, compose(0, 0.074, 0), C('#8a6440'));
+  b.addGeometry(cap, compose(0, 0.074, 0), C('#ab855c'));
   cap.dispose();
   return b.build(false);
 }
@@ -141,28 +268,79 @@ function makeRail(): THREE.BufferGeometry {
   b.surfaceId = SURFACE.timber;
   for (const y of [0.028, 0.054]) {
     const g = new THREE.BoxGeometry(1, 0.007, 0.006);
-    b.addGeometry(g, compose(0.5, y, 0), C('#8f6a44'));
+    b.addGeometry(g, compose(0.5, y, 0), C('#b08a60'));
     g.dispose();
   }
+  return b.build(false);
+}
+
+function makeGate(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
+  // Three horizontal farm-gate rails.
+  for (const y of [0.022, 0.041, 0.059]) {
+    const g = new THREE.BoxGeometry(1, 0.0065, 0.006);
+    b.addGeometry(g, compose(0.5, y, 0), C('#b48e64'));
+    g.dispose();
+  }
+  // Vertical hinge stile and latch stile.
+  for (const x of [0.04, 0.96]) {
+    const stile = new THREE.BoxGeometry(0.055, 0.049, 0.0075);
+    b.addGeometry(stile, compose(x, 0.041, 0), C('#9c7852'));
+    stile.dispose();
+  }
+  // Diagonal Z-brace across the gate leaf.
+  const brace = new THREE.BoxGeometry(0.88, 0.006, 0.005);
+  b.addGeometry(brace, compose(0.5, 0.041, 0.003, 0, 0, 0.042), C('#a68058'));
+  brace.dispose();
+  // Forged-iron strap hinges & latch hook.
+  b.surfaceId = SURFACE.metal;
+  for (const y of [0.022, 0.059]) {
+    const strap = new THREE.BoxGeometry(0.18, 0.0045, 0.0085);
+    b.addGeometry(strap, compose(0.1, y, 0), C('#4c4846'));
+    strap.dispose();
+  }
+  const latch = new THREE.BoxGeometry(0.06, 0.005, 0.009);
+  b.addGeometry(latch, compose(0.95, 0.047, 0), C('#4c4846'));
+  latch.dispose();
   return b.build(false);
 }
 
 function makeTrough(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   b.surfaceId = SURFACE.timber;
-  const box = new THREE.BoxGeometry(0.08, 0.022, 0.032);
-  b.addGeometry(box, compose(0, 0.016, 0), C('#7a5636'));
-  box.dispose();
-  b.surfaceId = SURFACE.water;
-  const water = new THREE.BoxGeometry(0.07, 0.002, 0.024);
-  b.addGeometry(water, compose(0, 0.026, 0), C('#5d9fb0'));
-  water.dispose();
-  b.surfaceId = SURFACE.timber;
-  for (const x of [-0.034, 0.034]) {
-    const leg = new THREE.BoxGeometry(0.006, 0.012, 0.03);
-    b.addGeometry(leg, compose(x, 0.005, 0), C('#5e4128'));
-    leg.dispose();
+  // Hollowed 4-plank wooden basin so water sits genuinely recessed inside the timber walls.
+  const base = new THREE.BoxGeometry(0.082, 0.005, 0.032);
+  b.addGeometry(base, compose(0, 0.0095, 0), C('#8d6946'));
+  base.dispose();
+  for (const s of [-1, 1]) {
+    const side = new THREE.BoxGeometry(0.084, 0.019, 0.0045);
+    b.addGeometry(side, compose(0, 0.019, s * 0.0145, s * 0.09, 0, 0), C('#a27c55'));
+    side.dispose();
+    const end = new THREE.BoxGeometry(0.0045, 0.019, 0.032);
+    b.addGeometry(end, compose(s * 0.04, 0.019, 0), C('#94704c'));
+    end.dispose();
   }
+  // Crossed X-trestle timber supports.
+  for (const x of [-0.029, 0.029]) {
+    for (const s of [-1, 1]) {
+      const leg = new THREE.BoxGeometry(0.0055, 0.015, 0.0055);
+      b.addGeometry(leg, compose(x, 0.0055, s * 0.007, s * 0.38, 0, 0), C('#7c5b3b'));
+      leg.dispose();
+    }
+  }
+  // Forged-iron binding straps holding the trough planks tight.
+  b.surfaceId = SURFACE.metal;
+  for (const x of [-0.024, 0.024]) {
+    const band = new THREE.BoxGeometry(0.0038, 0.0205, 0.0355);
+    b.addGeometry(band, compose(x, 0.019, 0), C('#4c4846'));
+    band.dispose();
+  }
+  // Still glossy water surface sitting cleanly below the hollowed rim.
+  b.surfaceId = SURFACE.water;
+  const water = new THREE.BoxGeometry(0.074, 0.002, 0.024);
+  b.addGeometry(water, compose(0, 0.024, 0), C('#569ab0'));
+  water.dispose();
   return b.build(false);
 }
 
@@ -286,10 +464,11 @@ export class PastureLife implements LifeModule {
     const { effects, group } = this.ctx;
     const postGeo = makePost();
     const railGeo = makeRail();
+    const gateGeo = makeGate();
     const troughGeo = makeTrough();
-    this.disposables.push(postGeo, railGeo, troughGeo);
+    this.disposables.push(postGeo, railGeo, gateGeo, troughGeo);
     const variants = [
-      makeSheep(1, {}),
+      makeSheep(1, { bell: true }),
       makeSheep(2, {}),
       makeSheep(3, { black: true }),
       makeSheep(4, { lamb: true }),
@@ -340,7 +519,7 @@ export class PastureLife implements LifeModule {
       }
       // Open gate leaf swung inward.
       const gp = loop[gate], gq = loop[(gate + 1) % n];
-      const gateMesh = this.ctx.props.mesh(railGeo, woodMat);
+      const gateMesh = this.ctx.props.mesh(gateGeo, woodMat);
       const glen = Math.hypot(gq.x - gp.x, gq.z - gp.z) * 0.9;
       gateMesh.position.set(t.hex.x + gp.x, t.shape.height(gp.x, gp.z) - 0.004, t.hex.z + gp.z);
       gateMesh.rotation.y = -Math.atan2(gq.z - gp.z, gq.x - gp.x) - 1.1;
@@ -401,7 +580,7 @@ export class PastureLife implements LifeModule {
         root.scale.setScalar(SHEEP_SCALE);
         const body = new THREE.Mesh(v.body);
         const head = new THREE.Mesh(v.head);
-        const s = lamb ? 0.72 : 1;
+        const s = lamb ? 0.74 : 1;
         head.position.set(0.042 * s, 0.07 * s, 0);
         root.add(body, head);
         const legs = HIPS.map(([hx, hz]) => {
@@ -441,14 +620,13 @@ export class PastureLife implements LifeModule {
         });
       }
     }
-    // Instanced batches per variant: body, head, and four legs per sheep.
-    const mat = propMaterial(effects, { roughness: 0.95, instanced: true });
-    const woolMat = propMaterial(effects, { roughness: 1, instanced: true, fuzz: true });
-    this.disposables.push(mat, woolMat);
+    // One shared pooled PBR material across body, head & legs (surfaces drive wool/velvet/gloss/brass).
+    const sheepMat = propMaterial(effects, { roughness: 0.95, instanced: true, fuzz: true, surfaces: true });
+    this.disposables.push(sheepMat);
     variants.forEach((v, vi) => {
       const flock = this.sheep.filter((sh) => sh.variant === vi);
       if (!flock.length) return;
-      const make = (geo: THREE.BufferGeometry, count: number, shadow: boolean, material = mat) => {
+      const make = (geo: THREE.BufferGeometry, count: number, shadow: boolean) => {
         const g = geo.clone();
         const tile = new Float32Array(count), rs = new Float32Array(count).fill(1 / SHEEP_SCALE);
         flock.forEach((sh, k) => {
@@ -456,7 +634,7 @@ export class PastureLife implements LifeModule {
         });
         g.setAttribute('aTile', new THREE.InstancedBufferAttribute(tile, 1));
         g.setAttribute('aRiseScale', new THREE.InstancedBufferAttribute(rs, 1));
-        const im = instancedMesh(g, material, count);
+        const im = instancedMesh(g, sheepMat, count);
         im.frustumCulled = false;
         im.castShadow = shadow;
         im.receiveShadow = true;
@@ -464,7 +642,7 @@ export class PastureLife implements LifeModule {
         this.disposables.push(g);
         return im;
       };
-      this.batches[vi] = { body: make(v.body, flock.length, true, woolMat), head: make(v.head, flock.length, true), legs: make(v.leg, flock.length * 4, true) };
+      this.batches[vi] = { body: make(v.body, flock.length, true), head: make(v.head, flock.length, true), legs: make(v.leg, flock.length * 4, true) };
     });
   }
 
@@ -475,7 +653,7 @@ export class PastureLife implements LifeModule {
     for (const s of this.sheep) {
       s.timer -= dt;
       if (s.timer <= 0) this.nextState(s);
-      const k = s.lamb ? 0.72 : 1;
+      const k = s.lamb ? 0.74 : 1;
       // Movement: walking and trotting head for a target; grazing drifts slowly forward
       // with the nose in the grass, the way a grazing flock creeps across a field.
       let speed = 0;
@@ -567,8 +745,8 @@ export class PastureLife implements LifeModule {
       // The flock wears tracks through the grass where it walks, and flattens it where it lies.
       if (scar < 0.75 && (speed > 0.005 || s.lie > 0.5)) this.ctx.effects.trail.stamp(s.tile.hex.x + s.x, s.tile.hex.z + s.z, 0.05 * k, dt * (s.lie > 0.5 ? 0.35 : speed * 3));
       // Head: nibble bursts alternating with brief chewing pauses when grazing; saccadic attentive
-      // glances when looking or resting; steady nodding when walking.
-      let pitch: number, lift: number, turn: number;
+      // glances with an inquisitive head-tilt when looking or resting; steady nodding when walking.
+      let pitch: number, lift: number, turn: number, tilt = 0;
       if (s.state === 'graze') {
         const chewCycle = Math.sin((t + s.phase) * 0.65);
         const nibbling = chewCycle > -0.25;
@@ -581,7 +759,9 @@ export class PastureLife implements LifeModule {
         // Saccadic step-and-hold glances rather than metronomic sinusoidal head-swaying.
         const glanceStep = Math.floor((t + s.phase) * (s.state === 'rest' ? 0.25 : 0.65));
         const glanceHash = Math.sin(glanceStep * 12.9898 + s.phase * 7.1) * 43758.5453;
-        turn = ((glanceHash - Math.floor(glanceHash)) * 2 - 1) * (s.state === 'rest' ? 0.45 : 0.72);
+        const gFrac = (glanceHash - Math.floor(glanceHash)) * 2 - 1;
+        turn = gFrac * (s.state === 'rest' ? 0.45 : 0.72);
+        tilt = s.state === 'look' ? gFrac * 0.22 : gFrac * 0.06;
       } else {
         pitch = 0.06 + Math.sin(s.gait * 2) * 0.06;
         lift = 0.071 * k;
@@ -591,8 +771,13 @@ export class PastureLife implements LifeModule {
       s.head.rotation.z += (pitch - s.head.rotation.z) * ease;
       s.head.position.y += (lift - s.head.position.y) * ease;
       s.head.rotation.y += (turn - s.head.rotation.y) * ease;
-      // Breathing.
-      s.body.scale.y = 1 + Math.sin((t + s.phase) * (s.state === 'rest' ? 1.4 : 2.2)) * 0.015;
+      s.head.rotation.x += (tilt - s.head.rotation.x) * ease;
+      // Gentle breathing + joyful squash-and-stretch during springy hops.
+      const breath = 1 + Math.sin((t + s.phase) * (s.state === 'rest' ? 1.4 : 2.2)) * 0.015;
+      const hopStretch = s.hop > 0 ? Math.sin((1 - s.hop) * Math.PI * 2) * 0.075 : 0;
+      const bodyY = breath + hopStretch;
+      const bodyXZ = 1 - hopStretch * 0.45;
+      s.body.scale.set(bodyXZ, bodyY, bodyXZ);
       const b = this.batches[s.variant];
       if (b) {
         s.root.updateMatrixWorld(true);

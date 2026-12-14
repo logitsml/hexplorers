@@ -3,11 +3,12 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, If, attribute, vec2, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, normalWorld, cameraPosition, dot, max, min, pow, normalize, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying } from 'three/tsl';
+import { Fn, If, attribute, vec2, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, normalWorld, cameraPosition, dot, max, min, pow, normalize, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying, dFdx, dFdy } from 'three/tsl';
 import { batchMatrix } from '../core/batchMatrix';
 import { bumpedNormal, detailFade, globalSunDir, globalSunTint, vertexAlbedo, weatherWet } from './materials';
 import { WINDOW_LIGHT, lampColor, lampLevelNode } from '../fx/lamps';
-import { SURFACE, hash2, surfacePBR, worldScale } from './surfaces';
+import { SURFACE, hash2, surfaceMetal, surfaceNormal, surfacePBR, worldScale } from './surfaces';
+import { pbrTextures, perturbModelNormal, sampleGrad2D, unpackTangentDN } from './pbrTextures';
 import { cloudShadeHere } from '../env/clouds';
 import type { PlayerColor } from '../../engine';
 import { MeshBuilder, compose } from './geom';
@@ -163,17 +164,18 @@ export function pieceMaterial(night: FloatUniform, opts: { bright?: boolean } = 
   const sway = attribute<'float'>('sway', 'float');
   const surfId = attribute<'float'>('surface', 'float');
   const own = batch ? batchMatrix(batch) : null;
-  // Roof courses, masonry, plaster, timber, metal, kerb joints, planking and sailcloth PBR in each piece's own space.
-  const pbr = surfacePBR(surfId, positionGeometry, normalGeometry, own ? worldScale.mul(varying(mat3(own).mul(vec3(1, 0, 0)).length())) : worldScale);
+  const size = own ? worldScale.mul(varying(mat3(own).mul(vec3(1, 0, 0)).length())) : worldScale;
+  // Roof shingles, ashlar stone, brick, plaster, timber, metal, kerb joints, planking and sailcloth PBR in each piece's own space.
+  const pbr = surfacePBR(surfId, positionGeometry, normalGeometry, size);
   const upWet = weatherWet.mul(smoothstep(0.32, 0.84, normalWorld.y));
-  const albedo = vertexAlbedo().mul(pbr.x).mul(upWet.mul(0.14).oneMinus());
+  const albedo = vertexAlbedo().mul(pbr.z).mul(upWet.mul(0.14).oneMinus());
   m.colorNode = vec4(albedo, 1);
-  m.normalNode = bumpedNormal(pbr.y, 0.007);
-  // Glossy glass windows by day (0.10), per-surface roof/stone/plaster/timber/metal/water, slicker in rain.
+  m.normalNode = surfaceNormal(pbr, normalGeometry, size, 0.52);
+  // Glossy glass windows by day (0.10), per-surface roof/stone/brick/plaster/timber/metal/water, slicker in rain.
   const isGlass = smoothstep(0.45, 0.75, glow);
-  const baseRough = mix(pbr.z, float(0.1), isGlass);
+  const baseRough = mix(pbr.w, float(0.1), isGlass);
   m.roughnessNode = mix(baseRough, min(baseRough, float(0.18)), upWet.mul(isGlass.oneMinus()));
-  m.metalnessNode = pbr.w.mul(isGlass.oneMinus());
+  m.metalnessNode = surfaceMetal(surfId).mul(isGlass.oneMinus());
   // Cloth, banners and sails move in the breeze (world-pos desynced so neighbouring flags wave independently).
   m.positionNode = Fn(() => {
     const p = positionLocal.toVar();
@@ -193,8 +195,8 @@ export function pieceMaterial(night: FloatUniform, opts: { bright?: boolean } = 
     const lamp = lampColor(...WINDOW_LIGHT);
     const level = lampLevelNode(night);
     const lit = vec3(lamp.r, lamp.g, lamp.b).mul(glow.max(0)).mul(level).mul(flicker).add(albedo.mul(glow.negate().max(0)).mul(level));
-    // Backlit sunlit translucency through canvas sails and swaying banners.
-    const isCloth = smoothstep(6.5, 6.9, surfId).max(smoothstep(0.08, 0.35, sway));
+    // Backlit sunlit translucency through canvas sails and swaying banners (SURFACE.canvas = 7 only, not higher ids).
+    const isCloth = step(SURFACE.canvas - 0.5, surfId).mul(step(surfId, SURFACE.canvas + 0.5)).max(smoothstep(0.08, 0.35, sway));
     const view = normalize(cameraPosition.sub(positionWorld));
     const sDir = normalize(globalSunDir);
     const back = pow(max(dot(view, sDir.negate().add(normalWorld.mul(0.35)).normalize()), 0), 2.8);
@@ -701,17 +703,18 @@ export function flagMaterial(night: FloatUniform): THREE.MeshStandardNodeMateria
     p.y.addAssign(sin(w.mul(0.72).sub(u.mul(4))).mul(0.002).mul(u).sub(droop));
     return p;
   })();
-  const weaveFade = detailFade(220).toVar();
-  m.normalNode = Fn(() => {
-    const h = float(0).toVar();
-    If(weaveFade.greaterThan(0.002), () => {
-      h.assign(mx_noise_float(positionGeometry.mul(280)).mul(0.0006).mul(weaveFade));
-    });
-    return bumpedNormal(h, 1);
+  const clothTex = pbrTextures().wovenCloth;
+  const cloth = Fn(() => {
+    const dpx = dFdx(positionGeometry).toVar();
+    const dpy = dFdy(positionGeometry).toVar();
+    const sc = 22.0;
+    const s = sampleGrad2D(clothTex, positionGeometry.xy.mul(sc), dpx.xy.mul(sc), dpy.xy.mul(sc));
+    return vec4(s.nx, s.ny, s.ao, s.rough);
   })();
-  const albedo = vertexAlbedo().mul(weatherWet.mul(0.18).oneMinus());
+  m.normalNode = perturbModelNormal(vec3(cloth.x, cloth.y, 0).mul(0.45), worldScale, 0.52);
+  const albedo = vertexAlbedo().mul(mix(float(0.86), float(1.04), cloth.z)).mul(weatherWet.mul(0.18).oneMinus());
   m.colorNode = vec4(albedo, 1);
-  m.roughnessNode = mix(float(0.84), float(0.45), weatherWet);
+  m.roughnessNode = mix(cloth.w.clamp(0.82, 0.96), float(0.45), weatherWet);
   m.emissiveNode = Fn(() => {
     // Warm sunlit translucency filtering through woven city pennants when backlit.
     const view = normalize(cameraPosition.sub(positionWorld));
@@ -811,34 +814,46 @@ export function roadMaterial(night: FloatUniform): THREE.MeshStandardNodeMateria
   const stone = ex.mul(ez);
   const fade = detailFade(1 / cw).mul(strip);
   const kerbPbr = surfacePBR(surface, positionGeometry, normalGeometry, worldScale);
-  const cobbleGrainFade = detailFade(140).toVar();
+  // Subtle cobbled crown camber, kerb-edge gutter AO and satin worn cart-wheel tracks.
+  const rockTex = pbrTextures().stratifiedRock;
   const cobbleGrain = Fn(() => {
-    const g = float(0).toVar();
-    If(fade.mul(cobbleGrainFade).greaterThan(0.002), () => {
-      g.assign(mx_noise_float(positionGeometry.mul(240)).mul(0.055).mul(cobbleGrainFade));
-    });
-    return g;
+    const dpx = dFdx(positionGeometry).toVar();
+    const dpy = dFdy(positionGeometry).toVar();
+    const sc = 14.0;
+    const s = sampleGrad2D(rockTex, positionGeometry.xz.mul(sc), dpx.xz.mul(sc), dpy.xz.mul(sc));
+    return vec4(s.nx, s.ny, s.ao, s.rough);
   })();
+  const gutterAO = smoothstep(COBBLE_INNER * 0.34, COBBLE_INNER * 0.5, abs(p.z)).mul(0.16).mul(strip);
+  const wheelTrack = smoothstep(0.009, 0.0, abs(abs(p.z).sub(0.015))).mul(strip);
   m.colorNode = Fn(() => {
     const vc = vertexColor().rgb;
     // The stones: a quarter lighter, a quarter darker, the rest the road's own
     // colour, each weathered a little toward grey stone; the joints between them in shade.
     const own = h1.lessThan(0.25).select(light, h1.lessThan(0.5).select(dark, vc));
     const weathered = mix(own, WEATHERED, h2.mul(0.1).add(0.12));
-    const joint = dark.mul(0.78);
-    const laid = mix(joint, weathered.mul(cobbleGrain.add(1)), stone);
+    const grainShade = mix(float(0.86), float(1.08), cobbleGrain.z);
+    const joint = dark.mul(0.74);
+    const laid = mix(joint, weathered.mul(grainShade), stone);
     // Afar, the stones' average.
     const average = mix(mix(vc, mix(light, dark, 0.5), 0.5), WEATHERED, 0.17).mul(0.92);
     const c = mix(mix(vc, average, strip), laid, fade);
     // (Vertex colours are stored as square roots of what they render as: see vertexAlbedo.)
-    return vec4(c.mul(c).mul(kerbPbr.x).mul(weatherWet.mul(0.16).oneMinus()), 1);
+    return vec4(c.mul(c).mul(kerbPbr.z).mul(gutterAO.oneMinus()).mul(weatherWet.mul(0.16).oneMinus()), 1);
   })();
-  // Raised, rounded stones + chiseled kerb joints + close-up stone micro-grain.
-  const cobbleBump = stone.max(0).sqrt().mul(0.0028).add(h2.mul(0.0005)).add(cobbleGrain.mul(0.006)).mul(fade);
-  const kerbBump = kerbPbr.y.mul(0.006).mul(strip.oneMinus());
-  m.normalNode = bumpedNormal(cobbleBump.add(kerbBump), 1);
+  // Analytical 1-pixel domed cobble bevels + stone micro-normal + slight crown camber, blended with kerb PBR.
+  const domeX = smoothstep(0.32, 0.0, fx).sub(smoothstep(0.68, 1.0, fx)).mul(stone);
+  const domeZ = smoothstep(0.36, 0.0, fz).sub(smoothstep(0.64, 1.0, fz)).mul(stone);
+  const camberZ = p.z.div(COBBLE_INNER * 0.5).mul(0.18).mul(strip);
+  const cobbleDN = vec3(
+    domeX.mul(0.85).add(cobbleGrain.x.mul(0.32).mul(stone)).mul(fade),
+    0,
+    domeZ.mul(0.85).add(cobbleGrain.y.mul(0.32).mul(stone)).mul(fade).add(camberZ),
+  );
+  const kerbDN = unpackTangentDN(kerbPbr, normalGeometry).mul(strip.oneMinus());
+  m.normalNode = perturbModelNormal(cobbleDN.add(kerbDN), worldScale, 0.55);
   // Rainwater pools glassily inside the recessed mortar joints between wet cobbles (0.07) while crowns glisten (0.18).
-  const dryRough = mix(kerbPbr.z, mix(float(0.74), float(0.5), stone), fade);
+  const stoneRough = mix(cobbleGrain.w.clamp(0.54, 0.78), float(0.42), wheelTrack.mul(0.55));
+  const dryRough = mix(kerbPbr.w, mix(float(0.84), stoneRough, stone), fade);
   const wetJoint = weatherWet.mul(stone.oneMinus()).mul(fade);
   m.roughnessNode = mix(mix(dryRough, float(0.18), weatherWet), float(0.07), wetJoint);
   // The longest route (its holder's route that wins the award) shimmers faintly gold, a slow glint

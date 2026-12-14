@@ -194,9 +194,11 @@ export class ModuleMarks {
   private obstacleCount = 0;
   private recheck = 0;
 
+  private ownedMat: THREE.Material | null = null;
+
   constructor(
     private board: Board,
-    private material: THREE.Material,
+    private material: THREE.Material | ((batch: THREE.BatchedMesh) => THREE.Material),
     private ctx: MarksContext,
   ) {
     this.group.name = 'module marks';
@@ -209,7 +211,14 @@ export class ModuleMarks {
     const id = this.geoId(key, make);
     const batch = this.batch!;
     // (Never reached in play: see MARKS_CAPACITY.)
-    if (batch.instanceCount >= batch.maxInstanceCount) batch.setInstanceCount(batch.maxInstanceCount * 2);
+    if (batch.instanceCount >= batch.maxInstanceCount) {
+      batch.setInstanceCount(batch.maxInstanceCount * 2);
+      if (typeof this.material === 'function') {
+        this.ownedMat?.dispose();
+        this.ownedMat = this.material(batch);
+        batch.material = this.ownedMat;
+      }
+    }
     return batch.addInstance(id);
   }
 
@@ -217,7 +226,13 @@ export class ModuleMarks {
   private geoId(key: string, make: () => THREE.BufferGeometry): number {
     let batch = this.batch;
     if (!batch) {
-      batch = this.batch = new THREE.BatchedMesh(MARKS_CAPACITY, this.room.vertices, this.room.indices, this.material);
+      if (typeof this.material === 'function') {
+        batch = this.batch = new THREE.BatchedMesh(MARKS_CAPACITY, this.room.vertices, this.room.indices);
+        this.ownedMat = this.material(batch);
+        batch.material = this.ownedMat;
+      } else {
+        batch = this.batch = new THREE.BatchedMesh(MARKS_CAPACITY, this.room.vertices, this.room.indices, this.material);
+      }
       batch.castShadow = true;
       batch.receiveShadow = true;
       batch.sortObjects = false;
@@ -1429,6 +1444,8 @@ export class ModuleMarks {
     this.pieces.clear();
     this.batch?.dispose();
     this.batch = null;
+    this.ownedMat?.dispose();
+    this.ownedMat = null;
     for (const g of this.geos.values()) g.geo.dispose();
     this.geos.clear();
     this.group.clear();
