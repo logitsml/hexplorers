@@ -15,6 +15,8 @@ import type { ParticleSystem } from '../fx/particles';
 import { instancedMesh } from '../board/instancing';
 import { WIND, windStrength } from './wind';
 import { globalSunDir } from '../board/materials';
+import { RIPPLE_SLOTS, seaRipples, seaRipplesOn } from './ocean';
+import { withUnderwaterCaustics } from './surf';
 
 const C = (h: string) => new THREE.Color(h);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -243,6 +245,8 @@ interface Ripple {
   age: number;
   life: number;
   size: number;
+  /** Whale tail-fluke impact: leaves a calm glassy flukeprint inside the expanding sea ring. */
+  fluke?: boolean;
 }
 
 /** Light at the wildlife, shared by its materials (only one island's wildlife exists at a time). */
@@ -278,8 +282,13 @@ function materials() {
   })();
   // All four fish species share one material (per-fish phase and frequency packed into aSwim vec2).
   const fish = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.08, side: THREE.DoubleSide });
-  // Darker the deeper they swim, so fish under the surface don't glow.
+  // Darker the deeper they swim, so fish under the surface don't glow, plus shimmering sunlit
+  // caustics underwater and a wet silver metallic flash whenever a fish leaps into the air.
   fish.colorNode = vec4(vec3(mix(float(1), float(0.45), smoothstep(-0.05, -0.2, positionWorld.y.sub(SEA_LEVEL)))), 1);
+  const fishAbove = smoothstep(SEA_LEVEL - 0.01, SEA_LEVEL + 0.025, positionWorld.y);
+  fish.roughnessNode = mix(float(0.42), float(0.12), fishAbove);
+  fish.metalnessNode = mix(float(0.08), float(0.45), fishAbove);
+  withUnderwaterCaustics(fish, globalSunDir, 2.2);
   fish.positionNode = Fn(() => {
     const p = positionLocal.toVar();
     const along = positionGeometry.x;
@@ -290,12 +299,14 @@ function materials() {
     p.z.addAssign(wag.mul(amp));
     return p;
   })();
-  // Lit dual-crest capillary ripples with subtle sun-side glint.
+  // Lit dual-crest capillary ripples with subtle sun-side glint and cool moonlit night dimming.
   const ringMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   ringMat.colorNode = Fn(() => {
     const radial = normalize(positionGeometry.xz.add(vec2(1e-5, 0)));
     const sunCatch = max(dot(radial, normalize(globalSunDir.xz.add(vec2(1e-5, 0)))), 0);
-    return vec4(mix(vec3(0.78, 0.9, 0.96), vec3(1.0, 0.99, 0.95), sunCatch.mul(0.65).mul(DAYLIGHT)), 1);
+    const dayCol = mix(vec3(0.78, 0.9, 0.96), vec3(1.0, 0.99, 0.95), sunCatch.mul(0.65));
+    const nightCol = vec3(0.24, 0.34, 0.48);
+    return vec4(mix(nightCol, dayCol, DAYLIGHT), 1);
   })();
   ringMat.opacityNode = Fn(() => {
     const p = positionGeometry.xz;
@@ -553,7 +564,7 @@ export class Wildlife {
     return o;
   }
 
-  addRipple(x: number, z: number, size = 0.25, life = 1.6) {
+  addRipple(x: number, z: number, size = 0.25, life = 1.6, fluke = false) {
     if (this.ripples.length > 46) {
       // Evict the ring nearest invisible (highest age/life) instead of deleting a freshly visible one.
       let oldest = 0, best = -1;
@@ -563,7 +574,7 @@ export class Wildlife {
       }
       this.ripples.splice(oldest, 1);
     }
-    this.ripples.push({ x, z, age: 0, life, size });
+    this.ripples.push({ x, z, age: 0, life, size, fluke });
   }
 
   update(dt: number, t: number) {
@@ -708,13 +719,52 @@ export class Wildlife {
       this.addRipple(lp.x, lp.z, 0.05 + Math.random() * 0.05, 1.2);
     }
 
-    // Ripples: smooth decelerating expansion (u^0.72) matching real capillary waves.
+    // Ripples: smooth decelerating expansion (u^0.72) matching real capillary waves. Major rings
+    // (whale breaches/flukeprints, dice drops, lightning strikes) route directly into the ocean
+    // surface shader (`seaRipples`) so they ride and bend real 3D swells instead of clipping flat
+    // discs through waves; minor fish and swell rings use the lightweight instanced capillary mesh.
     let n = 0;
     const alpha = this.rippleAlpha.array as Float32Array;
+    const seaArr = seaRipples.array as THREE.Vector4[];
     let live = 0;
     for (const r of this.ripples) if ((r.age += dt) < r.life) this.ripples[live++] = r;
     this.ripples.length = live;
-    for (const r of this.ripples) {
+    // Select up to RIPPLE_SLOTS strongest major ripples (size >= 0.35) for the ocean surface.
+    const majorIdx: number[] = [];
+    const majorScore: number[] = [];
+    for (let i = 0; i < live; i++) {
+      const r = this.ripples[i];
+      if (r.size < 0.35) continue;
+      const u = r.age / r.life;
+      const env = THREE.MathUtils.smoothstep(u, 0, 0.08) * (r.fluke ? 1 - u : (1 - u) * (1 - u));
+      const score = env * (r.fluke ? r.size * 1.4 : r.size);
+      if (score <= 0.002) continue;
+      let pos = majorIdx.length;
+      while (pos > 0 && score > majorScore[pos - 1]) pos--;
+      if (pos < RIPPLE_SLOTS) {
+        majorIdx.splice(pos, 0, i);
+        majorScore.splice(pos, 0, score);
+        if (majorIdx.length > RIPPLE_SLOTS) {
+          majorIdx.length = RIPPLE_SLOTS;
+          majorScore.length = RIPPLE_SLOTS;
+        }
+      }
+    }
+    for (let slot = 0; slot < RIPPLE_SLOTS; slot++) {
+      if (slot < majorIdx.length) {
+        const r = this.ripples[majorIdx[slot]];
+        const u = r.age / r.life;
+        const size = r.size * (0.28 + Math.pow(u, 0.72) * 1.48);
+        const env = THREE.MathUtils.smoothstep(u, 0, 0.08) * (r.fluke ? 1 - u : (1 - u) * (1 - u));
+        seaArr[slot].set(r.x, r.z, size, (r.fluke ? -1 : 1) * env);
+      } else {
+        seaArr[slot].set(0, 0, -1, 0);
+      }
+    }
+    seaRipplesOn.value = majorIdx.length > 0 ? 1 : 0;
+    for (let i = 0; i < live; i++) {
+      if (majorIdx.includes(i)) continue;
+      const r = this.ripples[i];
       const u = r.age / r.life;
       const size = r.size * (0.28 + Math.pow(u, 0.72) * 1.48);
       p.set(r.x, SEA_LEVEL + 0.012, r.z);
@@ -805,6 +855,9 @@ export class Wildlife {
   }
 
   dispose() {
+    const seaArr = seaRipples.array as THREE.Vector4[];
+    for (let slot = 0; slot < RIPPLE_SLOTS; slot++) seaArr[slot].set(0, 0, -1, 0);
+    seaRipplesOn.value = 0;
     this.disposables.forEach((d) => d.dispose());
     this.gullMesh.dispose();
     this.fishMeshes.forEach((m) => m.dispose());

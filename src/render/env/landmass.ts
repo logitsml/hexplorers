@@ -115,7 +115,8 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6, clou
     if (cloudShadow) c.assign(c.mul(mix(float(1.0), cloudShadeHere, 0.54)));
     return vec4(c, 1);
   })();
-  m.roughnessNode = mix(mix(float(0.95), float(0.58), wet), float(0.6), snow);
+  // Tide-washed rock catches wet sky and sun specular highlights right down to the surf line.
+  m.roughnessNode = mix(mix(float(0.95), float(0.18), wet), float(0.6), snow);
   const relief = strata.mul(0.4).sub(joint.mul(0.7)).sub(bed.mul(0.3)).add(streak.mul(0.3)).add(fine.mul(0.35)).mul(turf.oneMinus()).add(fine.mul(forest).mul(0.5));
   m.normalNode = bumpedNormal(relief as Node<'float'>, scale * 0.03);
   return m;

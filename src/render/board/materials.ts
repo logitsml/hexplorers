@@ -67,7 +67,7 @@ import { SEA_LEVEL } from './layout';
 import { WATERLINE } from './terrain';
 import { ContactMap, TrailMap } from './contact';
 import { gust, windFor, windDir, windStrength } from '../env/wind';
-import { rainRings, sinceBreaker, surfSet, underwaterCaustics } from '../env/surf';
+import { rainRings, sinceBreaker, surfSet, withUnderwaterCaustics } from '../env/surf';
 import { cloudShadeHere } from '../env/clouds';
 import { surfacePBR, worldScale } from './surfaces';
 import { batchMatrix } from '../core/batchMatrix';
@@ -788,8 +788,24 @@ function makeTerrainMaterial(effects: TileEffects): THREE.MeshStandardNodeMateri
     });
     // (No sunflecks on a polluted tile: its canopy is dying or gone.)
     const dapple = sunflecks(effects, vertexAlbedo().mul(0.9), contactSample.z.mul(pool.x.oneMinus()).mul(scarFor(effects, tile).oneMinus()));
-    const scatter = vertexAlbedo().mul(effects.sunTint).mul(standing.mul(0.3));
-    return glow.add(hover).add(shimmer).add(sparkle.mul(scarFor(effects, tile).oneMinus())).add(puddleMirror).add(dapple).add(scatter).add(embers(effects, scarFor(effects, tile)));
+    // Inland standing water (lake, oasis, swamp pools): sky Fresnel glaze, breeze sun glints, and shallow brink caustics.
+    const standWater = vec3(0, 0, 0).toVar();
+    If(standing.greaterThan(0.01), () => {
+      const view = normalize(cameraPosition.sub(p));
+      const wN = normalize(vec3(ripples.x.negate(), 1, ripples.y.negate()));
+      const ndv = max(dot(wN, view), 0);
+      const fr = float(0.03).add(float(0.97).mul(pow(float(1).sub(ndv), 4.2)));
+      const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(mix(float(0.28), float(0.11), effects.night));
+      const rSun = reflect(view.negate(), wN);
+      const sunGlint = effects.sunTint.mul(pow(max(dot(rSun, effects.sunDir.normalize()), 0), 110)).mul(0.55).mul(cloudShadeHere);
+      const shallowRim = smoothstep(WATERLINE + 0.55, WATERLINE + 0.04, wetMark);
+      const cWeb = sin(p.x.mul(18).add(sin(p.z.mul(15).add(effects.now.mul(1.3))).mul(1.2)))
+        .mul(sin(p.z.mul(19).sub(effects.now.mul(1.1)))).mul(0.5).add(0.5).pow(3.0);
+      const brinkCaustic = effects.sunTint.mul(cWeb).mul(shallowRim).mul(0.14).mul(cloudShadeHere);
+      const bodyScatter = vertexAlbedo().mul(effects.sunTint).mul(0.28);
+      standWater.assign(bodyScatter.add(skyGlaze).add(sunGlint).add(brinkCaustic).mul(standing));
+    });
+    return glow.add(hover).add(shimmer).add(sparkle.mul(scarFor(effects, tile).oneMinus())).add(puddleMirror).add(dapple).add(standWater).add(embers(effects, scarFor(effects, tile)));
   })();
   // Dry PBR roughness breakup (turf 0.93, trodden 0.85, rock 0.80, moss 0.72, crystalline snow 0.62) + glossy rain/puddles.
   const dryRough = mix(mix(mix(float(0.93), float(0.8), rocky), float(0.72), mossMask), float(0.62), snowMask);
@@ -842,67 +858,63 @@ function makeBeachMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
   // Depth of the swash sheet over the sand (0 above the running water).
   const sheetD = runup.sub(p.y).max(0);
   const draining = smoothstep(0.4, 1.1, breaker.since);
+  const advancing = smoothstep(0.55, 0.14, breaker.since);
   const sheet = smoothstep(0.0, 0.01, sheetD).mul(smoothstep(SEA_LEVEL - 0.03, SEA_LEVEL, p.y)).mul(effects.surf);
+  // Mirror-smooth receding backwash film draining across wet sand behind the frothy lip.
+  const backwash = sheet.mul(draining.mul(0.75).add(0.25));
   // Wet where the last breaker reached (plus rain wetness), drying until the next.
   const mark = smoothstep(reach.add(SEA_LEVEL + 0.008), reach.add(SEA_LEVEL - 0.002), p.y).mul(exp(breaker.since.mul(-0.4)).mul(0.65).add(0.35)).mul(effects.surf);
   const wet = max(max(mark, sheet), max(smoothstep(SEA_LEVEL + 0.012, SEA_LEVEL - 0.005, p.y), effects.wet.mul(0.75)));
   const foam = Fn(() => {
     const out = float(0).toVar();
-    // The front and rim weights don't depend on Worley noise: skip dual 3D Worley on dry/far sand.
-    const front = smoothstep(0.012, 0.0, abs(sheetD.sub(0.004))).mul(breaker.surge.mul(0.7).add(0.3));
+    // Advancing frothy lip + receding lacy backwash + waterline rim (fast 2D ridge lace, zero 3D Worley).
+    const front = smoothstep(0.013, 0.0, abs(sheetD.sub(0.004))).mul(breaker.surge.mul(0.7).add(0.3));
     const rimBase = smoothstep(0.007, 0.0, abs(p.y.sub(SEA_LEVEL + 0.002)));
     const fade = effects.surf.mul(detailFade(34));
     If(max(max(front, sheet.mul(draining)), rimBase).mul(fade).greaterThan(0.001), () => {
       const t = effects.now;
-      // Bubble walls (Worley cell edges), as on the sea's foam, rather than blotches.
-      const cellA = mx_worley_noise_vec2(vec3(p.x.mul(40), p.z.mul(40), t.mul(0.6)));
-      const cellB = mx_worley_noise_vec2(vec3(p.x.mul(110), p.z.mul(110), t.mul(0.9)));
-      const lace = smoothstep(0.12, 0.02, cellA.y.sub(cellA.x));
-      const fine = smoothstep(0.1, 0.015, cellB.y.sub(cellB.x));
-      // The front: a thick roll of foam while the water climbs, fraying as it drains.
-      const surging = front.mul(mix(max(lace, fine).mul(0.4).add(0.6), max(lace, fine.mul(0.6)), draining));
-      // Lace left behind in the draining sheet.
-      const trail = sheet.mul(draining).mul(max(lace.mul(0.6), fine.mul(0.35)));
-      // The rim where the sea meets the sand, always there.
-      const rim = rimBase.mul(lace.mul(0.6).add(0.4));
+      const a1 = abs(mx_noise_float(vec3(p.x.mul(36), p.z.mul(36), t.mul(0.55))));
+      const a2 = abs(mx_noise_float(vec3(p.x.mul(28).sub(p.z.mul(24)), p.x.mul(24).add(p.z.mul(28)), t.mul(0.62))));
+      const lace = smoothstep(0.18, 0.015, min(a1, a2));
+      const fine = smoothstep(0.14, 0.012, abs(mx_noise_float(vec3(p.x.mul(95), p.z.mul(95), t.mul(0.85)))));
+      // Thick frothy roll while the swash climbs, fraying into lacy trails as the glassy backwash drains.
+      const surging = front.mul(mix(max(lace, fine).mul(0.55), max(lace, fine).mul(0.32).add(0.68), advancing));
+      const trail = sheet.mul(draining).mul(max(lace.mul(0.52), fine.mul(0.32)));
+      const rim = rimBase.mul(lace.mul(0.58).add(0.42));
       out.assign(max(max(surging, trail), rim).mul(fade).clamp(0, 1));
     });
     return out;
   })();
-  // Micro-relief normal for sand grain, foreshore contour ripples, smooth swash film and raised foam lip.
+  // Micro-relief normal for sand grain, foreshore contour ripples, glassy receding sheet and raised foam lip.
   const sandGrain = mx_noise_float(p.mul(60)).mul(0.06).mul(detailFade(60)).add(mx_noise_float(p.mul(14)).mul(0.06));
   const sandRipples = sin(p.y.mul(233).add(mx_noise_float(p.mul(vec3(5, 2, 5))).mul(7))).mul(0.07).mul(detailFade(22));
   const damp = smoothstep(SEA_LEVEL + 0.045, SEA_LEVEL - 0.01, p.y);
   m.normalNode = Fn(() => {
-    const sandH = sandGrain.mul(0.0018).add(sandRipples.mul(damp).mul(0.0032)).mul(sheet.oneMinus()).add(foam.mul(0.0045));
+    const sandH = sandGrain.mul(0.0018).add(sandRipples.mul(damp).mul(0.0032)).mul(backwash.oneMinus()).add(foam.mul(0.0048));
     return bumpedNormal(sandH, 1);
   })();
   m.colorNode = Fn(() => {
     const c = vertexAlbedo().mul(sandGrain.add(1)).mul(sandRipples.mul(damp).add(1)).toVar();
-    c.assign(c.mul(wet.mul(0.4).oneMinus()));
+    c.assign(c.mul(wet.mul(0.42).oneMinus()));
     // Under the swash the sand shows through shallow sea water, greener and darker.
     c.assign(mix(c, c.mul(vec3(0.3, 0.45, 0.45)).add(vec3(0.02, 0.15, 0.18)), sheet.mul(0.85)));
     c.assign(mix(c, vec3(0.92, 0.95, 0.96), foam.mul(0.92)));
     return vec4(blight(scorch(c, scarFor(effects, tileNode).mul(0.7)), fx.y), 1);
   })();
-  m.roughnessNode = mix(mix(float(0.95), float(0.18), wet), float(0.04), sheet.mul(foam.oneMinus()));
+  m.roughnessNode = mix(mix(float(0.95), float(0.16), wet), float(0.03), backwash.mul(foam.oneMinus()));
   m.emissiveNode = Fn(() => {
     const base = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(foam.mul(luminance(effects.sunTint).mul(0.12).add(0.02)))).toVar();
-    // Glistening wet-sand Fresnel sky sheen and sun glint where receding waves leave a thin water film.
+    // Mirror-smooth receding water sheet + wet-sand Fresnel sky reflection and sun glint.
     const view = normalize(cameraPosition.sub(p));
     const ndv = max(dot(normalWorld, view), 0);
-    const fr = float(0.03).add(float(0.97).mul(pow(float(1).sub(ndv), 4)));
-    const film = max(wet.mul(0.55), sheet).mul(foam.oneMinus());
-    const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(film).mul(mix(float(0.28), float(0.1), effects.night));
-    const sunSpec = effects.sunTint.mul(pow(max(dot(reflect(view.negate(), normalWorld), effects.sunDir.normalize()), 0), 64)).mul(film).mul(0.35).mul(cloudShadeHere);
+    const fr = float(0.03).add(float(0.97).mul(pow(float(1).sub(ndv), 3.8)));
+    const film = max(wet.mul(0.58), backwash).mul(foam.oneMinus());
+    const skyGlaze = vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(film).mul(mix(float(0.36), float(0.12), effects.night));
+    const sunSpec = effects.sunTint.mul(pow(max(dot(reflect(view.negate(), normalWorld), effects.sunDir.normalize()), 0), 76)).mul(film).mul(0.42).mul(cloudShadeHere);
     base.addAssign(skyGlaze.add(sunSpec));
-    // Underwater caustics continue from the seabed onto submerged shallow beach sand (0ms above water).
-    If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
-      const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
-      base.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.85));
-    });
     return base;
   })();
+  withUnderwaterCaustics(m, effects.sunDir, 2.4);
   return m;
 }
 
@@ -1033,19 +1045,16 @@ function makeCliffMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial
   const wetFace = max(smoothstep(-0.3, -0.42, positionWorld.y.sub(riseFor(effects, tile))), cliffWet);
   m.roughnessNode = mix(mix(float(0.95), float(0.42), effects.wet), float(0.14), wetFace);
   // The sides light up with the tile when it produces, catch wet-cliff Fresnel sheen, and pick up
-  // underwater caustics below sea level.
+  // shadow-coupled underwater caustics below sea level.
   m.emissiveNode = Fn(() => {
     const p = positionWorld;
     const out = tileGlow(effects, fx, 0.16).add(vec3(0.8, 0.88, 0.92).mul(splash.mul(luminance(effects.sunTint).mul(0.12).add(0.02)))).toVar();
     const view = normalize(cameraPosition.sub(p));
     const fr = pow(float(1).sub(max(dot(normalWorld, view), 0)), 4);
     out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wetFace).mul(splash.oneMinus()).mul(0.16));
-    If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
-      const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
-      out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.75));
-    });
     return out;
   })();
+  withUnderwaterCaustics(m, effects.sunDir, 2.4);
   return m;
 }
 
@@ -1331,13 +1340,10 @@ function makeRockMaterial(effects: TileEffects, mossy: boolean, shore: boolean) 
         const view = normalize(cameraPosition.sub(p));
         const fr = pow(float(1).sub(max(dot(normalWorld, view), 0)), 4);
         out.addAssign(vec3(skyReflTint.r, skyReflTint.g, skyReflTint.b).mul(fr).mul(wet).mul(0.15));
-        If(p.y.lessThan(SEA_LEVEL + 0.015), () => {
-          const subFade = smoothstep(SEA_LEVEL + 0.015, SEA_LEVEL - 0.02, p.y);
-          out.addAssign(underwaterCaustics(p, effects.sunDir.normalize(), vec3(effects.sunTint.r, effects.sunTint.g, effects.sunTint.b), effects.night.oneMinus(), cloudShadeHere).mul(subFade).mul(0.8));
-        });
         return out;
       })()
     : tileGlow(effects, fx, 0.2);
+  if (shore) withUnderwaterCaustics(m, effects.sunDir, 2.4);
   return m;
 }
 

@@ -2,11 +2,13 @@
 // clear shallows; meadows undulate together as travelling underwater surges pass over them.
 
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, clamp, cos, dot, mix, positionGeometry, positionLocal, positionWorld, sin, time, uniform, vec3 } from 'three/tsl';
+import { Fn, attribute, cameraPosition, clamp, cos, dot, max, mix, normalize, positionGeometry, positionLocal, positionWorld, pow, sin, time, uniform, vec3, vec4, vertexColor } from 'three/tsl';
 import { DETAIL_LAYER, SEA_LEVEL, type SdfField } from '../board/layout';
 import { instancedMesh } from '../board/instancing';
 import { windDir, windStrength } from './wind';
 import { cloudShadeHere } from './clouds';
+import { globalSunDir, globalSunTint } from '../board/materials';
+import { seabedDepth, withUnderwaterCaustics } from './surf';
 import { frameState } from '../util/frame';
 
 const MAX = 720;
@@ -54,13 +56,17 @@ export class Seagrass {
   /** 0..1 daylight level for underwater backlit emerald dapple (set from World). */
   daylight = uniform(1);
   private phase: THREE.InstancedBufferAttribute;
+  private tint: THREE.InstancedBufferAttribute;
 
   constructor(sdf: SdfField) {
     const geo = bladeGeometry();
     this.phase = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
+    this.tint = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
     geo.setAttribute('aPhase', this.phase);
-    const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide });
+    geo.setAttribute('aTint', this.tint);
+    const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide });
     const ph = attribute<'float'>('aPhase', 'float');
+    const tintAttr = attribute<'vec3'>('aTint', 'vec3');
     mat.positionNode = Fn(() => {
       const p = positionLocal.toVar();
       const h = clamp(positionGeometry.y.div(0.35), 0, 1);
@@ -74,12 +80,15 @@ export class Seagrass {
       p.z.addAssign(surge.mul(windDir.y).add(crossSurge.mul(windDir.x)).mul(h2));
       return p;
     })();
-    // Backlit olive-emerald translucency & caustic light dapple through shallow sunlit water.
+    mat.colorNode = vec4(vertexColor().rgb.mul(tintAttr), 1);
+    // Sunlit backlit emerald-olive blade translucency in clear shallow water.
     mat.emissiveNode = Fn(() => {
       const h = clamp(positionGeometry.y.div(0.35), 0, 1);
-      const dapple = sin(positionWorld.x.mul(5.2).add(time.mul(1.1))).mul(sin(positionWorld.z.mul(4.7).sub(time.mul(0.85)))).mul(0.32).add(0.68);
-      return vec3(0.014, 0.048, 0.025).mul(h.mul(0.75).add(0.25)).mul(dapple).mul(this.daylight).mul(cloudShadeHere);
+      const view = normalize(cameraPosition.sub(positionWorld));
+      const back = pow(max(dot(view, normalize(globalSunDir).negate()), 0), 2.4).mul(0.65).add(0.35);
+      return vec3(0.014, 0.052, 0.026).mul(tintAttr).mul(h.mul(0.75).add(0.25)).mul(back).mul(globalSunTint).mul(this.daylight).mul(cloudShadeHere);
     })();
+    withUnderwaterCaustics(mat, globalSunDir, 2.8);
     this.mesh = instancedMesh(geo, mat, MAX);
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;
@@ -119,23 +128,29 @@ export class Seagrass {
         // Patchy meadows rather than an even carpet.
         const patch = Math.sin(x * 1.7 + Math.sin(z * 1.3) * 2) * Math.cos(z * 1.9 - x * 0.6);
         if (patch < 0.12) continue;
-        const shelf = THREE.MathUtils.smoothstep(s, 0.05, 1.8);
-        const depth = 0.42 + shelf * 3.2;
+        const { depth, reef } = seabedDepth(x, z, s);
         const y = SEA_LEVEL - depth;
         const k = 0.8 + hash(ix, iz, 4) * 0.9;
         // Tallest blade is ~0.38 (+ sway); keep every tip well under the surface so meadows nestle beneath the reef.
-        const sy = Math.min(k * (0.62 + hash(ix, iz, 5) * 0.48), (depth - 0.2) / 0.48);
-        if (sy < 0.3) continue;
+        const sy = Math.min(k * (0.62 + hash(ix, iz, 5) * 0.48), (depth - 0.16) / 0.48);
+        if (sy < 0.25) continue;
         q.setFromAxisAngle(up, hash(ix, iz, 6) * Math.PI * 2);
         m.compose(v.set(x, y - 0.01, z), q, sc.set(k, sy, k));
         this.mesh.setMatrixAt(n, m);
         this.phase.setX(n, hash(ix, iz, 7) * Math.PI * 2);
+        // Natural reef colour variety: bright emerald eelgrass on sandbars, deeper olive-ochre kelp on reefs.
+        const tone = hash(ix, iz, 8);
+        const tr = 0.78 + (1 - reef) * 0.34 + tone * 0.16;
+        const tg = 0.86 + reef * 0.22 + (1 - tone) * 0.12;
+        const tb = 0.72 + reef * 0.25;
+        this.tint.setXYZ(n, tr, tg, tb);
         n++;
       }
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.phase.needsUpdate = true;
+    this.tint.needsUpdate = true;
   }
 
   dispose() {

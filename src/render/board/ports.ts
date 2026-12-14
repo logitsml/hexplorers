@@ -20,6 +20,7 @@ import { release } from './release';
 import { piecesBright } from './pieces';
 import { globalSunDir, globalSunTint, weatherWet } from './materials';
 import { cloudShadeHere } from '../env/clouds';
+import { withUnderwaterCaustics } from '../env/surf';
 import { WIND, windStrength, windTravel } from '../env/wind';
 import { instancedMesh } from './instancing';
 import { writeMatrix } from '../util/matrices';
@@ -709,6 +710,7 @@ function harbourParts(): HarbourParts {
     return positionLocal.add(vec3(0, placed.greaterThan(0).and(wanted).select(left.mul(left).mul(-0.5), float(-8)), 0));
   });
   dockMat.positionNode = dockBuildPos();
+  withUnderwaterCaustics(dockMat, globalSunDir, 2.2);
   // Warm harbour pier-head lantern glass: wakes softly at dusk, catches bloom and reflects in the sea mirror.
   const lanternNight = uniform(0);
   const lanternMat = new THREE.MeshBasicNodeMaterial();

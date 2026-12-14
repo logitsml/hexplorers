@@ -19,6 +19,9 @@ import { waterBurst, type ParticleSystem } from '../fx/particles';
 import { lampColor, lampLevel } from '../fx/lamps';
 import { SURFACE, lighthouseBands, surfaceShade, worldScale } from '../board/surfaces';
 import type { LampLights } from '../fx/lampLights';
+import { globalSunDir, globalSunTint } from '../board/materials';
+import { cloudShadeHere } from './clouds';
+import { withUnderwaterCaustics } from './surf';
 
 const LIGHTHOUSE = lampColor(1.0, 0.92, 0.7);
 
@@ -184,7 +187,7 @@ export class DistantScenery {
   private whale: { obj: THREE.Mesh; t: number; next: number; x: number; z: number; heading: number; breached: boolean; blown: boolean; slapped: boolean; prevNoseY: number; prevTailY: number };
   private tmpV = new THREE.Vector3();
   /** Optional callbacks wired by World for expanding ocean rings and spatial whale audio cues. */
-  onRipple: ((x: number, z: number, radius: number, life: number) => void) | null = null;
+  onRipple: ((x: number, z: number, radius: number, life: number, fluke?: boolean) => void) | null = null;
   onWhaleBlow: ((x: number, z: number) => void) | null = null;
   onWhaleSlap: ((x: number, z: number) => void) | null = null;
   private disposables: { dispose(): void }[] = [];
@@ -242,15 +245,18 @@ export class DistantScenery {
     const lh = makeLighthouse();
     this.disposables.push(lh.body, lh.lamp);
     // Bands and stonework painted in the shader at the lighthouse's own scale (patterns made
-    // four times larger than on the board pieces, since it is seen from far off).
+    // four times larger than on the board pieces, since it is seen from far off), with a glossy
+    // wet tide band around the spray-washed rocks at its base.
     const lhMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.7 });
     lhMat.colorNode = Fn(() => {
       const id = attribute<'float'>('surface', 'float');
       const p = positionGeometry;
       const blocks = surfaceShade(float(SURFACE.stone), p.mul(0.25), normalGeometry, worldScale.mul(4));
       const c = id.greaterThan(SURFACE.stripes - 0.5).select(lighthouseBands(p), vertexColor().rgb);
-      return vec4(c.mul(id.greaterThan(0.5).select(blocks, float(1))), 1);
+      const wet = smoothstep(SEA_LEVEL + 0.22, SEA_LEVEL, positionWorld.y);
+      return vec4(c.mul(id.greaterThan(0.5).select(blocks, float(1))).mul(wet.mul(0.32).oneMinus()), 1);
     })();
+    lhMat.roughnessNode = mix(float(0.74), float(0.18), smoothstep(SEA_LEVEL + 0.22, SEA_LEVEL, positionWorld.y));
     this.lampMat = new THREE.MeshBasicNodeMaterial({ color: '#fff0c2' });
     this.disposables.push(lhMat, this.lampMat);
     const lighthouse = new THREE.Group();
@@ -298,6 +304,12 @@ export class DistantScenery {
     // (The sails stand in the y–z plane, so their panels run across z.)
     const sp = positionGeometry.mul(0.4);
     sailMat.colorNode = vec4(vertexColor().rgb.mul(surfaceShade(float(SURFACE.canvas), vec3(sp.z, sp.y, sp.x), normalGeometry, worldScale.div(0.4))), 1);
+    // Warm sunlit translucency through billowing canvas when backlit toward the sun.
+    sailMat.emissiveNode = Fn(() => {
+      const viewDir = normalize(cameraPosition.sub(positionWorld));
+      const back = pow(max(dot(viewDir, globalSunDir.negate()), 0), 2.5);
+      return vec3(0.95, 0.88, 0.74).mul(globalSunTint).mul(cloudShadeHere).mul(back).mul(0.22);
+    })();
     // Gentle billowing swell in the tall ship's canvas with wind gusts.
     sailMat.positionNode = Fn(() => {
       const p = positionLocal.toVar();
@@ -335,8 +347,10 @@ export class DistantScenery {
       const above = smoothstep(SEA_LEVEL - 0.15, SEA_LEVEL + 0.18, positionWorld.y);
       return mix(float(0.32), float(0.14), above);
     })();
+    withUnderwaterCaustics(whaleMat, globalSunDir, 2.8);
     this.disposables.push(whaleGeo, whaleMat);
     const whale = new THREE.Mesh(whaleGeo, whaleMat);
+    whale.castShadow = whale.receiveShadow = true;
     whale.visible = false;
     this.group.add(whale);
     this.whale = { obj: whale, t: -1, next: 14, x: 0, z: 0, heading: 0, breached: false, blown: false, slapped: false, prevNoseY: -10, prevTailY: -10 };
@@ -360,7 +374,8 @@ export class DistantScenery {
       const hull = new THREE.Mesh(hullGeo, shipMat);
       const sails = new THREE.Mesh(sailGeo, sailMat);
       const stern = new THREE.Mesh(sternGeo, sternMat);
-      hull.castShadow = sails.castShadow = true;
+      hull.castShadow = hull.receiveShadow = true;
+      sails.castShadow = sails.receiveShadow = true;
       g.add(hull, sails, stern);
       g.scale.setScalar(0.55 + i * 0.1);
       this.fleet.add(g);
@@ -512,7 +527,7 @@ export class DistantScenery {
       if (u > 0.58 && !w.slapped && ((w.prevTailY > SEA_LEVEL + 0.08 && tailY <= SEA_LEVEL + 0.08) || u > 0.86)) {
         w.slapped = true;
         waterBurst(this.spray, this.mist, { x: this.tmpV.x, y: SEA_LEVEL + 0.06, z: this.tmpV.z, count: 48, radius: 0.28, ring: true, up: [1.0, 1.95], out: [0.35, 0.95], size: 0.085 });
-        this.onRipple?.(this.tmpV.x, this.tmpV.z, 1.55, 3.4);
+        this.onRipple?.(this.tmpV.x, this.tmpV.z, 1.55, 3.6, true);
         this.onRipple?.(this.tmpV.x, this.tmpV.z, 0.95, 2.4);
         this.onWhaleSlap?.(this.tmpV.x, this.tmpV.z);
       }

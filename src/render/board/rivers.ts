@@ -5,10 +5,11 @@
 // river pours over the cliff lip into the sea in a curtain of white water with spray at its foot.
 
 import * as THREE from 'three/webgpu';
-import { Fn, If, attribute, clamp, float, int, mix, mx_noise_float, normalLocal, positionLocal, positionWorld, reflect, sin, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
+import { Fn, If, attribute, clamp, float, int, mix, mx_noise_float, mx_worley_noise_float, normalLocal, normalWorld, positionLocal, positionWorld, reflect, sin, smoothstep, step, time, transformNormalToView, vec2, vec3, vec4, abs, max, min, cos, normalize, cameraPosition, dot, pow } from 'three/tsl';
 import type { Node } from 'three/webgpu';
 import { pooled, bumpedNormal, detailFade, rockMaterial, foliageMaterial, type TileEffects } from './materials';
 import { windDir, windStrength } from '../env/wind';
+import { cloudShadeHere } from '../env/clouds';
 import { lampColor } from '../fx/lamps';
 import type { TileInfo } from './tiles';
 import type { Reserved } from './decor';
@@ -122,9 +123,27 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
   const froth = max(streak.mul(0.65).add(pocket.mul(0.35)), rapidFroth.mul(0.88));
   const foam = smoothstep(float(1.0).sub(carry.mul(0.6)), float(1.1).sub(carry.mul(0.45)), froth).mul(oil.oneMinus());
   // The island's fresh water (FRESH: the lake's): deep in the middle, paler and greener in the
-  // shallows at the banks. Aerated water, paler where it tumbles, in patches with the streaks
-  // (never one even sheet of pale).
-  const water = mix(mix(mix(FRESH.deep, FRESH.mid, smoothstep(0.35, 0.8, w.w)), FRESH.shallow, smoothstep(0.75, 1.0, w.w)), FRESH.aerated, tumble.mul(streak.mul(0.35).add(0.25))).mul(ripple.mul(0.2).add(0.96));
+  // shallows at the banks. Parallax submerged cobble riverbed shows cleanly beneath clear flow.
+  const cobbleFade = detailFade(48);
+  const bedCol = Fn(() => {
+    const out = vec3(0, 0, 0).toVar();
+    const clearBed = smoothstep(0.65, 0.05, tumble).mul(calm.oneMinus()).mul(oil.oneMinus()).mul(foam.oneMinus()).mul(cobbleFade);
+    If(clearBed.greaterThan(0.01), () => {
+      const view = normalize(cameraPosition.sub(positionWorld));
+      // Parabolic river cross-section depth: deepest in channel middle, shallowing toward rocky banks.
+      const depth = float(1).sub(w.w.mul(w.w).clamp(0, 1)).mul(0.022).add(0.004);
+      const refrP = positionWorld.xz.sub(view.xz.div(max(view.y, 0.35)).mul(depth)).add(vec2(ripple.mul(0.004), warp.mul(0.004)));
+      const stoneCell = mx_worley_noise_float(vec3(refrP.mul(46), 1.7));
+      const cobble = smoothstep(0.68, 0.16, stoneCell);
+      const tintN = mx_noise_float(vec3(refrP.mul(22), 4.1)).mul(0.5).add(0.5);
+      const stoneCol = mix(vec3(0.08, 0.075, 0.062), vec3(0.18, 0.165, 0.13), tintN).mul(cobble.mul(0.45).add(0.6));
+      out.assign(stoneCol.mul(clearBed));
+    });
+    return out;
+  })();
+  const bedVis = smoothstep(0.65, 0.05, tumble).mul(calm.oneMinus()).mul(oil.oneMinus()).mul(foam.oneMinus()).mul(cobbleFade).mul(mix(float(0.32), float(0.62), smoothstep(0.2, 0.9, w.w)));
+  const baseWater = mix(mix(mix(FRESH.deep, FRESH.mid, smoothstep(0.35, 0.8, w.w)), FRESH.shallow, smoothstep(0.75, 1.0, w.w)), FRESH.aerated, tumble.mul(streak.mul(0.35).add(0.25))).mul(ripple.mul(0.2).add(0.96));
+  const water = mix(baseWater, bedCol, bedVis);
   m.colorNode = Fn(() => {
     // (The terrain's shader squares its vertex colours: the standing water's colour comes as they are.)
     const pond = still.xyz.mul(still.xyz);
@@ -151,20 +170,23 @@ function makeLiquidMaterial(effects: TileEffects): THREE.MeshStandardNodeMateria
     // The standing water's light scattered back out of it (as the terrain's shader has it).
     // (Flowing or still, the water gives back some daylight in its own colour, as the lake's does.)
     const scatter = mix(water, still.xyz.mul(still.xyz), calm).mul(effects.sunTint).mul(0.3).mul(foam.oneMinus());
-    // White water lights itself softly, so a fall in the cliff's shade still reads pale without clipping in full sun.
-    const white = vec3(0.075, 0.085, 0.09).mul(foam).mul(effects.sunTint.mul(0.65).add(0.05));
-    // Sun glitter sparkles dancing along the ripples and calm stretches, plus shallow bank caustics.
-    const rNormal = normalize(vec3(ripple.sub(0.5).mul(0.22), 1, warp.mul(0.18)));
+    // White water lights itself softly, cooled by cloud shadows so shaded falls stay natural.
+    const white = vec3(0.075, 0.085, 0.09).mul(foam).mul(effects.sunTint.mul(cloudShadeHere).mul(0.65).add(0.05));
+    // Sun glitter sparkles dancing symmetrically along the ripples (ripple is already zero-centred!)
+    // plus organic flow-warped riverbed caustics, both modulated by cloudShadeHere.
+    const rNormal = normalize(vec3(ripple.mul(0.22), 1, warp.mul(0.18)));
     const refl = reflect(view.negate(), rNormal);
-    const riverGlint = pow(max(dot(refl, effects.sunDir), 0), 140).mul(0.65).mul(effects.sunTint).mul(foam.oneMinus()).mul(oil.oneMinus());
-    const bankCaustic = sin(along.mul(22)).mul(sin(w.y.mul(44).add(time.mul(1.6)))).mul(0.5).add(0.5).pow(3).mul(smoothstep(0.48, 0.92, w.w)).mul(calm.oneMinus()).mul(oil.oneMinus()).mul(foam.oneMinus()).mul(effects.sunTint).mul(0.18);
+    const riverGlint = pow(max(dot(refl, effects.sunDir.normalize()), 0), 140).mul(0.65).mul(effects.sunTint).mul(cloudShadeHere).mul(foam.oneMinus()).mul(oil.oneMinus());
+    const flowC1 = sin(along.mul(22).add(sin(w.y.mul(34).add(time.mul(1.4))).mul(1.3)));
+    const flowC2 = sin(w.y.mul(44).sub(along.mul(11)).add(time.mul(1.7)));
+    const flowCaustic = pow(float(1).sub(abs(flowC1.add(flowC2).mul(0.5))), 2.8).mul(smoothstep(0.15, 0.88, w.w).mul(0.65).add(0.35)).mul(calm.oneMinus()).mul(oil.oneMinus()).mul(foam.oneMinus()).mul(effects.sunTint).mul(cloudShadeHere).mul(0.2);
     // Oil's thin-film sheen: bands of colour that shift with the view and the swirls.
     const grazing = pow(float(1).sub(facing), 2);
     const film = ripple.mul(2.2).add(grazing.mul(1.5));
     const rainbow = cos(vec3(0, 2.1, 4.2).add(film.mul(6.283))).mul(0.5).add(0.5);
     // (Faint and greyed: a dark slick with only a hint of colour at a glance, never a gem.)
     const sheen = mix(vec3(0.5, 0.5, 0.5), rainbow, 0.45).mul(oil).mul(grazing.mul(grazing).mul(0.012).add(0.0015)).mul(effects.sunTint);
-    return glance.add(scatter).add(white).add(riverGlint).add(bankCaustic).add(sheen);
+    return glance.add(scatter).add(white).add(riverGlint).add(flowCaustic).add(sheen);
   })();
   return m;
 }
@@ -463,8 +485,8 @@ function addFall(b: WaterBuilder, tile: number, at: { x: number; z: number; y: n
       prev = row;
     }
   }
-  // (A little above the sea's surface, so its swell doesn't cover the foam.)
-  addFoam(b, tile, at.x + at.tx * (OUT + 0.01), SEA_LEVEL + 0.012, at.z + at.tz * (OUT + 0.01), 0.13);
+  // Sea-surface plunge boil is now rendered natively on the 3D ocean waves via sdfTex.a (`plumeBoil`)
+  // instead of a flat disc that gets sliced by passing swells.
 }
 
 /** A patch of churning foam lying on the water (a round fan marked as foam for the falls' material). */
@@ -522,10 +544,11 @@ function fallMaterial(effects: TileEffects): THREE.MeshStandardNodeMaterial {
     const col = mix(mix(river, froth, white), froth, patch);
     m.colorNode = vec4(col, 1);
     m.roughnessNode = mix(float(0.12), float(0.55), max(white, patch));
-    // The sky in the glassy water at the lip, as on the river; the white water lights itself a little.
+    // The sky in the glassy water at the lip, sunlit mist-rim glow on the falling curtain, and soft aerated sheen.
     const view = normalize(cameraPosition.sub(positionWorld));
     const glance = vec3(0.26, 0.42, 0.58).mul(effects.sunTint).mul(pow(float(1).sub(abs(dot(view, vec3(0, 1, 0)))), 3).mul(0.35).add(0.04)).mul(aerate.oneMinus()).mul(patch.oneMinus());
-    m.emissiveNode = col.mul(effects.sunTint.mul(0.12).add(0.035)).mul(max(white, patch)).add(glance);
+    const mistRim = pow(float(1).sub(abs(dot(view, normalWorld))), 2.2).mul(effects.sunTint).mul(cloudShadeHere).mul(0.26).mul(aerate).mul(patch.oneMinus());
+    m.emissiveNode = col.mul(effects.sunTint.mul(cloudShadeHere).mul(0.12).add(0.035)).mul(max(white, patch)).add(glance).add(mistRim);
     return m;
   });
 }

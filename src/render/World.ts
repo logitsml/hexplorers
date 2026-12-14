@@ -187,7 +187,7 @@ export class World {
       this.stage.scene.add(p.mesh);
     }
     this.distant = new DistantScenery(this.particles.spray, this.particles.mist, this.stage.fogColorAt(normalize(positionWorld.sub(cameraPosition))), this.lamps, this.stage.fogReach);
-    this.distant.onRipple = (x, z, r, life) => this.wildlife?.addRipple(x, z, r, life);
+    this.distant.onRipple = (x, z, r, life, fluke) => this.wildlife?.addRipple(x, z, r, life, fluke);
     this.distant.onWhaleBlow = (x, z) => {
       if (!this.drawEnabled || (!this.boardGroup.visible && !this.titleIdle)) return;
       if (Math.hypot(x - this.stage.camera.position.x, z - this.stage.camera.position.z) < 56) {
@@ -602,7 +602,17 @@ export class World {
     const tiles = this.deferIsland ? null : TileSet.create(board, this.effects, this.noise, state.options.seed, this.terrainPool);
     tiles?.catch(() => {});
     if (!this.ocean) {
-      this.ocean = new Ocean({ sdf: this.sdf, sunDir: this.stage.sunDir, sun: this.stage.sun, tiles: land, rise: this.effects.rise, sim: this.oceanSim, detail: this.oceanDetail, skyDetail: this.stage.sky.detail });
+      this.ocean = new Ocean({
+        sdf: this.sdf,
+        sunDir: this.stage.sunDir,
+        sun: this.stage.sun,
+        tiles: land,
+        rise: this.effects.rise,
+        sim: this.oceanSim,
+        detail: this.oceanDetail,
+        skyDetail: this.stage.sky.detail,
+        fogColorAt: this.stage.fogColorAt,
+      });
       this.oceanDetail = null;
       this.ocean.setMirror(this.stage.quality.reflections);
       this.seagrass = new Seagrass(this.sdf);
@@ -1013,8 +1023,10 @@ export class World {
       p.light.value.setRGB(1, 1, 1).lerp(tint, 0.7).multiplyScalar(dim);
     this.ocean?.sunDir.value.copy(this.stage.sunDir);
     this.ocean?.sunColor.value.copy(this.stage.sun.color);
-    // Under cloud the sea turns greyer and darker; sync storm lightning reflection and seagrass daylight.
+    // Under cloud the sea turns greyer and darker; sync PCF shadow reference luminance, sweeping
+    // lighthouse beam specular, storm lightning reflection and seagrass daylight.
     if (this.ocean) {
+      this.ocean.sunDirectLum.value = Math.max(0.01, lum(this.stage.sun.color) * this.stage.sun.intensity);
       this.ocean.daylight.value = (1 - night * 0.92) * (1 - 0.35 * this.weather.overcast);
       this.ocean.flash.value = this.stage.sky.flash.value;
       this.ocean.flashDir.value.copy(this.stage.sky.flashDirection.value);
@@ -1029,6 +1041,11 @@ export class World {
       this.time.weatherRushing = this.weather.pace > 1.2;
       this.boardView?.setNight(night);
       this.distant.update(dt, t, night, this.weather.storm);
+      if (this.ocean) {
+        this.ocean.lighthousePos.value.copy(this.distant.lighthousePos);
+        this.ocean.lighthouseDir.value.copy(this.distant.lighthouseBeamDir);
+        this.ocean.lighthouseOn.value = this.distant.lighthouseBeamOn;
+      }
       // An island under the sea (the title's, or one just left) rests: no flocks, mills or trails.
       if (this.boardGroup.visible) {
         for (const m of this.life) m.update(dt, t);
@@ -1310,6 +1327,7 @@ export class World {
   setQuality(q: Quality, resize = true) {
     this.stage.setQuality(q, resize);
     this.ocean?.setMirror(this.stage.quality.reflections);
+    if (this.sdf) this.seagrass?.place(this.sdf);
   }
 
   /** `quick`: the player chose it in Settings, so the day turns to it in a few seconds (see TimeOfDay.setMode). */

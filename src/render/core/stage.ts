@@ -737,7 +737,7 @@ export class Stage {
         contactMat.depthTest = contactMat.depthWrite = false;
         contactMat.colorNode = Fn(() => {
           const u = uv();
-          const d0 = preDepth.sample(u).level(float(0)).r;
+          const d0 = preDepth.sample(u).r;
           const vis = float(1.0).toVar();
           If(d0.lessThan(0.9995), () => {
             const vPos = getViewPosition(u, d0, this.camProjInvU);
@@ -757,7 +757,7 @@ export class Stage {
                 const clip = this.camProjU.mul(vec4(sampleV, 1.0));
                 const suv = getScreenPositionFromClip(clip);
                 If(suv.x.greaterThan(0.002).and(suv.x.lessThan(0.998)).and(suv.y.greaterThan(0.002)).and(suv.y.lessThan(0.998)), () => {
-                  const sd = preDepth.sample(suv).level(float(0)).r;
+                  const sd = preDepth.sample(suv).r;
                   const hitV = getViewPosition(suv, sd, this.camProjInvU);
                   const delta = hitV.z.sub(sampleV.z);
                   const hit = smoothstep(bias, bias.mul(2.4), delta).mul(smoothstep(thickness, thickness.mul(0.45), delta));
@@ -1021,7 +1021,7 @@ export class Stage {
       // (6 steps High, 8 Ultra; completely skipped at clear high noon and midnight for 0 ms cost).
       const shaftExpr = Fn(() => {
         const u = uv();
-        const d = depth.sample(u).level(float(0)).r;
+        const d = depth.sample(u).r;
         const dUse = min(d, float(0.999));
         const vPos = getViewPosition(u, dUse, this.camProjInvU);
         const wPos = this.camWorldU.mul(vec4(vPos, 1.0)).xyz;

@@ -28,9 +28,10 @@ import {
   screenUV,
   viewportSharedTexture,
   mx_worley_noise_float,
-  mx_worley_noise_vec2,
   mx_noise_float,
   transformNormalToView,
+  cameraViewMatrix,
+  normalView,
   abs,
   exp,
   reflect,
@@ -53,9 +54,9 @@ import { bumpedNormal, type TileEffects } from '../board/materials';
 import { DETAIL_LAYER, SEA_LEVEL, type SdfField } from '../board/layout';
 import { METRES_PER_UNIT, N as SIM_N, type OceanSim } from './oceanSim';
 import { cloudShadeHere } from './clouds';
-import { rainRings as sharedRainRings, surfPhase, surfSetFromWarp, surfWarp, underwaterCaustics } from './surf';
+import { rainRings as sharedRainRings, seabedDepth, surfPhase, surfSetFromWarp, surfWarp, withUnderwaterCaustics } from './surf';
 import { gust as windGust, windDir } from './wind';
-import { seaDepth, seaSafeUV } from '../util/sceneDepth';
+import { seaDepth } from '../util/sceneDepth';
 import { frameState, ultraTier } from '../util/frame';
 import { moonGlow } from './timeOfDay';
 import { DETAIL_SIZE, detailNormals } from './oceanDetail';
@@ -92,6 +93,8 @@ interface OceanOptions {
   detail?: Uint8Array | null;
   /** Sky detail uniform (0 during rippled planar mirror render to skip cirrus & sun-march). */
   skyDetail?: { value: number };
+  /** Directional sky/fog horizon colour helper for grazing Fresnel reflections on Low/Medium. */
+  fogColorAt?: (dir: Node<'vec3'>) => Node<'vec3'>;
 }
 
 interface SeabedTile {
@@ -160,14 +163,85 @@ export const seaWakeShape = uniformArray(Array.from({ length: WAKE_SLOTS }, () =
 /** 1 while any slot holds a wake: the sea skips the wakes altogether otherwise (a base game, a fleetless sea at rest). */
 export const seaWakesOn = uniform(0);
 
-/** Radial grid: dense near the island, sparse towards the horizon. */
+/**
+ * Wave-conforming major ocean ripples (whale breaches/blows/flukeprints, dice splashdowns,
+ * lightning impacts): xyz = (world x, world z, current radius), w = (+strength, or negative
+ * strength when leaving a calm glassy whale flukeprint inside the ring).
+ */
+export const RIPPLE_SLOTS = 4;
+export const seaRipples = uniformArray(Array.from({ length: RIPPLE_SLOTS }, () => new THREE.Vector4(0, 0, -1, 0)), 'vec4');
+export const seaRipplesOn = uniform(0);
+
+/**
+ * Shadow-coupled ocean lighting model: extracts exact 4096px PCF + cloud shadow visibility from
+ * the directional sun/moon light to shadow anisotropic Cox-Munk glitter, Ultra diamond glints and
+ * 2-term wave subsurface scattering (suppressing redundant isotropic GGX sun specular so bright
+ * water never double-clips), while preserving full physical GGX specular for clustered night
+ * harbour lanterns, lighthouse and kiln point lights.
+ */
+class OceanLightingModel extends THREE.PhysicalLightingModel {
+  private sunVis!: Node<'float'>;
+  private sunView!: Node<'vec3'>;
+
+  constructor(
+    private sunDir: Node<'vec3'>,
+    private sunDirectLum: Node<'float'>,
+    private foamAlbedo: Node<'vec3'>,
+    private sunSurfaceTerm: Node<'vec3'>,
+    /** When the live planar mirror carries sky & cloud reflections (High/Ultra), skip redundant PMREM + land GTAO on open water. */
+    private mirrorActive: boolean,
+  ) {
+    super();
+  }
+
+  start(builder: THREE.NodeBuilder) {
+    // Initialize shared per-fragment variables BEFORE super.start(builder), which invokes direct() and indirect().
+    this.sunVis = float(0).toVar('oceanSunVis');
+    this.sunView = normalize(cameraViewMatrix.mul(vec4(this.sunDir, 0)).xyz).toConst('oceanSunView');
+    super.start(builder);
+  }
+
+  direct(lightData: Parameters<THREE.PhysicalLightingModel['direct']>[0], builder: THREE.NodeBuilder) {
+    const lightDirection = lightData.lightDirection as Node<'vec3'>;
+    const lightColor = lightData.lightColor as Node<'vec3'>;
+    const reflectedLight = lightData.reflectedLight as unknown as { directDiffuse: Node<'vec3'>; directSpecular: Node<'vec3'> };
+    // Directional sun/moon skips redundant isotropic GGX and records exact PCF+cloud visibility;
+    // clustered night point lamps (harbours, lighthouse, ships) keep full physical GGX + diffuse.
+    If(dot(lightDirection, this.sunView).greaterThan(0.995), () => {
+      const ndl = max(dot(normalView, lightDirection), 0);
+      this.sunVis.assign(luminance(lightColor).div(this.sunDirectLum.max(0.01)).clamp(0, 1));
+      reflectedLight.directDiffuse.addAssign(ndl.mul(lightColor).mul(this.foamAlbedo).mul(1 / Math.PI));
+    }).Else(() => {
+      super.direct(lightData, builder);
+    });
+  }
+
+  indirect(builder: THREE.NodeBuilder) {
+    // Emit anisotropic Cox-Munk glitter + Ultra diamonds + 2-term SSS ONCE per pixel (outside
+    // the clustered point-light loop), skipping shadowed water completely when sunVis == 0.
+    const reflectedLight = (builder.context as unknown as { reflectedLight: { directSpecular: Node<'vec3'> } }).reflectedLight;
+    If(this.sunVis.greaterThan(0.004), () => {
+      reflectedLight.directSpecular.addAssign(this.sunSurfaceTerm.mul(this.sunVis));
+    });
+    if (this.mirrorActive) {
+      // Keep hemisphere indirect diffuse so shadowed/dusk foam stays softly sky-lit; the live
+      // planar mirror already supplies crisp sky + cloud reflections, so skip redundant 8-tap
+      // PMREM cubeUV fetches and land GTAO reads across the entire water plane.
+      this.indirectDiffuse(builder);
+    } else {
+      super.indirect(builder);
+    }
+  }
+}
+
+/** Radial grid: dense near the island, smoother mid-range swells, sparse towards the horizon. */
 function makeOceanGeometry(radius = 260, rings = 150, segments = 220): THREE.BufferGeometry {
   const pos: number[] = [];
   const idx: number[] = [];
   pos.push(0, 0, 0);
   for (let r = 1; r <= rings; r++) {
     const t = r / rings;
-    const rad = radius * (Math.pow(t, 2.6) * 0.985 + t * 0.015);
+    const rad = radius * (Math.pow(t, 2.2) * 0.92 + t * 0.08);
     for (let s = 0; s < segments; s++) {
       const a = (s / segments) * Math.PI * 2 + (r % 2) * (Math.PI / segments);
       pos.push(Math.cos(a) * rad, 0, Math.sin(a) * rad);
@@ -233,6 +307,12 @@ export class Ocean {
   lightTint = uniform(new THREE.Color(1, 1, 1));
   /** Sun colour for the glitter (warm at golden hour, set from World). */
   sunColor = uniform(new THREE.Color(1.0, 0.95, 0.85));
+  /** Unshadowed directional light luminance (sun.color * sun.intensity) for extracting exact PCF+cloud shadow visibility. */
+  sunDirectLum = uniform(3.5);
+  /** Sweeping lighthouse searchlight beam across dark night ocean waves. */
+  lighthousePos = uniform(new THREE.Vector3(-17, SEA_LEVEL + 0.05, -13));
+  lighthouseDir = uniform(new THREE.Vector3(1, 0, 0));
+  lighthouseOn = uniform(0);
   /** Active lightning flash intensity and direction for storm specular reflection across the waves. */
   flash = uniform(0);
   flashDir = uniform(new THREE.Vector3(0, 1, 0));
@@ -274,7 +354,7 @@ export class Ocean {
   private emissiveMirror: Node<'vec3'>;
   private mirrorOn = false;
   /** The surface's shading on the full and the low tier (see surface() in the constructor). */
-  private tiers: Record<'full' | 'low', { normalNode: Node<'vec3'>; colorNode: Node<'vec4'>; roughnessNode: Node<'float'>; emissivePlain: Node<'vec3'> }>;
+  private tiers: Record<'full' | 'low', { normalNode: Node<'vec3'>; colorNode: Node<'vec4'>; roughnessNode: Node<'float'>; emissivePlain: Node<'vec3'>; foamAlbedo: Node<'vec3'>; sunTerm: Node<'vec3'> }>;
   private low = false;
   private mirrorRefresh = 0;
   /** Strength of the sky in the mirror (follows the time of day's reflection level). */
@@ -300,6 +380,12 @@ export class Ocean {
       return inside.select(v, vec4(extent, 0, 0, 0));
     };
     const sdfAt = (xz: Node<'vec2'>): Node<'float'> => seaAt(xz).r;
+    // Explicit mip-0 SDF sample safe inside per-pixel branches (for shoreward shoaling breaker face normals).
+    const sdfLevel0 = (xz: Node<'vec2'>): Node<'float'> => {
+      const uvv = xz.div(extent.mul(2)).add(0.5);
+      const inside = uvv.x.greaterThan(0).and(uvv.x.lessThan(1)).and(uvv.y.greaterThan(0)).and(uvv.y.lessThan(1));
+      return inside.select(texture(this.sdfTex, uvv).level(float(0)).r, extent);
+    };
     // A flood: the sea swells over the coast it reaches, up past the cliff tops and some way
     // inland (to about 0.45 in, where the coastal corners' buildings stand), easing back to its
     // usual level a few units out; waves roll in on top of it, shoreward.
@@ -393,7 +479,7 @@ export class Ocean {
     const rainLevel = this.rain;
     const rainRings = (p: Node<'vec2'>) => sharedRainRings(p, rainLevel);
 
-    // Detail normals (fallback sea): scrolling samples of a tiled normal map.
+    // Detail normals (fallback sea): scrolling samples of a tiled normal map (returning xy = sum, zw = fine n3.xy).
     const detail = Fn(() => {
       const p = positionWorld.xz;
       const n1 = texture(this.normalTex, p.mul(0.23).add(vec2(time.mul(0.018), time.mul(0.011)))).xyz.mul(2).sub(1);
@@ -401,7 +487,8 @@ export class Ocean {
       const pr = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)));
       const n2 = texture(this.normalTex, pr.mul(0.61).add(vec2(time.mul(-0.021), time.mul(0.016)))).xyz.mul(2).sub(1);
       const n3 = texture(this.normalTex, p.mul(1.7).add(vec2(time.mul(0.03), time.mul(-0.027)))).xyz.mul(2).sub(1);
-      return n1.xy.add(n2.xy.mul(0.7)).add(n3.xy.mul(0.35)).add(rainRings(p));
+      const sum = n1.xy.add(n2.xy.mul(0.7)).add(n3.xy.mul(0.35)).add(rainRings(p));
+      return vec4(sum.x, sum.y, n3.x, n3.y);
     })();
 
     // Far water: fine ripples fade out and the surface turns a little rougher, so at grazing
@@ -449,9 +536,11 @@ export class Ocean {
       const sceneZ = perspectiveDepthToViewZ(seaDepth, cameraNear, cameraFar);
       return positionView.z.sub(sceneZ).max(0);
     })();
-    const foamColor = vec3(0.95, 0.97, 0.96);
+    // Shared viewport colour copy for refraction (reused across Ultra RGB dispersion taps at 0 extra samplers).
+    const seaRefr = viewportSharedTexture(screenUV);
+    const foamColor = vec3(0.94, 0.97, 0.97);
     const night = vec3(0.05, 0.09, 0.2);
-    // Under a passing cloud the glitter goes out and the water dulls a little.
+    // Under a passing cloud the water body cools to deep sapphire-teal.
     const shade = cloudShadeHere;
 
     /**
@@ -516,25 +605,94 @@ export class Ocean {
       const wakeSlope = wakeField.xy;
       const wakeFoam = wakeField.z;
 
-      // Cat's paws gust level (0.45 in lulls .. 1.3 in gusts) shared by ripples, roughness and glitter.
+      // Wave-conforming major ocean ripples (whale breaches, flukeprints, dice drops, lightning):
+      // returns xy = radial slope, z = frothy impact ring foam, w = calm glassy flukeprint slick (0..1).
+      const rippleField = Fn(() => {
+        const slv = vec2(0, 0).toVar();
+        const rFoam = float(0).toVar();
+        const slick = float(0).toVar();
+        If(seaRipplesOn.greaterThan(0.5), () => {
+          const p = positionWorld.xz;
+          for (let i = 0; i < RIPPLE_SLOTS; i++) {
+            const rp = seaRipples.element(i) as unknown as Node<'vec4'>;
+            const amp = abs(rp.w);
+            const d = p.sub(rp.xy);
+            const rMax = rp.z.add(0.45);
+            If(amp.greaterThan(0.004).and(dot(d, d).lessThan(rMax.mul(rMax))), () => {
+              const dist = d.length().max(0.001);
+              const dir = d.div(dist);
+              const dr = dist.sub(rp.z);
+              // Leading crest + trailing capillary ripple curving directly over 3D ocean swells.
+              const w1 = sin(dr.mul(28)).mul(smoothstep(0.28, 0.0, abs(dr)));
+              const w2 = sin(dr.mul(44).add(1.8)).mul(smoothstep(0.22, 0.0, abs(dr.add(0.18)))).mul(0.5);
+              slv.addAssign(dir.mul(w1.add(w2).mul(amp).mul(0.32)));
+              const ringF = smoothstep(0.11, 0.0, abs(dr)).mul(amp).mul(0.42);
+              rFoam.assign(max(rFoam, ringF));
+              // Negative w flags a whale flukeprint: calm glassy water patch inside the expanding ring.
+              const isFluke = rp.w.lessThan(0).select(float(1), float(0));
+              slick.assign(max(slick, smoothstep(rp.z.mul(0.88), rp.z.mul(0.25), dist).mul(amp).mul(isFluke)));
+            });
+          }
+        });
+        return vec4(slv.x, slv.y, rFoam, slick);
+      })();
+      const rippleSlope = rippleField.xy;
+      const rippleFoam = rippleField.z;
+      const flukeSlick = rippleField.w;
+
+      // 3D shoaling breaker face slope: tilts breaking coastal rollers shoreward so they catch real light.
+      const breakerFace = Fn(() => {
+        const out = vec3(0, 0, 0).toVar();
+        if (!low) {
+          If(sdfF.lessThan(0.95).and(sdfF.greaterThan(0.01)).and(this.shoreline.greaterThan(0.01)), () => {
+            const p = positionWorld.xz;
+            const warp = surfWarp(p);
+            const ph = surfPhase(sdfF, warp);
+            // Steep shoreward face right ahead of the crest (0..0.16); only fetch SDF gradient on the crest ribbon.
+            const faceK = smoothstep(0.0, 0.035, ph).mul(smoothstep(0.16, 0.04, ph)).mul(smoothstep(0.92, 0.14, sdfF)).mul(this.shoreline).mul(underSurge.oneMinus()).mul(surfSetFromWarp(warp));
+            If(faceK.greaterThan(0.01), () => {
+              const gx = sdfLevel0(p.add(vec2(0.06, 0))).sub(sdfF);
+              const gz = sdfLevel0(p.add(vec2(0, 0.06))).sub(sdfF);
+              const gLen = vec2(gx, gz).length().max(0.001);
+              // Positive gradient points seaward; shoreward breaker face tilts away from land (+grad).
+              out.assign(vec3(gx.div(gLen).mul(faceK).mul(0.32), gz.div(gLen).mul(faceK).mul(0.32), faceK));
+            });
+          });
+        }
+        return out;
+      })();
+      const breakerSlope = breakerFace.xy;
+      const breakerCrest = breakerFace.z;
+
+      // Cat's paws gust level (0.45 in lulls .. 1.3 in gusts) shared by ripples, roughness and glitter:
+      // smooth multi-wave patches across the open sea blending into the island's windGust field near shore.
       let gustLevel: Node<'float'> = float(0.85);
       if (!low) {
         const pG = positionWorld.xz;
-        const gustN = mx_noise_float(vec3(pG.mul(0.045), time.mul(0.012))).mul(0.5).add(0.5);
+        const gA = sin(pG.x.mul(0.09).add(pG.y.mul(0.06)).sub(time.mul(0.045))).mul(cos(pG.y.mul(0.08).sub(pG.x.mul(0.05)).add(time.mul(0.032))));
+        const gB = sin(pG.x.mul(-0.14).add(pG.y.mul(0.11)).sub(time.mul(0.06))).mul(0.5);
+        const gustFar = gA.mul(0.65).add(gB.mul(0.35)).mul(0.5).add(0.5);
         const near = smoothstep(18, 9, pG.length());
-        gustLevel = mix(float(0.45), float(1.3), mix(smoothstep(0.32, 0.72, gustN), windGust(pG), near));
+        const gustMix = Fn(() => {
+          const v = smoothstep(0.28, 0.76, gustFar).toVar();
+          If(near.greaterThan(0.01), () => {
+            v.assign(mix(v, windGust(pG), near));
+          });
+          return v;
+        })();
+        gustLevel = mix(float(0.45), float(1.3), gustMix);
       }
       const gustNorm = clamp(gustLevel.sub(0.45).div(0.85), 0, 1);
 
       // Far water: fine ripples fade out and the surface turns a little rougher, so at grazing
       // angles it reads as a softly glinting sea rather than a repeating white texture.
-      let worldNormal: Node<'vec3'> = Fn(() => {
-        const nd = detail.mul(0.32).mul(chop.mul(0.5).add(0.5)).mul(gustLevel).mul(mix(float(1), float(0.3), farFade));
-        const n = normalize(vec3(waveN.dx.negate().add(nd.x).add(wakeSlope.x), 1, waveN.dz.negate().add(nd.y).add(wakeSlope.y)));
-        return n;
+      const gerstnerSl = Fn(() => {
+        const calmK = float(1).sub(flukeSlick.mul(0.85));
+        const nd = detail.xy.mul(0.32).mul(chop.mul(0.5).add(0.5)).mul(gustLevel).mul(calmK).mul(mix(float(1), float(0.3), farFade));
+        return vec2(waveN.dx.sub(nd.x).sub(wakeSlope.x).sub(rippleSlope.x).sub(breakerSlope.x), waveN.dz.sub(nd.y).sub(wakeSlope.y).sub(rippleSlope.y).sub(breakerSlope.y));
       })();
-      /** Screen-space shift for the refraction behind the surface. */
-      let refractShift: Node<'vec2'> = detail.mul(0.012);
+      let slTotal: Node<'vec2'> = gerstnerSl;
+      let worldNormal: Node<'vec3'> = normalize(vec3(gerstnerSl.x.negate(), 1, gerstnerSl.y.negate()));
       /** Whitecaps on breaking crests (FFT sea, or fine crest foam on WebGL2 in stormy chop > 1.12). */
       let whitecap: Node<'float'> = !fft && !low
         ? smoothstep(0.065, 0.14, waveN.disp.y)
@@ -545,13 +703,13 @@ export class Ocean {
       /** Trailing subsurface bubble-cloud cover beneath decaying whitecaps (tints turquoise). */
       let bubbleCloud: Node<'float'> = float(0);
       /** Surface slope that ripples the mirror reflection (smoother than the shading normal). */
-      let mirrorSlope: Node<'vec2'> = vec2(waveN.dx.negate(), waveN.dz.negate()).add(detail.mul(0.08)).add(wakeSlope.mul(0.75));
+      let mirrorSlope: Node<'vec2'> = vec2(waveN.dx.negate(), waveN.dz.negate()).add(detail.xy.mul(0.08)).add(wakeSlope.mul(0.75)).add(rippleSlope.mul(0.85));
       /** The longest waves' normal alone: the swell, without the ripples or the gusts' patches. */
       let swellNormal: Node<'vec3'> = normalize(vec3(waveN.dx.negate(), 1, waveN.dz.negate()));
       /** Thin wave crest pinching for backlit turquoise subsurface scattering. */
-      let crestPinch: Node<'float'> = smoothstep(0.015, 0.085, waveN.disp.y);
-      /** Extra Ultra pinpoint capillary slope (rotated re-sample of already-bound fft[2].deriv). */
-      let microSlope: Node<'vec2'> = vec2(0, 0);
+      let crestPinch: Node<'float'> = max(smoothstep(0.015, 0.085, waveN.disp.y), breakerCrest.mul(0.85));
+      /** Extra pinpoint capillary slope (WebGPU cascade 2, or WebGL2 fine detail n3.xy). */
+      let microSlope: Node<'vec2'> = !fft && !low ? detail.zw.mul(0.28).mul(farFade.oneMinus()).mul(float(1).sub(flukeSlick.mul(0.85))) : vec2(0, 0);
 
       if (fft) {
         const p = positionWorld.xz;
@@ -571,7 +729,7 @@ export class Ocean {
           const a = fv ? fv.z : float(0);
           // Fade cascade 2 smoothly into far-sea Toksvig roughness beyond 35 units to prevent horizon shimmer.
           const c2Fade = c === 2 ? smoothstep(85, 32, cameraPosition.sub(positionWorld).length()) : float(1);
-          const gk = c === 0 || low ? amp : c === 1 ? amp.mul(mix(float(1), gustLevel, 0.5)) : amp.mul(gustLevel).mul(c2Fade);
+          const gk = c === 0 || low ? amp : c === 1 ? amp.mul(mix(float(1), gustLevel, 0.5)) : amp.mul(gustLevel).mul(c2Fade).mul(float(1).sub(flukeSlick.mul(0.85)));
           slope = slope.add(back(dv.xy, c).mul(gk));
           if (c < 2) broad = broad.add(back(dv.xy, c).mul(gk));
           if (c === 0) longest = back(dv.xy, c).mul(gk);
@@ -593,21 +751,23 @@ export class Ocean {
         }
         const rings = rainRings(p);
         const jx = max(jxx.add(1), 0.15), jz = max(jzz.add(1), 0.15);
-        const sl = vec2(slope.x.div(jx), slope.y.div(jz)).add(rings.mul(0.12)).add(wakeSlope);
+        const sl = vec2(slope.x.div(jx), slope.y.div(jz)).add(rings.mul(0.12)).add(wakeSlope).add(rippleSlope).add(breakerSlope);
+        slTotal = sl;
         worldNormal = normalize(vec3(sl.x.negate(), 1, sl.y.negate()));
-        refractShift = sl.mul(0.09);
-        // The finest ripples would shred the mirror image into a saw-tooth; use the longer waves + wakes.
-        mirrorSlope = broad.negate().mul(0.6).add(wakeSlope.mul(0.75));
+        // The finest ripples would shred the mirror image into a saw-tooth; use the longer waves + wakes + major ripples.
+        mirrorSlope = broad.negate().mul(0.6).add(wakeSlope.mul(0.75)).add(rippleSlope.mul(0.85));
         swellNormal = normalize(vec3(longest.x.negate(), 1, longest.y.negate()));
-        crestPinch = clamp(jxx.add(jzz).negate().mul(0.75), 0, 1);
-        // Whitecaps where the surface folds over, advecting downwind into wind-stretched Worley bubble lace.
+        crestPinch = max(clamp(jxx.add(jzz).negate().mul(0.75), 0, 1), breakerCrest.mul(0.85));
+        // Whitecaps where the surface folds over, advecting downwind into wind-stretched bubble lace,
+        // plus delicate storm Langmuir foam windrows in heavy weather (chop > 1.15).
         const J = jxx.add(1).mul(jzz.add(1)).sub(jxz.mul(jxz));
         const fresh = clamp(float(0.42).sub(J).mul(2.6), 0, 1);
         const cover = clamp(max(persistent.mul(0.85), fresh), 0, 1).mul(shoreF);
-        bubbleCloud = smoothstep(0.18, 0.72, persistent).mul(shoreF);
+        bubbleCloud = smoothstep(0.14, 0.68, persistent).mul(shoreF);
         whitecap = Fn(() => {
           const w = float(0).toVar();
-          If(cover.greaterThan(0.02), () => {
+          const windrowAmt = low ? float(0) : smoothstep(1.15, 1.48, chop).mul(shoreF);
+          If(cover.greaterThan(0.02).or(windrowAmt.greaterThan(0.01)), () => {
             if (low) {
               const coarse = mx_noise_float(vec3(p.mul(16), time.mul(0.25))).mul(0.5).add(0.5);
               w.assign(smoothstep(cover.oneMinus().sub(0.12), cover.oneMinus().add(0.12), coarse).mul(smoothstep(0.02, 0.35, cover)));
@@ -619,18 +779,22 @@ export class Ocean {
               const ridge = float(1).sub(abs(mx_noise_float(vec3(wp.mul(11), time.mul(0.28))))).pow(2.2);
               const coarse = mx_noise_float(vec3(wp.mul(18), time.mul(0.22))).mul(0.5).add(0.5);
               const lace = ridge.mul(0.6).add(coarse.mul(0.4));
-              w.assign(smoothstep(cover.oneMinus().sub(0.15), cover.oneMinus().add(0.12), lace).mul(smoothstep(0.02, 0.32, cover)));
+              const cap = smoothstep(cover.oneMinus().sub(0.15), cover.oneMinus().add(0.12), lace).mul(smoothstep(0.02, 0.32, cover));
+              // Storm Langmuir windrows: faint wind-parallel frothy streaks across open chop.
+              const streak = float(1).sub(abs(mx_noise_float(vec3(along.mul(0.32), across.mul(2.8), time.mul(0.09))))).pow(4.0);
+              const windrow = streak.mul(coarse).mul(windrowAmt).mul(0.32);
+              w.assign(max(cap, windrow));
             }
           });
           return w;
         })();
       }
-      const normalNode = transformNormalToView(worldNormal);
+      // View-space refraction offset so underwater distortion rotates faithfully as the player orbits.
+      const vRefrSlope = transformNormalToView(vec3(slTotal.x, 0, slTotal.y));
+      const refractShift: Node<'vec2'> = vec2(vRefrSlope.x, vRefrSlope.y).mul(fft ? 0.068 : 0.048);
 
-      // Foam: contact line + bands rolling in towards the island. Real foam is a lacy network of
-      // bubble walls with dark holes between, so the pattern is built from Worley cell edges
-      // (F2 - F1) in a domain-warped space, at two scales, rather than from cell interiors.
-      // (The low tier: one scale, unwarped and unbroken.)
+      // Coastal foam: domain-warped 2D intersecting ridge-cellular lace (replaces two costly 3D
+      // Worley loops with finer, faster lacy bubble walls) + wave-group breaking surf bands.
       const foam = Fn(() => {
         const s = sdfF;
         // Only pay for the noise where foam can exist (a band around the coast).
@@ -638,129 +802,70 @@ export class Ocean {
         If(s.lessThan(1.15).and(s.greaterThan(-0.12)), () => {
           const p = positionWorld.xz;
           const flow = vec2(time.mul(0.05), time.mul(-0.035));
-          const q = low ? p : p.add(vec2(mx_noise_float(vec3(p.mul(2.1), time.mul(0.12))), mx_noise_float(vec3(p.mul(2.1).add(5.2), time.mul(0.12)))).mul(0.16));
-          const cellA = mx_worley_noise_vec2(vec3(q.mul(6.5).add(flow.mul(3)), time.mul(0.16)));
-          // Bubble walls are broken and uneven: fragment the cell edges with fine noise.
-          const breakup = low ? float(0.7) : smoothstep(0.25, 0.75, mx_noise_float(vec3(p.mul(9), time.mul(0.4))).mul(0.5).add(0.5));
-          const lace = smoothstep(0.1, 0.015, cellA.y.sub(cellA.x)).mul(breakup.mul(0.7).add(0.3));
+          // Reuse surfWarp for both coastal domain warp and patchy foam drift (5 vs 8 3D noises).
+          const warp = surfWarp(p);
+          const q = low ? p : p.add(vec2(warp, sin(p.x.mul(2.1).add(warp.mul(2.4))).mul(0.5)).mul(0.14));
+          const breakup = low ? float(0.7) : smoothstep(0.24, 0.76, mx_noise_float(vec3(p.mul(9.5), time.mul(0.4))).mul(0.5).add(0.5));
+          // Intersecting dual-angle domain-warped bubble-wall cusps (zero 3D Worley cell loops).
+          const a1 = abs(mx_noise_float(vec3(q.mul(7.2).add(flow.mul(3)), time.mul(0.16))));
+          const a2 = abs(mx_noise_float(vec3(vec2(q.x.mul(0.78).sub(q.y.mul(0.62)), q.x.mul(0.62).add(q.y.mul(0.78))).mul(8.6).sub(flow.mul(2.4)), time.mul(0.19))));
+          const lace = smoothstep(0.18, 0.015, min(a1, a2)).mul(breakup.mul(0.7).add(0.3));
           let fine: Node<'float'> = lace.mul(0.6);
           if (!low) {
-            const cellB = mx_worley_noise_vec2(vec3(q.mul(17).sub(flow.mul(5)), time.mul(0.3)));
-            fine = smoothstep(0.08, 0.01, cellB.y.sub(cellB.x)).mul(breakup);
+            const b1 = abs(mx_noise_float(vec3(q.mul(19.5).sub(flow.mul(5)), time.mul(0.3))));
+            fine = smoothstep(0.14, 0.012, b1).mul(breakup);
           }
-          // Patchy coverage so foam gathers in drifts instead of covering everything evenly.
-          const cover = smoothstep(-0.15, 0.5, mx_noise_float(vec3(p.mul(0.9), time.mul(0.05))));
-          const warp = surfWarp(p);
+          const cover = smoothstep(-0.35, 0.55, warp);
           // Thick surf against the cliffs: solid at the rock, opening into lace further out.
           const contact = smoothstep(0.36, 0.03, s.add(warp.mul(0.07)));
           const solid = smoothstep(0.13, 0.0, s.add(warp.mul(0.04)));
-          const surf = contact.mul(max(solid, lace.mul(0.7).add(fine.mul(0.45)).mul(cover.mul(0.5).add(0.5))));
+          const surf = contact.mul(max(solid, lace.mul(0.72).add(fine.mul(0.48)).mul(cover.mul(0.5).add(0.5))));
           // Wave fronts rolling in and breaking, modulated by slow wave-group sets so every 3rd–4th surges higher.
           const bandPhase = surfPhase(s, warp);
           const crest = smoothstep(0.0, 0.05, bandPhase).mul(smoothstep(0.3, 0.07, bandPhase));
-          const bands = crest.mul(smoothstep(0.6, 0.08, s)).mul(lace.mul(0.55).add(fine.mul(0.25)).add(0.25)).mul(surfSetFromWarp(warp));
+          const bands = crest.mul(smoothstep(0.62, 0.08, s)).mul(lace.mul(0.55).add(fine.mul(0.28)).add(0.24)).mul(surfSetFromWarp(warp));
           // Wispy lace drifting away from the coast.
-          const trails = lace.mul(fine.mul(0.6).add(0.4)).mul(cover).mul(smoothstep(0.8, 0.15, s)).mul(0.55);
+          const trails = lace.mul(fine.mul(0.6).add(0.4)).mul(cover).mul(smoothstep(0.82, 0.15, s)).mul(0.55);
           const f = max(surf, max(bands, trails));
-          // Inside the island's footprint the water only shows while tiles rise through it;
-          // there, foam comes from the depth-based contact ring instead of the shoreline.
           out.assign(clamp(f, 0, 1).mul(smoothstep(-0.12, -0.02, s)).mul(this.shoreline).mul(underSurge.oneMinus()));
         });
         return out;
       })();
 
-      const body = Fn(() => {
-        const s = sdfF;
-        const depthApprox = smoothstep(-0.02, 1.8, s);
-        // Rely on true ray thickness in the shallows so seagrass & sand read crystal clear; blend
-        // depthApprox only out beyond the shelf where depth-buffer precision fades.
-        const farShelf = smoothstep(1.2, 2.4, s);
-        const optical = mix(thickness.mul(0.95), thickness.mul(0.85).add(depthApprox.mul(0.75)), farShelf);
-        const deep = vec3(0.01, 0.085, 0.16);
-        const mid = vec3(0.016, 0.22, 0.31);
-        const shallow = vec3(0.06, 0.42, 0.43);
-        const tint = mix(shallow, mix(mid, deep, smoothstep(0.5, 1.6, optical)), smoothstep(0.05, 0.6, optical));
-        const offset = refractShift.mul(depthApprox.oneMinus().mul(0.7).add(0.3)).mul(smoothstep(0.0, 0.08, thickness)).div(swellF.mul(8).add(1));
-        const baseUV = seaSafeUV(screenUV.add(offset));
-        const refr = viewportSharedTexture(baseUV).rgb;
-        // True spectral Beer-Lambert transmittance: red absorbs first, then green, leaving crystal-clear
-        // feathering at zero beach/rock depth instead of an opaque teal rim.
-        const T = exp(vec3(-2.35, -0.74, -0.44).mul(optical));
-        // The silt churned up by the flood: ochre-brown off the land, greener where it thins out to
-        // sea, in swirls drawn out along the swell's run, thicker and thinner by turns, and its
-        // edge out at sea a ragged plume rather than a line round the coast (the noise only where
-        // the flood reaches). w: how thick it is.
-        const silt = Fn(() => {
-          const c = vec4(0, 0, 0, 0).toVar();
-          If(silted.greaterThan(0.001), () => {
-            const p = positionWorld.xz;
-            const swirl = mx_noise_float(vec3(p.mul(1.7).add(vec2(sdfF.mul(1.2), 0)), time.mul(0.35))).mul(0.5).add(0.5);
-            const fine = mx_noise_float(vec3(p.mul(6.3), time.mul(0.6))).mul(0.5).add(0.5);
-            const mud = mix(vec3(0.1, 0.066, 0.03), vec3(0.19, 0.14, 0.072), swirl.mul(0.7).add(fine.mul(0.3)));
-            const plume = smoothstep(2.9, 0.2, sdfF.add(swirl.sub(0.5).mul(2.2)));
-            c.assign(vec4(mix(mud, vec3(0.1, 0.16, 0.13), smoothstep(0.5, 1.9, sdfF)), plume.mul(swirl.mul(0.4).add(0.6))));
-          });
-          return c;
-        })();
-        const muddy = silted.mul(silt.w).mul(mix(float(1), smoothstep(0.004, 0.07, thickness), smoothstep(0.04, -0.12, sdfF)));
-        const inscatter = tint.mul(vec3(1).sub(T)).mul(smoothstep(0.0, 0.035, thickness).mul(0.82).add(0.18));
-        const clear = refr.mul(T).mul(vec3(0.88, 0.98, 0.99)).add(inscatter);
-        // Aerated turquoise freshwater plumes below coastal waterfalls (sdfTex.a) + subtle bubble trails right under breaking whitecaps.
-        const aerated = mix(clear, vec3(0.18, 0.44, 0.46), plumeF.mul(0.58)).add(vec3(0.07, 0.20, 0.21).mul(bubbleCloud).mul(0.11));
-        const col = mix(aerated, silt.xyz, muddy.mul(0.85));
-        // Backlit subsurface turquoise wave-crest scattering: emerges at grazing sun-facing angles
-        // without creating cyan stripes when looking steeply down into deep water.
-        const view = normalize(cameraPosition.sub(positionWorld));
-        const grazing = pow(float(1).sub(max(dot(vec3(0, 1, 0), view), 0)), 1.35);
-        const backDir = normalize(this.sunDir.negate().add(worldNormal.mul(0.55)));
-        const back = pow(max(dot(view, backDir), 0), 3.2);
-        const crestH = smoothstep(-0.01, 0.07, positionWorld.y.sub(SEA_LEVEL));
-        const crestMask = max(crestH, crestPinch.mul(0.75));
-        const sunElevVis = smoothstep(-0.02, 0.2, this.sunDir.y);
-        const lowSunBoost = float(1).add(float(1).sub(this.sunDir.y.clamp(0, 1)).mul(0.45));
-        const sssCol = vec3(0.04, 0.45, 0.40).mul(back.mul(0.52)).mul(grazing).mul(crestMask).mul(this.sunColor).mul(shade).mul(sunElevVis).mul(lowSunBoost).mul(silted.oneMinus());
-        const lifted = col.add(sssCol);
-        // The swell seen from above. From the game's steep view the sky's reflection is a few
-        // percent of the light off the water, so the waves' pattern, which lives in it, all but
-        // vanished: open water read as a flat blue. So the water's own light follows the waves too.
-        const swellLit = dot(swellNormal, this.sunDir);
-        const facet = swellLit.sub(this.sunDir.y).add(dot(worldNormal, this.sunDir).sub(swellLit).mul(0.4)).mul(mix(float(1.8), float(0.7), farFade));
-        const waved = lifted.mul(facet.add(1).max(0));
-        // Under the fog the water is a dull, flat slate that keeps only a trace of the sea's green.
-        const murk = vec3(0.026, 0.04, 0.05).add(vec3(luminance(lifted)).mul(vec3(0.4, 0.45, 0.5)));
-        // Over land coming up out of the sea the water pales to the shallows' green.
-        const pale = mix(waved, waved.mul(0.5).add(vec3(0.05, 0.34, 0.36)), shoalF.mul(0.7));
-        return mix(pale, murk, fogF.mul(0.82));
-      })();
-
       // Foam where anything pierces the surface: cliffs, boulders, pier posts, moored boats,
-      // distant sea stacks / lighthouse islet, and the wakes of hulls under way.
+      // the lighthouse islet's breaking surf collar, waterfall plunge pools, wakes and major ripples.
       const contactFoam = Fn(() => {
         const out = float(0).toVar();
         const facing = smoothstep(0.1, 0.4, max(dot(vec3(0, 1, 0), normalize(cameraPosition.sub(positionWorld))), 0));
-        // Outside the main island (distant lighthouse rock & sea stacks), widen contact check to 0.20 with a gentle surf collar.
-        const distantStack = smoothstep(1.1, 1.8, sdfF);
-        const rimLimit = mix(float(0.07), float(0.20), distantStack);
+        // Restrict the wide surf collar to the static lighthouse rock so outer ships, buoys and dice stay crisp.
+        const nearLh = smoothstep(2.6, 1.4, positionWorld.xz.sub(this.lighthousePos.xz).length());
+        const rimLimit = mix(float(0.08), float(0.20), nearLh);
         If(thickness.lessThan(rimLimit), () => {
           const p = positionWorld.xz;
-          const lace = smoothstep(0.35, 0.62, mx_worley_noise_float(vec3(p.mul(18), time.mul(0.5))));
-          const ragged = low ? thickness : thickness.add(mx_noise_float(vec3(p.mul(24), time.mul(0.3))).mul(0.03));
-          const swellCollar = mix(float(1), sin(time.mul(1.5).sub(thickness.mul(18))).mul(0.35).add(0.65), distantStack);
+          const cn = mx_noise_float(vec3(p.mul(22), time.mul(0.42)));
+          const lace = smoothstep(0.32, 0.65, cn.mul(0.5).add(0.5));
+          const ragged = low ? thickness : thickness.add(cn.mul(0.026));
+          const swellCollar = mix(float(1), sin(time.mul(1.5).sub(thickness.mul(18))).mul(0.35).add(0.65), nearLh);
           out.assign(smoothstep(rimLimit, 0.0, ragged).mul(lace.mul(0.5).add(0.5)).mul(swellCollar).mul(facing));
         });
-        return max(out, wakeFoam.mul(facing));
+        return max(out, max(wakeFoam, rippleFoam).mul(facing));
       })();
 
-      // Schlick Fresnel: grazing angles reflect the sky instead of showing the water body.
-      const fresnel = Fn(() => {
-        const view = normalize(cameraPosition.sub(positionWorld));
-        const ndv = max(dot(worldNormal, view), 0);
-        return float(0.02).add(float(0.98).mul(pow(float(1).sub(ndv), 5)));
+      // Wave-riding waterfall plunge boil right below coastal river outfalls (sdfTex.a > 0.32).
+      const plumeBoil = Fn(() => {
+        const out = float(0).toVar();
+        If(plumeF.greaterThan(0.25), () => {
+          const p = positionWorld.xz;
+          const churn = mx_noise_float(vec3(p.mul(24), time.mul(1.9))).mul(0.5).add(0.5);
+          const fine = mx_noise_float(vec3(p.mul(52), time.mul(2.8))).mul(0.5).add(0.5);
+          out.assign(smoothstep(0.28, 0.78, plumeF).mul(churn.mul(0.6).add(fine.mul(0.4)).mul(0.55).add(0.45)).clamp(0, 1));
+        });
+        return out;
       })();
+
       // Shoal breaks under the fog: now and then the swell stands up and breaks white over
       // something just under the surface, a short crest rolling on downwind and leaving foam
-      // behind it as it fades. Every face-down hex shows them, land or sea, so they hint at what
-      // might be there without telling.
+      // behind it as it fades.
       const shoal = Fn(() => {
         const out = float(0).toVar();
         If(fogF.greaterThan(0.02), () => {
@@ -773,22 +878,17 @@ export class Ocean {
           const rel = q.sub(cell.add(vec2(h, h2).mul(0.5).add(0.25))).div(1.1);
           const u = dot(rel, windDir);
           const v = dot(rel, vec2(windDir.y.negate(), windDir.x));
-          // Seconds since this cell's last break (every 7 to 12 s).
           const period = h3.mul(5).add(7);
           const age = fract(time.div(period).add(h.mul(3.1))).mul(period);
           const front = age.mul(0.1).sub(0.06);
           const width = smoothstep(0.24, 0.04, abs(v).add(age.mul(0.012)));
           const crest = smoothstep(0.045, 0.0, abs(u.sub(front))).mul(smoothstep(0.0, 0.3, age)).mul(exp(age.mul(-0.75)));
           const trail = smoothstep(0.0, -0.05, u.sub(front)).mul(smoothstep(-0.32, -0.08, u.sub(front))).mul(exp(age.mul(-1.1))).mul(0.55);
-          // Broken into lumps of foam rather than a clean line.
           const lumps = smoothstep(-0.2, 0.5, mx_noise_float(vec3(p.mul(11), time.mul(0.6))));
           out.assign(max(crest, trail).mul(width).mul(lumps).mul(smoothstep(0.33, 0.37, h3)).mul(smoothstep(0.1, 0.6, fogF)));
         });
         return out;
       })();
-      // A flood's white water: rollers coming in on the swell out over the sea, and where the swollen
-      // sea runs shallow over the land (by its real depth over the ground, as the contact foam is)
-      // churned white in broken, feathered patches, not along any line of the board's.
       const surgeFoam = Fn(() => {
         const out = float(0).toVar();
         If(this.surgeWaves.greaterThan(0.005), () => {
@@ -805,20 +905,16 @@ export class Ocean {
         });
         return out;
       })();
-      // The sea boiling over the land coming up: churned lace and bubbles, thickest in the middle.
       const boil = Fn(() => {
         const out = float(0).toVar();
         If(shoalF.greaterThan(0.01), () => {
           const p = positionWorld.xz;
-          // Patches of churned white water welling up and spreading, and fine bubbles in them.
           const churn = smoothstep(0.15, 0.6, mx_noise_float(vec3(p.mul(3.4), time.mul(1.1))).add(mx_noise_float(vec3(p.mul(9), time.mul(1.7))).mul(0.35)));
           const bubbles = smoothstep(0.55, 0.8, mx_noise_float(vec3(p.mul(26), time.mul(2.6))));
           out.assign(max(churn.mul(0.55), bubbles.mul(churn.mul(0.6).add(0.25))).mul(shoalF));
         });
         return out;
       })();
-      // Round a coast that has only just broken the surface, its surf and the foam at its walls
-      // gather in broken patches that grow until they join (see emerging).
       const settled = Fn(() => {
         const out = float(1).toVar();
         const near = this.emerging.z.mul(smoothstep(1.55, 1.05, positionWorld.xz.sub(this.emerging.xy).length()));
@@ -829,42 +925,128 @@ export class Ocean {
         });
         return out;
       })();
-      const foamAll = max(max(max(foam, contactFoam).mul(settled), whitecap), max(max(shoal, surgeFoam), boil));
-      // Dual-lobe anisotropic Cox-Munk / GGX sun & moon glitter path in the wind frame, plus
-      // Ultra diamond micro-glints and lightning-strike specular flash across storm waves.
-      const glint = Fn(() => {
+      const foamAll = max(max(max(foam, contactFoam).mul(settled), max(whitecap, plumeBoil)), max(max(shoal, surgeFoam), boil));
+      // Keep normalNode free of screen-space derivatives on foamAll so the fragment shader stays
+      // light across open water; foam relief is shaded directly into foamAlbedo below.
+      const normalNode = transformNormalToView(worldNormal);
+
+      const body = Fn(() => {
+        const s = sdfF;
+        const depthApprox = smoothstep(-0.02, 1.8, s);
+        const refrThick = thickness.toVar();
+        const refr = vec3(0.009, 0.055, 0.095).toVar();
+        // Open deep sea (thickness >= 4.5) has near-zero Beer-Lambert floor visibility, so skip
+        // refracted depth + scene texture fetches across the outer ocean (ships/whales/reefs keep < 4.5).
+        If(thickness.lessThan(4.5), () => {
+          const offset = refractShift.mul(depthApprox.oneMinus().mul(0.7).add(0.3)).mul(smoothstep(0.0, 0.08, thickness)).div(swellF.mul(8).add(1));
+          const rawUV = screenUV.add(offset).clamp(0.002, 0.998);
+          // Single refracted depth fetch performs both silhouette safety (above-water guard) and
+          // exact refracted water thickness — zero redundant seaSafeUV depth samples.
+          const rawViewZ = perspectiveDepthToViewZ(seaDepth.sample(rawUV), cameraNear, cameraFar);
+          const rawThick = positionView.z.sub(rawViewZ);
+          const safe = rawThick.greaterThan(0.0);
+          const baseUV = safe.select(rawUV, screenUV);
+          refrThick.assign(safe.select(rawThick, thickness).max(0));
+          const baseRefr = seaRefr.sample(baseUV).level(float(0));
+          refr.assign(baseRefr.rgb);
+          if (!low) {
+            // Ultra subtle prismatic RGB refraction in clear shallows (plain TextureNode taps reuse
+            // baseRefr's binding with zero extra framebuffer copies or samplers).
+            If(ultraTier.greaterThan(0.5).and(refrThick.lessThan(0.75)).and(refrThick.greaterThan(0.04)), () => {
+              const disp = offset.mul(0.11).mul(smoothstep(0.04, 0.2, refrThick));
+              const uvR = baseUV.add(disp).clamp(0.002, 0.998);
+              const uvB = baseUV.sub(disp).clamp(0.002, 0.998);
+              refr.assign(vec3(texture(baseRefr.value, uvR).level(float(0)).r, refr.g, texture(baseRefr.value, uvB).level(float(0)).b));
+            });
+          }
+        });
+        const farShelf = smoothstep(1.2, 2.4, s);
+        const optical = mix(refrThick.mul(0.95), refrThick.mul(0.85).add(depthApprox.mul(0.75)), farShelf);
+        const deep = vec3(0.009, 0.082, 0.158);
+        const mid = vec3(0.015, 0.22, 0.31);
+        const shallow = vec3(0.058, 0.43, 0.44);
+        const tint = mix(shallow, mix(mid, deep, smoothstep(0.5, 1.6, optical)), smoothstep(0.05, 0.6, optical));
+        // True spectral Beer-Lambert transmittance: red absorbs first, then green, leaving crystal-clear shallows.
+        const T = exp(vec3(-2.35, -0.74, -0.44).mul(optical));
+        const silt = Fn(() => {
+          const c = vec4(0, 0, 0, 0).toVar();
+          If(silted.greaterThan(0.001), () => {
+            const p = positionWorld.xz;
+            const swirl = mx_noise_float(vec3(p.mul(1.7).add(vec2(sdfF.mul(1.2), 0)), time.mul(0.35))).mul(0.5).add(0.5);
+            const fine = mx_noise_float(vec3(p.mul(6.3), time.mul(0.6))).mul(0.5).add(0.5);
+            const mud = mix(vec3(0.1, 0.066, 0.03), vec3(0.19, 0.14, 0.072), swirl.mul(0.7).add(fine.mul(0.3)));
+            const plume = smoothstep(2.9, 0.2, sdfF.add(swirl.sub(0.5).mul(2.2)));
+            c.assign(vec4(mix(mud, vec3(0.1, 0.16, 0.13), smoothstep(0.5, 1.9, sdfF)), plume.mul(swirl.mul(0.4).add(0.6))));
+          });
+          return c;
+        })();
+        const muddy = silted.mul(silt.w).mul(mix(float(1), smoothstep(0.004, 0.07, refrThick), smoothstep(0.04, -0.12, sdfF)));
+        const inscatter = tint.mul(vec3(1).sub(T)).mul(smoothstep(0.0, 0.035, refrThick).mul(0.82).add(0.18));
+        const clear = refr.mul(T).mul(vec3(0.88, 0.98, 0.99)).add(inscatter);
+        // Layer 1 of two-layer foam: submerged aerated turquoise bubble veil under surf, whitecaps and waterfall plumes.
+        const subBubble = max(bubbleCloud, max(foam.mul(0.52), plumeF.mul(0.75)));
+        const aerated = mix(clear, vec3(0.16, 0.45, 0.47), plumeF.mul(0.52)).add(vec3(0.055, 0.21, 0.22).mul(subBubble).mul(0.14));
+        const col = mix(aerated, silt.xyz, muddy.mul(0.85));
+        // The swell seen from above: modulate water body subtly by wave facet orientation before SSS.
+        const swellLit = dot(swellNormal, this.sunDir);
+        const facet = swellLit.sub(this.sunDir.y).add(dot(worldNormal, this.sunDir).sub(swellLit).mul(0.4)).mul(mix(float(1.8), float(0.7), farFade));
+        const waved = col.mul(facet.add(1).max(0));
+        const murk = vec3(0.026, 0.04, 0.05).add(vec3(luminance(col)).mul(vec3(0.4, 0.45, 0.5)));
+        const pale = mix(waved, waved.mul(0.5).add(vec3(0.05, 0.34, 0.36)), shoalF.mul(0.7));
+        return mix(pale, murk, fogF.mul(0.82));
+      })();
+
+      // Schlick Fresnel: grazing angles reflect the sky instead of showing the water body.
+      const fresnel = Fn(() => {
+        const view = normalize(cameraPosition.sub(positionWorld));
+        const ndv = max(dot(worldNormal, view), 0);
+        return float(0.02).add(float(0.98).mul(pow(float(1).sub(ndv), 5)));
+      })();
+
+      // Dual-lobe anisotropic Cox-Munk sun/moon glitter + Ultra pinpoint diamond micro-glints,
+      // plus 2-term wave subsurface scattering (grazing backlit + steep-angle tabletop crown glow),
+      // shadowed cleanly by exact PCF + cloud shadow visibility inside OceanLightingModel.
+      const sunTerm = Fn(() => {
         const view = normalize(cameraPosition.sub(positionWorld));
         const microN = normalize(vec3(worldNormal.x.sub(microSlope.x), worldNormal.y, worldNormal.z.sub(microSlope.y)));
         const H = normalize(view.add(this.sunDir));
         const ndh = max(dot(worldNormal, H), 0);
         const ndhMicro = max(dot(microN, H), 0);
-        // Wind-aligned anisotropic basis (narrower cross-wind, elongated along wind/view).
         const T = vec3(windDir.x, 0, windDir.y);
         const B = vec3(windDir.y.negate(), 0, windDir.x);
         const tdh = dot(T, H);
         const bdh = dot(B, H);
-        const ax = mix(float(0.048), float(0.115), gustNorm).mul(mix(float(1), float(1.7), farFade)).mul(mix(float(1), float(1.45), moonGlow));
+        const ax = mix(float(0.046), float(0.112), gustNorm).mul(mix(float(1), float(1.7), farFade)).mul(mix(float(1), float(1.45), moonGlow)).mul(float(1).sub(flukeSlick.mul(0.45)));
         const ay = ax.mul(0.72);
         const dTerm = tdh.mul(tdh).div(ax.mul(ax)).add(bdh.mul(bdh).div(ay.mul(ay))).add(ndh.mul(ndh));
-        const broadPath = float(1).div(max(dTerm.mul(dTerm).mul(ax).mul(ay).mul(14), 0.38)).mul(mix(float(0.24), float(0.16), farFade));
-        // Tight pinpoint diamond micro-glints on sharp capillary wavelets (skipped on low tier).
+        const broadPath = float(1).div(max(dTerm.mul(dTerm).mul(ax).mul(ay).mul(14), 0.38)).mul(mix(float(0.26), float(0.17), farFade));
         let raw: Node<'float'> = broadPath;
         if (!low) {
-          const aM = mix(float(0.017), float(0.028), gustNorm);
+          const aM = mix(float(0.016), float(0.027), gustNorm);
           const dm = float(1).sub(ndhMicro.mul(ndhMicro)).div(aM.mul(aM)).add(ndhMicro.mul(ndhMicro));
-          const diamonds = float(1).div(max(dm.mul(dm).mul(aM).mul(aM).mul(90), 0.42)).mul(farFade.oneMinus()).mul(mix(float(0.55), float(0.78), ultraTier));
+          const diamonds = float(1).div(max(dm.mul(dm).mul(aM).mul(aM).mul(88), 0.42)).mul(farFade.oneMinus()).mul(mix(float(0.58), float(0.82), ultraTier));
           raw = broadPath.add(diamonds);
         }
-        // Smooth highlight shoulder prevents sun glitter from blowing out into flat white patches.
-        return min(raw.div(raw.mul(0.65).add(1)), float(1.25));
+        const glint = min(raw.div(raw.mul(0.65).add(1)), float(1.22));
+        const sunGlintGain = smoothstep(-0.04, 0.14, this.sunDir.y).mul(float(1).add(smoothstep(0.32, 0.04, this.sunDir.y).mul(0.14)));
+        const glintGain = max(sunGlintGain.mul(this.daylight.mul(0.45).add(0.55)), moonGlow.mul(0.58));
+        const sparkle = this.sunColor.mul(glint).mul(glintGain);
+        // 2-term wave SSS: grazing backlit turquoise + steep-angle crest-face crown glow (visible at 53° table view).
+        const grazing = pow(float(1).sub(max(dot(vec3(0, 1, 0), view), 0)), 1.3);
+        const backDir = normalize(this.sunDir.negate().add(worldNormal.mul(0.55)));
+        const back = pow(max(dot(view, backDir), 0), 3.0);
+        const crestH = smoothstep(-0.01, 0.068, positionWorld.y.sub(SEA_LEVEL));
+        const crestMask = max(crestH, crestPinch.mul(0.78));
+        const sunElevVis = smoothstep(-0.02, 0.2, this.sunDir.y);
+        const lowSunBoost = float(1).add(float(1).sub(this.sunDir.y.clamp(0, 1)).mul(0.48));
+        const steepCrown = pow(max(dot(worldNormal, this.sunDir.negate().add(vec3(0, 0.35, 0)).normalize()), 0), 2.2).mul(crestPinch.mul(0.24).add(breakerCrest.mul(0.35)));
+        const sssCol = vec3(0.038, 0.46, 0.41).mul(back.mul(grazing).mul(0.56).add(steepCrown)).mul(crestMask).mul(this.sunColor).mul(sunElevVis).mul(lowSunBoost).mul(silted.oneMinus()).mul(fogF.oneMinus());
+        return sparkle.add(sssCol).mul(foamAll.oneMinus());
       })();
+
       // Passing cloud shadows deepen the sea into cool sapphire-teal rather than dimming neutrally.
       const cloudSea = mix(vec3(0.58, 0.68, 0.82), vec3(1, 1, 1), shade.mul(0.65).add(0.35));
       const lit = mix(body.mul(night.mul(1.1)), body, this.daylight).mul(cloudSea).mul(mix(vec3(1, 1, 1), this.lightTint, 0.5));
-      // Keep sunset/golden-hour sun glitter radiant at low sun angles without clipping; moonlit silver path at night.
-      const sunGlintGain = smoothstep(-0.04, 0.14, this.sunDir.y).mul(float(1).add(smoothstep(0.32, 0.04, this.sunDir.y).mul(0.12)));
-      const glintGain = max(sunGlintGain.mul(this.daylight.mul(0.45).add(0.55)), moonGlow.mul(0.55));
-      const sparkle = this.sunColor.mul(glint).mul(glintGain).mul(foamAll.oneMinus()).mul(shade);
       // Lightning bolts throw an electric-blue specular sheen across the storm wave facets.
       const flashSpec = Fn(() => {
         const out = vec3(0, 0, 0).toVar();
@@ -875,13 +1057,46 @@ export class Ocean {
         });
         return out;
       })();
-      // Without the mirror, the sky reflection comes from the environment map (specular IBL).
-      const emissivePlain = lit.mul(fresnel.oneMinus()).mul(foamAll.oneMinus()).add(sparkle).add(flashSpec);
+      // Sweeping golden lighthouse searchlight catching night ocean swells (0 ms by day).
+      const lhSpec = Fn(() => {
+        const out = vec3(0, 0, 0).toVar();
+        If(this.lighthouseOn.greaterThan(0.01), () => {
+          const toP = positionWorld.xz.sub(this.lighthousePos.xz);
+          const d = toP.length().max(0.01);
+          const dir = toP.div(d);
+          const cone = pow(max(dot(dir, this.lighthouseDir.xz), 0), 22.0);
+          const falloff = exp(d.negate().mul(0.095)).mul(smoothstep(0.6, 2.2, d));
+          const facet = pow(max(dot(worldNormal, normalize(vec3(dir.x.negate().mul(0.4), 0.9, dir.y.negate().mul(0.4)))), 0), 10.0).mul(0.7).add(0.3);
+          out.assign(vec3(1.0, 0.86, 0.54).mul(cone).mul(falloff).mul(facet).mul(this.lighthouseOn).mul(0.85).mul(foamAll.oneMinus()));
+        });
+        return out;
+      })();
+      // Without the mirror (Low/Medium), blend grazing Fresnel reflection toward the unified sky/fog
+      // horizon colour so distant water shimmers seamlessly into the horizon without a dark band.
+      const emissivePlain = Fn(() => {
+        const baseCol = lit.mul(fresnel.oneMinus()).toVar();
+        if (opts.fogColorAt) {
+          const view = normalize(cameraPosition.sub(positionWorld));
+          const rDir = reflect(view.negate(), worldNormal);
+          const skyCol = opts.fogColorAt(normalize(vec3(rDir.x, max(rDir.y, 0.01), rDir.z)));
+          const horAmt = fresnel.mul(mix(float(0.36), float(0.88), farFade)).mul(silted.mul(0.45).oneMinus()).mul(fogF.mul(0.6).oneMinus());
+          baseCol.assign(mix(lit, skyCol, horAmt));
+        }
+        return baseCol.mul(foamAll.oneMinus()).add(flashSpec).add(lhSpec);
+      })();
+      const foamShade = mix(float(0.84), float(1.06), smoothstep(0.18, 0.72, foamAll));
+      const foamAlbedo = foamColor.mul(foamAll).mul(foamShade);
       return {
         normalNode,
-        colorNode: vec4(foamColor.mul(foamAll), 1),
-        // Cat's paws gusts + far-sea Toksvig transfer modulate surface roughness cleanly.
-        roughnessNode: mix(max(mix(mix(float(0.11), float(0.18), gustNorm), float(0.26), farFade), silted.mul(0.32)), float(0.78), foamAll),
+        colorNode: vec4(foamAlbedo, 1),
+        foamAlbedo,
+        sunTerm,
+        // Cat's paws gusts + whale flukeprint slick + far-sea Toksvig roughness + matte bubbly foam.
+        roughnessNode: mix(
+          max(mix(mix(float(0.10), float(0.18), gustNorm), float(0.26), farFade).mul(float(1).sub(flukeSlick.mul(0.6))), silted.mul(0.32)),
+          float(0.82),
+          foamAll,
+        ),
         emissivePlain,
         mirrorSlope,
         mirrored: (mirror: ReturnType<typeof reflector>) => {
@@ -899,8 +1114,26 @@ export class Ocean {
           mirrorDepth.uvNode = rippled;
           // Smooth sky-to-object silhouette transition removes the 3x bright cyan halo around cliffs & masts.
           const isSky = smoothstep(0.99985, 0.99999, mirrorDepth.r);
+          // Anisotropic vertical planar reflection blur on reflected cliffs, piers, trees and ships
+          // (2 taps High, 3 symmetric taps Ultra); smooth half-res sky & calm waterlines stay 1 tap.
+          // Plain `texture(mirror.value, uv)` shares `mirror`'s live binding by texture uuid (0 extra samplers).
+          const blurY = float(0.0018).add(gustNorm.mul(0.006)).add(farFade.mul(0.004)).mul(contactDamp).mul(float(1).sub(flukeSlick.mul(0.75)));
+          const mirrorRgb = Fn(() => {
+            const c = mirror.rgb.toVar();
+            const needBlur = isSky.lessThan(0.95).and(blurY.greaterThan(0.002)).and(foamAll.lessThan(0.85));
+            If(needBlur, () => {
+              const uvDn = rippled.sub(vec2(0, blurY)).clamp(0.002, 0.998);
+              If(ultraTier.greaterThan(0.5), () => {
+                const uvUp = rippled.add(vec2(0, blurY)).clamp(0.002, 0.998);
+                c.assign(c.mul(0.46).add(texture(mirror.value, uvUp).level(float(0)).rgb.add(texture(mirror.value, uvDn).level(float(0)).rgb).mul(0.27)));
+              }).Else(() => {
+                c.assign(c.mul(0.58).add(texture(mirror.value, uvDn).level(float(0)).rgb.mul(0.42)));
+              });
+            });
+            return c;
+          })();
           const skyBoost = mix(this.skyGain.mul(0.85), this.skyGain.mul(1.18), fresnel);
-          const rawRefl = mix(mirror.rgb.mul(vec3(0.84, 0.92, 0.97)), mirror.rgb.mul(skyBoost), isSky);
+          const rawRefl = mix(mirrorRgb.mul(vec3(0.84, 0.92, 0.97)), mirrorRgb.mul(skyBoost), isSky);
           const reflPeak = max(rawRefl.r, max(rawRefl.g, rawRefl.b));
           // Gently compress bright sky reflections so grazing water keeps rich colour instead of clipping white.
           const reflected = rawRefl.div(reflPeak.mul(0.34).add(1));
@@ -908,7 +1141,7 @@ export class Ocean {
           const skyAmt = mix(fresnel.mul(0.65), fresnel.mul(0.92), farFade).mul(silted.mul(0.45).oneMinus());
           const objAmt = mix(float(0.24), float(0.76), fresnel).mul(raised.oneMinus());
           const amount = mix(objAmt, skyAmt, isSky).mul(fogF.mul(0.6).oneMinus());
-          return mix(lit, reflected, amount).mul(foamAll.oneMinus()).add(sparkle).add(flashSpec);
+          return mix(lit, reflected, amount).mul(foamAll.oneMinus()).add(flashSpec).add(lhSpec);
         },
       };
     };
@@ -984,6 +1217,7 @@ export class Ocean {
     mat.roughnessNode = tier.roughnessNode;
     mat.emissiveNode = tier.emissivePlain;
     mat.opacityNode = float(1);
+    mat.setupLightingModel = () => new OceanLightingModel(this.sunDir, this.sunDirectLum, tier.foamAlbedo, tier.sunTerm, false);
 
     this.mesh = new THREE.Mesh(makeOceanGeometry(), mat);
     this.mesh.renderOrder = 10;
@@ -1050,16 +1284,9 @@ export class Ocean {
       const c = mix(base.mul(ripple.mul(0.18).add(0.88)), weed, patch.mul(0.6));
       return vec4(mix(c, c.mul(0.7), pebbles.mul(0.35)), 1);
     })();
-    bedMat.emissiveNode = Fn(() => {
-      const p = positionWorld.xz;
-      const near = smoothstep(1.5, 0.0, sdfAt(p));
-      // Refracted Voronoi cellular caustics (with Ultra RGB dispersion) only in clear shallows.
-      const out = vec3(0, 0, 0).toVar();
-      If(near.greaterThan(0.001), () => {
-        out.assign(underwaterCaustics(positionWorld, this.sunDir, vec3(this.sunColor.r, this.sunColor.g, this.sunColor.b), this.daylight, cloudShadeHere).mul(near));
-      });
-      return out;
-    })();
+    // Shadow-coupled energy-conserving underwater caustics: real pier, boat, cliff and whale
+    // shadows carve cleanly through the dancing caustic webs on the seabed with true N·L shading.
+    withUnderwaterCaustics(bedMat, this.sunDir, 1.65);
     this.seabed = new THREE.Mesh(bedGeo, bedMat);
     this.seabed.receiveShadow = true;
     // Under the water plane, so never in the mirror (whose camera leaves this layer out).
@@ -1071,15 +1298,18 @@ export class Ocean {
     const col = bedGeo.getAttribute('color');
     const tileAttr = bedGeo.getAttribute('aTile');
     const liftAttr = bedGeo.getAttribute('aLift');
-    const sand = new THREE.Color('#b8a676');
-    const deepSand = new THREE.Color('#3f5f5e');
+    const sand = new THREE.Color('#c7b685');
+    const reefRock = new THREE.Color('#667765');
+    const deepSand = new THREE.Color('#3b5a5c');
     const c = new THREE.Color();
     for (let i = 0; i < bp.count; i++) {
       const x = bp.getX(i), z = bp.getZ(i);
       const s = sdf.sample(x, z);
-      const shelf = THREE.MathUtils.smoothstep(s, 0.05, 1.8);
-      bp.setY(i, SEA_LEVEL - 0.42 - shelf * 3.2 - Math.max(0, s - 6) * 0.15);
-      c.copy(sand).lerp(deepSand, shelf);
+      const { depth, shelf, reef } = seabedDepth(x, z, s);
+      bp.setY(i, SEA_LEVEL - depth);
+      // Warm sunlit shoal sandbars beside cooler dark-olive rocky reefs in clear shallows.
+      const reefTone = (1 - reef) * THREE.MathUtils.smoothstep(s, 0.1, 0.5) * (1 - shelf) * 0.65;
+      c.copy(sand).lerp(reefRock, reefTone).lerp(deepSand, shelf);
       col.setXYZ(i, c.r, c.g, c.b);
       // Under the land and a short skirt beyond it, follow the nearest tile.
       const lift = 1 - THREE.MathUtils.smoothstep(s, 0.05, 0.6);
@@ -1115,10 +1345,10 @@ export class Ocean {
       mat.envMap = env;
       mat.needsUpdate = true;
     }
-    // The real planar mirror carries sky and clouds; keep PMREM subtle when mirror is active
-    // so it doesn't double-count or wash out crisp reflected clouds.
-    mat.envMapIntensity = intensity * (this.mirrorOn ? 0.22 : 1);
-    this.skyGain.value = intensity * 1.1;
+    // The real planar mirror carries sky and clouds on High/Ultra (where PMREM is skipped in
+    // OceanLightingModel); keep full PMREM on Low/Medium where the mirror is off.
+    mat.envMapIntensity = intensity * (this.mirrorOn ? 0 : 1);
+    this.skyGain.value = intensity * 1.16;
   }
 
   /**
@@ -1149,6 +1379,7 @@ export class Ocean {
     mat.colorNode = tier.colorNode;
     mat.roughnessNode = tier.roughnessNode;
     mat.emissiveNode = emissive;
+    mat.setupLightingModel = () => new OceanLightingModel(this.sunDir, this.sunDirectLum, tier.foamAlbedo, tier.sunTerm, this.mirrorOn);
     mat.needsUpdate = true;
   }
 
