@@ -26,6 +26,8 @@ import { AlmanacDecision } from './Almanac';
 import { HandPickDecision, SupplyPick } from './CardPicks';
 import { ScrollCut } from './ScrollCut';
 import { CloseIcon } from '../LineIcons';
+import { PAGE_IN } from '../motion';
+import { sfx } from '../../audio/sfx';
 import { useEscape } from '../hooks';
 
 type Page = 'guilds' | 'ventures' | 'oil' | 'fish' | 'raiders' | 'fleet';
@@ -125,7 +127,7 @@ export function ModuleLedger({ sheet = false }: { sheet?: boolean }) {
             {pages.map((p) => {
               const note = tabNote(view, me, p);
               return (
-                <button key={p} ref={p === shown ? onTab : undefined} type="button" className={p === shown ? 'on' : ''} aria-pressed={p === shown} onClick={() => setLedger({ page: p, open: true })}>
+                <button key={p} ref={p === shown ? onTab : undefined} type="button" className={p === shown ? 'on' : ''} aria-pressed={p === shown} onClick={() => ((p !== shown || !open) && sfx.play('click', { volume: 0.58 }), setLedger({ page: p, open: true }))}>
                   {PAGE_NAMES[p]}
                   {note && <span className="ledger-note">{note}</span>}
                 </button>
@@ -136,12 +138,12 @@ export function ModuleLedger({ sheet = false }: { sheet?: boolean }) {
           <span className="ledger-title">{PAGE_NAMES[shown]}</span>
         )}
         {sheet ? (
-          <button type="button" className="icon-btn small ledger-toggle" aria-label="Close the ledger" onClick={() => setLedger({ sheet: false })}>
+          <button type="button" className="icon-btn small ledger-toggle" aria-label="Close the ledger" onClick={() => (sfx.play('click', { volume: 0.56 }), setLedger({ sheet: false }))}>
             <CloseIcon />
           </button>
         ) : (
-          <button type="button" className="icon-btn small ledger-toggle" aria-expanded={open} aria-label={open ? 'Fold the ledger away' : 'Open the ledger'} onClick={() => setLedger({ open: !open })}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ transform: open ? undefined : 'rotate(180deg)' }}>
+          <button type="button" className={`icon-btn small ledger-toggle${open ? '' : ' folded'}`} aria-expanded={open} aria-label={open ? 'Fold the ledger away' : 'Open the ledger'} onClick={() => (sfx.play('click', { volume: 0.56 }), setLedger({ open: !open }))}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M6 15l6-6 6 6" />
             </svg>
           </button>
@@ -150,7 +152,11 @@ export function ModuleLedger({ sheet = false }: { sheet?: boolean }) {
       {expanded && (
         <ScrollCut className="ledger-body" wrap="ledger-scroll" label="on this page">
           <ErrorBoundary name={`ledger-${shown}`}>
-            <Body page={shown} />
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={shown} className="ledger-page" {...PAGE_IN}>
+                <Body page={shown} />
+              </motion.div>
+            </AnimatePresence>
           </ErrorBoundary>
         </ScrollCut>
       )}

@@ -4,7 +4,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { COSTS, type Card } from '../engine';
 import { useUI } from '../game/store';
-import { keyLabel, keysOf, type BindAction, type DragJob } from '../game/bindings';
+import { bindHint, type BindAction, type DragJob } from '../game/bindings';
 import { Icon } from './Cards';
 import { Gesture } from './Compact';
 import { LineIcon } from './LineIcons';
@@ -96,7 +96,7 @@ export function RulesModal() {
   );
   // (The keys and buttons as the player has them: game/bindings.ts, Settings, Controls.)
   const K = ({ a }: { a: BindAction }) => {
-    const label = keyLabel(keysOf(a, binds)[0] ?? '');
+    const label = bindHint(a, binds);
     return label ? <kbd>{label}</kbd> : null;
   };
   const drags = (job: DragJob) => (['left', 'middle', 'right'] as const).filter((b) => mouse[b] === job);

@@ -175,15 +175,18 @@ export const PlusIcon = () => (
   </svg>
 );
 
-/** Resource cards as small chips: an icon and a count each. */
-export function ResChips({ rc }: { rc: CardCounts }) {
+/** Resource cards as small chips: an icon and a count each. `have` highlights kinds the viewer is short on. */
+export function ResChips({ rc, have }: { rc: CardCounts; have?: CardCounts }) {
   return (
     <span className="res-chips">
-      {CARDS.filter((r) => rc[r] > 0).map((r) => (
-        <span key={r} className="chip" title={CARD_NAMES[r]}>
-          <img src={asset(CARD_ICON[r])} alt={CARD_NAMES[r]} /> {rc[r]}
-        </span>
-      ))}
+      {CARDS.filter((r) => rc[r] > 0).map((r) => {
+        const short = !!have && have[r] < rc[r];
+        return (
+          <span key={r} className={short ? 'chip missing' : 'chip'} title={short ? `${CARD_NAMES[r]}: have ${have[r]}, need ${rc[r]}` : CARD_NAMES[r]}>
+            <img src={asset(CARD_ICON[r])} alt={CARD_NAMES[r]} /> {rc[r]}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -195,7 +198,20 @@ export function ResChips({ rc }: { rc: CardCounts }) {
  * same everywhere: cards going out (give) warm, cards coming in (get) green.
  */
 export function ResPicker({ value, onChange, max, label, disabled, limit, tone = 'give', kinds = RESOURCES, have = 'have' }: { value: CardCounts; onChange: (v: CardCounts) => void; max?: CardCounts; label?: string; disabled?: (r: Card) => boolean; limit?: number; tone?: 'give' | 'get'; kinds?: readonly Card[]; have?: string }) {
-  const full = limit !== undefined && totalCards(value) >= limit;
+  const sum = totalCards(value);
+  const full = limit !== undefined && sum >= limit;
+  const stepAdd = (r: Card, cap: number, shift: boolean) => {
+    const room = limit !== undefined ? Math.max(0, limit - sum) : cap - value[r];
+    const delta = shift ? Math.min(cap - value[r], room) : Math.min(1, cap - value[r], room);
+    if (delta <= 0) return;
+    sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
+    onChange({ ...value, [r]: value[r] + delta });
+  };
+  const stepSub = (r: Card, shift: boolean) => {
+    if (value[r] <= 0) return;
+    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
+    onChange({ ...value, [r]: shift ? 0 : Math.max(0, value[r] - 1) });
+  };
   return (
     <div className={`trade-row ${tone}`} role="group" aria-label={label}>
       <div className="lbl" aria-hidden>
@@ -206,19 +222,32 @@ export function ResPicker({ value, onChange, max, label, disabled, limit, tone =
           const dis = disabled?.(r) ?? false;
           const cap = max ? max[r] : 19;
           return (
-            <div key={r} className={`res-pick ${value[r] > 0 ? 'on' : ''} ${dis ? 'disabled' : ''}`}>
-              <button type="button" className="res-pick-add" aria-label={`Add ${CARD_NAMES[r]} (${value[r]} chosen)`} disabled={dis || full || value[r] >= cap} onClick={() => (sfx.play('cardLand', { volume: 0.56, rate: 1.06 }), onChange({ ...value, [r]: value[r] + 1 }))}>
+            <div
+              key={r}
+              className={`res-pick ${value[r] > 0 ? 'on' : ''} ${dis ? 'disabled' : ''}`}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (!dis) stepSub(r, e.shiftKey);
+              }}
+            >
+              <button
+                type="button"
+                className="res-pick-add"
+                aria-label={`Add ${CARD_NAMES[r]} (${value[r]} chosen)`}
+                disabled={dis || full || value[r] >= cap}
+                onClick={(e) => stepAdd(r, cap, e.shiftKey)}
+              >
                 <img src={asset(CARD_ICON[r])} alt="" draggable={false} />
               </button>
               <div className="qty">
-                <button type="button" aria-label={`Fewer ${CARD_NAMES[r]}`} disabled={dis || value[r] === 0} onClick={() => (sfx.play('cardLand', { volume: 0.5, rate: 0.92 }), onChange({ ...value, [r]: Math.max(0, value[r] - 1) }))}>
+                <button type="button" aria-label={`Fewer ${CARD_NAMES[r]}`} disabled={dis || value[r] === 0} onClick={(e) => stepSub(r, e.shiftKey)}>
                   <MinusIcon />
                 </button>
                 {/* (Keyed by the count, so each change gives it a little bump.) */}
                 <span key={value[r]} className={value[r] ? 'n bump' : 'n'} aria-hidden>
                   {value[r]}
                 </span>
-                <button type="button" aria-label={`More ${CARD_NAMES[r]}`} disabled={dis || full || value[r] >= cap} onClick={() => (sfx.play('cardLand', { volume: 0.56, rate: 1.06 }), onChange({ ...value, [r]: value[r] + 1 }))}>
+                <button type="button" aria-label={`More ${CARD_NAMES[r]}`} disabled={dis || full || value[r] >= cap} onClick={(e) => stepAdd(r, cap, e.shiftKey)}>
                   <PlusIcon />
                 </button>
               </div>

@@ -143,6 +143,12 @@ export function keyLabel(code: string): string {
   return NAMES[code] ?? code;
 }
 
+/** Printed name of an action's primary key for tooltips and badges, or '' when unbound. */
+export function bindHint(id: BindAction, binds: KeyBinds): string {
+  const keys = keysOf(id, binds);
+  return keys.length ? keyLabel(keys[0]) : '';
+}
+
 const NAMES: Record<string, string> = {
   Space: 'Space',
   Enter: 'Enter',

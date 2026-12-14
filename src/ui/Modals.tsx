@@ -20,9 +20,10 @@ import {
   type CardCounts,
 } from '../engine';
 import { emptyCounts, showError, useUI } from '../game/store';
-import { keyLabel, keysOf } from '../game/bindings';
+import { bindHint } from '../game/bindings';
 import { isTouch } from './useCompact';
 import { session } from '../app/session';
+import { resetCurrentView } from '../app/viewMode';
 import { DEV_NAMES, DEV_TEXT, CARD_ICON, CARD_NAMES, asset } from '../game/names';
 import { AvatarFace } from './Avatar';
 import { PLAYER_PALETTE } from '../render/board/pieces';
@@ -258,10 +259,16 @@ function InventionModal() {
     if (next.includes('oil')) return oil.some((a) => CARDS.every((k) => next.filter((x) => x === k).length <= a.cards.filter((x) => x === k).length));
     return next.length <= Math.min(2, resources) && bank[r] > count(r);
   };
-  const add = (r: Card) => fits(r) && setPicks([...picks, r]);
+  const add = (r: Card) => {
+    if (!fits(r)) return;
+    sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
+    setPicks([...picks, r]);
+  };
   const remove = (r: Card) => {
     const i = picks.lastIndexOf(r);
-    if (i >= 0) setPicks(picks.filter((_, j) => j !== i));
+    if (i < 0) return;
+    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
+    setPicks(picks.filter((_, j) => j !== i));
   };
   const move = inventionMove(picks, oil);
   const take = () => move && !session.act(move) && close();
@@ -273,7 +280,14 @@ function InventionModal() {
       </p>
       <div className="picker">
         {kinds.map((r) => (
-          <div key={r} className="pick-col">
+          <div
+            key={r}
+            className="pick-col"
+            onContextMenu={(e) => {
+              e.preventDefault();
+              remove(r);
+            }}
+          >
             <button type="button" className={`pick-card ${count(r) ? 'selected' : ''}`} aria-label={`Take ${CARD_NAMES[r]}${count(r) ? ` (${count(r)} chosen)` : ''}`} disabled={!fits(r)} onClick={() => add(r)}>
               <ResourceCard resource={r} />
             </button>
@@ -723,13 +737,13 @@ function CounterModal() {
  * An offer's two sides, labelled from your point of view and coloured as everywhere in trading:
  * what you give warm, what you get green. `mine`: your own offer (else another player's to you).
  */
-function OfferSummary({ give, get, mine = false }: { give: CardCounts; get: CardCounts; mine?: boolean }) {
+function OfferSummary({ give, get, mine = false, have }: { give: CardCounts; get: CardCounts; mine?: boolean; have?: CardCounts }) {
   const yours = mine ? give : get, theirs = mine ? get : give;
   return (
     <div className="offer-summary">
       <div className="os-side give">
         <span className="os-lbl">You give</span>
-        <ResChips rc={yours} />
+        <ResChips rc={yours} have={have} />
       </div>
       <span className="os-swap" aria-hidden>
         <LineIcon name="swap" size={22} />
@@ -837,7 +851,7 @@ export function IncomingOffer() {
           onBlur={() => setHold(false)}
         >
           <div className="offer-title">{isOpenOffer(offer) ? `${p.name} asks for bids` : `${p.name} offers a trade`}</div>
-          <OfferSummary give={offer.give} get={offer.get} />
+          <OfferSummary give={offer.give} get={offer.get} have={hand} />
           {responded ? (
             <div className="offer-answered">{offer.counters[me] ? (isOpenOffer(offer) ? 'You bid — waiting for them…' : 'You countered — waiting for them…') : offer.responses[me] === 'accepted' ? 'You accepted — waiting for them…' : 'You declined.'}</div>
           ) : (
@@ -860,7 +874,13 @@ export function IncomingOffer() {
                   <button className="btn ghost small" disabled={busy} onClick={() => (sfx.play('click'), useUI.getState().set({ modal: 'counter' }))}>
                     Counter
                   </button>
-                  <button className="btn gold small" disabled={busy || !canAccept} onClick={() => (sfx.play('click'), session.act({ type: 'respondTrade', accept: true }))}>
+                  <button
+                    className={`btn gold small${!canAccept ? ' tip' : ''}`}
+                    disabled={busy}
+                    aria-disabled={canAccept ? undefined : true}
+                    data-tip={canAccept ? undefined : `You need ${shortfall(hand, offer.get)} more to accept this`}
+                    onClick={() => (canAccept ? (sfx.play('click'), session.act({ type: 'respondTrade', accept: true })) : explain(`You need ${shortfall(hand, offer.get)} more to accept this`))}
+                  >
                     <LineIcon name="check" size={16} />
                     Accept
                   </button>
@@ -1007,7 +1027,7 @@ function MenuExtras() {
   const muted = useUI((s) => s.muted);
   const paused = useUI((s) => s.paused);
   const binds = useUI((s) => s.settings.keys);
-  const pauseKey = isTouch() ? '' : keyLabel(keysOf('pause', binds)[0] ?? '');
+  const pauseKey = isTouch() ? '' : bindHint('pause', binds);
   // (Pause is the solo game's: a watched or replayed game has its own controls.)
   const canPause = !!session.presenter && !session.presenter.spectating;
   const off = useUI((s) => s.cameraOffHome);
@@ -1037,7 +1057,7 @@ function MenuExtras() {
             {(paused || pauseKey) && <span className="menu-note">{paused ? 'Paused' : pauseKey}</span>}
           </button>
         )}
-        <button className="menu-row" onClick={() => (close(), session.world?.rig.reset())}>
+        <button className="menu-row" onClick={() => (close(), resetCurrentView())}>
           {glyph(
             <>
               <circle cx="12" cy="12" r="7" />

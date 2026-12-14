@@ -18,8 +18,9 @@ import { throwFaces, VALUE_EVENT, type EventDieResult } from '../render/fx/event
 import { PIPS, TERRAIN_RESOURCE, isLand, longestRoadEdges, numbersOf, type Board, type GameState, type Hex, type RouteKind, type Terrain } from '../engine';
 import { landHexes } from '../render/board/looks';
 import { interactionSpots, speedOf, useUI, type UIStore } from '../game/store';
-import { quickSpots } from '../game/commands';
-import { dragJob, keyLabel, keysOf } from '../game/bindings';
+import { cancelPlacement, quickSpots } from '../game/commands';
+import { bindHint, dragJob } from '../game/bindings';
+import { explain, missReason } from './why';
 import { session } from '../app/session';
 import { toggleView, fitFlat, flatNow, flatView, flatZoomable, previewFlat, settleFlat } from '../app/viewMode';
 import { panBy, zoomAbout, type FlatCam } from '../app/flatZoom';
@@ -99,6 +100,7 @@ export function FlatBoard() {
         <Pieces state={view} pieces={pieces} layout={layout} joins={joins} />
         <Marks state={view} layout={layout} harbours={harbours} joins={joins} />
         <Spots board={view.board} layout={layout} />
+        <PreviewSpots board={view.board} layout={layout} />
       </svg>
       <FlatDice layout={layout} />
     </div>
@@ -134,6 +136,8 @@ function useMapGestures(root: React.RefObject<HTMLDivElement | null>, on: boolea
     let idle: ReturnType<typeof setTimeout> | undefined;
     let lastTap: { t: number; x: number; y: number } | null = null;
     let tap: { x: number; y: number; target: EventTarget | null } | null = null;
+    let rDown: Pt | null = null;
+    let cancelledAt = 0;
 
     const middle = (): Pt => {
       let x = 0, y = 0;
@@ -214,7 +218,22 @@ function useMapGestures(root: React.RefObject<HTMLDivElement | null>, on: boolea
     const lift = (e: PointerEvent) => end(e, false);
     const cancel = (e: PointerEvent) => end(e, true);
 
+    const rightUp = (e: PointerEvent) => {
+      if (e.button !== 2 || !rDown) return;
+      const [rx, ry] = rDown;
+      rDown = null;
+      window.removeEventListener('pointerup', rightUp);
+      if (Math.hypot(e.clientX - rx, e.clientY - ry) < DRAG && cancelPlacement()) {
+        cancelledAt = performance.now();
+        sfx.play('click', { volume: 0.6, rate: 0.88 });
+      }
+    };
     const down = (e: PointerEvent) => {
+      // A right-click without dragging cancels optional placement on the 2D map, matching the 3D board.
+      if (e.pointerType === 'mouse' && e.button === 2) {
+        rDown = [e.clientX, e.clientY];
+        window.addEventListener('pointerup', rightUp);
+      }
       // A mouse drags the map with whichever buttons move the map on the island too (Settings,
       // Controls: by default the left and the middle; turning the view has no meaning here).
       if (e.pointerType === 'mouse' && dragJob(e.button, useUI.getState().settings.mouse) !== 'pan') return;
@@ -287,8 +306,11 @@ function useMapGestures(root: React.RefObject<HTMLDivElement | null>, on: boolea
       e.preventDefault();
     };
 
-    // (With the right button dragging the map, its menu would open at the end of every drag.)
-    const menu = (e: MouseEvent) => dragJob(2, useUI.getState().settings.mouse) === 'pan' && e.preventDefault();
+    // (Suppress the context menu when right-button pans or cancels placement.)
+    const menu = (e: MouseEvent) => {
+      const st = useUI.getState();
+      if (dragJob(2, st.settings.mouse) === 'pan' || st.interaction.kind !== 'idle' || st.choice !== null || performance.now() - cancelledAt < 120) e.preventDefault();
+    };
     el.addEventListener('contextmenu', menu);
     el.addEventListener('pointerdown', down);
     el.addEventListener('wheel', wheel, { passive: false });
@@ -300,6 +322,7 @@ function useMapGestures(root: React.RefObject<HTMLDivElement | null>, on: boolea
       el.removeEventListener('click', click, true);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', lift);
+      window.removeEventListener('pointerup', rightUp);
       window.removeEventListener('pointercancel', cancel);
       clearTimeout(swallowTimer);
       clearTimeout(idle);
@@ -466,6 +489,11 @@ const Ground = memo(
     onPointerUp: (e: React.PointerEvent) => {
       if (hold.current) clearTimeout(hold.current);
       if (e.pointerType === 'touch') session.input?.hoverTile(-1, 0, 0);
+    },
+    // Clicking a hex while placing only reaches Ground when the click missed every legal spot above it.
+    onClick: () => {
+      const it = useUI.getState().interaction;
+      if (it.kind !== 'idle') explain(missReason(it.kind));
     },
   });
   // Each hex's drawing is worked out once, then laid in three layers: the tiles (which take the
@@ -1157,6 +1185,7 @@ function QuickSpots({ board, layout, pointer }: { board: Board; layout: Layout; 
   const events = (kind: 'vertex' | 'edge', id: number) => ({
     onPointerDown: (e: React.PointerEvent) => (pointer.current = e.pointerType),
     onPointerEnter: (e: React.PointerEvent) => e.pointerType === 'mouse' && session.input?.hoverSpot(kind, id, e.clientX, e.clientY),
+    onPointerMove: (e: React.PointerEvent) => e.pointerType === 'mouse' && e.buttons === 0 && session.input?.hoverSpot(kind, id, e.clientX, e.clientY),
     onPointerLeave: (e: React.PointerEvent) => e.pointerType === 'mouse' && session.input?.hoverSpot(null, -1, 0, 0),
     onClick: () => session.input?.pressSpot(kind, id, pointer.current),
   });
@@ -1203,6 +1232,7 @@ function Spots({ board, layout }: { board: Board; layout: Layout }) {
   const events = (id: number) => ({
     onPointerDown: (e: React.PointerEvent) => (pointer.current = e.pointerType),
     onPointerEnter: (e: React.PointerEvent) => e.pointerType === 'mouse' && session.input?.hoverSpot(kind, id, e.clientX, e.clientY),
+    onPointerMove: (e: React.PointerEvent) => e.pointerType === 'mouse' && e.buttons === 0 && session.input?.hoverSpot(kind, id, e.clientX, e.clientY),
     onPointerLeave: (e: React.PointerEvent) => e.pointerType === 'mouse' && session.input?.hoverSpot(null, -1, 0, 0),
     onClick: () => session.input?.pressSpot(kind, id, pointer.current),
   });
@@ -1258,6 +1288,37 @@ function Spots({ board, layout }: { board: Board; layout: Layout }) {
         return <Road a={P(board.vertices[ed.a].x, board.vertices[ed.a].z)} b={P(board.vertices[ed.b].x, board.vertices[ed.b].z)} color={myColor} k={k} kind={routeKind} ghost />;
       })()}
       {ghost >= 0 && kind === 'hex' && <polygon className="flat-spot hex chosen" points={pts(hexCorners(board, ghost, P, 0.9))} />}
+    </g>
+  );
+}
+
+/** Spots lit momentarily when hovering an expansion proposal or card choice (mirrors 3D previewSpots). */
+function PreviewSpots({ board, layout }: { board: Board; layout: Layout }) {
+  const preview = useUI((s) => s.previewSpot);
+  if (!preview || preview.ids.length === 0) return null;
+  const P = proj(layout);
+  const { k } = layout;
+  return (
+    <g className="flat-spots preview" pointerEvents="none" aria-hidden>
+      {preview.ids.map((id) => {
+        if (preview.kind === 'vertex') {
+          const v = board.vertices[id];
+          if (!v) return null;
+          const [x, y] = P(v.x, v.z);
+          return <circle key={id} className="flat-spot preview" cx={x} cy={y} r={Math.max(7, k * 0.17)} />;
+        }
+        if (preview.kind === 'edge') {
+          const ed = board.edges[id];
+          if (!ed) return null;
+          const a = P(board.vertices[ed.a].x, board.vertices[ed.a].z);
+          const b = P(board.vertices[ed.b].x, board.vertices[ed.b].z);
+          const p = [a[0] + (b[0] - a[0]) * 0.22, a[1] + (b[1] - a[1]) * 0.22];
+          const q = [a[0] + (b[0] - a[0]) * 0.78, a[1] + (b[1] - a[1]) * 0.78];
+          return <line key={id} className="flat-spot preview" x1={p[0]} y1={p[1]} x2={q[0]} y2={q[1]} />;
+        }
+        if (!board.hexes[id]) return null;
+        return <polygon key={id} className="flat-spot hex preview" points={pts(hexCorners(board, id, P, 0.9))} />;
+      })}
     </g>
   );
 }
@@ -1409,7 +1470,7 @@ export function ViewToggle() {
   const mode = useUI((s) => s.viewMode);
   const binds = useUI((s) => s.settings.keys);
   const flat = mode === '2d';
-  const key = keyLabel(keysOf('flat', binds)[0] ?? '');
+  const key = bindHint('flat', binds);
   const keyHint = key ? ` (${key})` : '';
   return (
     <button

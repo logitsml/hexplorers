@@ -4,10 +4,11 @@
 // always inside the window, wrapping when long. Fades in after a moment's hover (a pointer passing over
 // sets nothing flickering), at once when another hint was just showing; keyboard focus shows it too.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 const DELAY = 250;
+const HANDOFF_MS = 360;
 const GAP = 8;
 const EDGE = 8;
 
@@ -36,58 +37,80 @@ function fitWidth(b: HTMLElement, text: string) {
 }
 
 export function HintTip() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null);
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean; ready: boolean } | null>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const target = useRef<HTMLElement | null>(null);
+  const placeRef = useRef<() => void>(() => {});
+
   useEffect(() => {
     let timer = 0;
-    let raf = 0;
-    let shownAt = 0;
+    let settleRaf = 0;
+    let settleUntil = 0;
+    let hiddenAt = 0;
+    let visible = false;
+
     const place = () => {
-      raf = 0;
       const el = target.current;
       if (!el) return;
       if (!el.isConnected || muted(el)) return hide();
       const text = el.dataset.tip;
       if (!text) return hide();
-      const r = el.getBoundingClientRect();
       const b = bubble.current;
-      if (b && b.dataset.fit !== text) fitWidth(b, text);
-      const w = b?.offsetWidth ?? 0;
-      const h = b?.offsetHeight ?? 0;
+      if (!b) return;
+      const r = el.getBoundingClientRect();
+      if (b.dataset.fit !== text) fitWidth(b, text);
+      const w = b.offsetWidth;
+      const h = b.offsetHeight;
       const below = r.top - GAP - h < EDGE;
       const x = Math.min(Math.max(r.left + r.width / 2 - w / 2, EDGE), innerWidth - EDGE - w);
       const y = below ? r.bottom + GAP : r.top - GAP - h;
-      setTip((t) => (t && t.text === text && t.x === x && t.y === y && t.below === below ? t : { text, x, y, below }));
-      // (Followed while it shows: a stack that lifts on hover, a list that scrolls under it.)
-      raf = requestAnimationFrame(place);
+      setTip((t) => (t && t.ready && t.text === text && t.x === x && t.y === y && t.below === below ? t : { text, x, y, below, ready: true }));
     };
-    const show = (el: HTMLElement, now: boolean) => {
+    placeRef.current = place;
+
+    // Track briefly only while a hover transition (e.g. card stack lift) settles, then rest idle.
+    const settleLoop = () => {
+      settleRaf = 0;
+      if (!target.current || !visible) return;
+      place();
+      if (performance.now() < settleUntil) settleRaf = requestAnimationFrame(settleLoop);
+    };
+    const trackBriefly = (ms = 280) => {
+      settleUntil = Math.max(settleUntil, performance.now() + ms);
+      if (!settleRaf) settleRaf = requestAnimationFrame(settleLoop);
+    };
+
+    const show = (el: HTMLElement, immediate: boolean) => {
       clearTimeout(timer);
       target.current = el;
       const go = () => {
-        shownAt = performance.now();
-        cancelAnimationFrame(raf);
-        // (Measured once drawn: the first frame places it off-screen, the next where it belongs.)
-        setTip({ text: el.dataset.tip ?? '', x: -9999, y: -9999, below: false });
-        raf = requestAnimationFrame(place);
+        visible = true;
+        const text = el.dataset.tip ?? '';
+        if (!text) return hide();
+        setTip((prev) => ({ text, x: prev?.x ?? -9999, y: prev?.y ?? -9999, below: prev?.below ?? false, ready: false }));
+        trackBriefly(280);
       };
-      if (now) go();
+      if (immediate) go();
       else timer = window.setTimeout(go, DELAY);
     };
+
     function hide() {
       clearTimeout(timer);
-      cancelAnimationFrame(raf);
-      raf = 0;
+      cancelAnimationFrame(settleRaf);
+      settleRaf = 0;
+      if (visible) hiddenAt = performance.now();
+      visible = false;
       target.current = null;
       setTip(null);
     }
+
     const over = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       const el = (e.target as Element | null)?.closest?.<HTMLElement>('.tip[data-tip]');
       if (!el || el === target.current || muted(el)) return;
-      // (From one hint straight to the next, no wait.)
-      show(el, performance.now() - shownAt < 400 && target.current !== null);
+      // Instant handoff when moving swiftly from one hinted control to its neighbour.
+      const quick = visible || performance.now() - hiddenAt < HANDOFF_MS;
+      show(el, quick);
     };
     const out = (e: PointerEvent) => {
       const el = target.current;
@@ -98,12 +121,15 @@ export function HintTip() {
       if (el && el.matches(':focus-visible') && !muted(el)) show(el, false);
     };
     const key = (e: KeyboardEvent) => e.key === 'Escape' && hide();
+    const sync = () => visible && place();
     document.addEventListener('pointerover', over);
     document.addEventListener('pointerout', out);
     document.addEventListener('pointerdown', hide);
     document.addEventListener('focusin', focus);
     document.addEventListener('focusout', hide);
     document.addEventListener('keydown', key);
+    window.addEventListener('resize', sync);
+    window.addEventListener('scroll', sync, true);
     window.addEventListener('blur', hide);
     return () => {
       hide();
@@ -113,13 +139,21 @@ export function HintTip() {
       document.removeEventListener('focusin', focus);
       document.removeEventListener('focusout', hide);
       document.removeEventListener('keydown', key);
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('scroll', sync, true);
       window.removeEventListener('blur', hide);
     };
   }, []);
+
+  // Measure and place synchronously before first paint so `tip-in` starts at real coordinates.
+  useLayoutEffect(() => {
+    if (tip && !tip.ready) placeRef.current();
+  }, [tip]);
+
   if (!tip) return null;
   // (Decorative: every hinted control already says the same in its accessible name or label.)
   return createPortal(
-    <div ref={bubble} className={`hint-tip${tip.below ? ' below' : ''}`} style={{ left: tip.x, top: tip.y }} aria-hidden>
+    <div ref={bubble} className={`hint-tip${tip.below ? ' below' : ''}`} style={{ left: tip.x, top: tip.y, visibility: tip.ready ? undefined : 'hidden' }} aria-hidden>
       {tip.text}
     </div>,
     document.body,

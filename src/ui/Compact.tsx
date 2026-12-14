@@ -5,7 +5,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { COSTS, RESOURCES, cardKinds, devCardsInGame, publicVictoryPoints, totalVictoryPoints, type GameState, type PlayerId, type Resource } from '../engine';
+import { COSTS, RESOURCES, cardKinds, devCardsInGame, handLimit, publicVictoryPoints, totalVictoryPoints, type GameState, type PlayerId, type Resource } from '../engine';
+import { bindHint } from '../game/bindings';
 import { useShallow } from 'zustand/react/shallow';
 import { useUI } from '../game/store';
 import { session } from '../app/session';
@@ -96,8 +97,8 @@ function PlayerChip({ state, id, me, open, thinking, onToggle }: { state: GameSt
   const active = state.currentPlayer === id && state.phase !== 'gameOver';
   const vp = id === me || state.phase === 'gameOver' ? totalVictoryPoints(state, id) : publicVictoryPoints(state, id);
   const awards = state.longestRoadHolder === id || state.largestArmyHolder === id;
-  // (Others' hands over seven are at risk on a seven: their count turns warm.)
-  const many = held > 7 && id !== me;
+  // (Others' hands over their wall-aware limit are at risk on a seven: their count turns warm.)
+  const many = held > handLimit(state, id) && id !== me;
   return (
     <div className="pchip-wrap" style={{ ['--pc' as string]: pal.ui }}>
       <button
@@ -317,6 +318,7 @@ export function CompactActions() {
   const placing = k === 'road' || k === 'settlement' || k === 'city' ? k : null;
   const locked = placing === 'road' && interaction.kind === 'road' && !!interaction.free;
   const myRoll = view.currentPlayer === me && view.phase === 'roll';
+  const binds = useUI((s) => s.settings.keys);
   // Nothing in the sheet can be built: the button goes quiet (it still opens, to say what each lacks).
   const none = !why.build && !!(why.road && why.settlement && why.city && why.dev) && extras.every((b) => b.block);
   const pick = (fn: () => void) => () => {
@@ -339,10 +341,10 @@ export function CompactActions() {
           >
             {/* (Each greyed tile says under it what it lacks, there where the finger is.) */}
             <div {...buildsRow(3 + (cardForSale(view) ? 1 : 0) + extras.length)}>
-              <BuildButton label="Road" hotkey="1" cost={COSTS.road} reason={why.road} note={buildNote('road')} on={false} onClick={pick(() => toggleBuild('road'))} icon={<Icon name="road" size={34} />} />
-              <BuildButton label="House" hotkey="2" cost={COSTS.settlement} reason={why.settlement} note={buildNote('settlement')} on={false} onClick={pick(() => toggleBuild('settlement'))} icon={<Icon name="settlement" size={34} />} />
-              <BuildButton label="Town" hotkey="3" cost={COSTS.city} reason={why.city} note={buildNote('city')} on={false} onClick={pick(() => toggleBuild('city'))} icon={<Icon name="city" size={34} />} />
-              {cardForSale(view) && <BuildButton label={cardForSale(view) === 'muster' ? 'Muster card' : 'Dev card'} hotkey="4" cost={COSTS.devCard} reason={why.dev} note={buildNote('dev')} on={false} onClick={pick(buyDevCard)} icon={<Icon name="devcard" size={34} />} />}
+              <BuildButton label="Road" hotkey={bindHint('road', binds)} cost={COSTS.road} reason={why.road} note={buildNote('road')} on={false} onClick={pick(() => toggleBuild('road'))} icon={<Icon name="road" size={34} />} />
+              <BuildButton label="House" hotkey={bindHint('house', binds)} cost={COSTS.settlement} reason={why.settlement} note={buildNote('settlement')} on={false} onClick={pick(() => toggleBuild('settlement'))} icon={<Icon name="settlement" size={34} />} />
+              <BuildButton label="Town" hotkey={bindHint('town', binds)} cost={COSTS.city} reason={why.city} note={buildNote('city')} on={false} onClick={pick(() => toggleBuild('city'))} icon={<Icon name="city" size={34} />} />
+              {cardForSale(view) && <BuildButton label={cardForSale(view) === 'muster' ? 'Muster card' : 'Dev card'} hotkey={bindHint('card', binds)} cost={COSTS.devCard} reason={why.dev} note={buildNote('dev')} on={false} onClick={pick(buyDevCard)} icon={<Icon name="devcard" size={34} />} />}
               {extras.map((b) => (
                 <ExtraBuildButton key={b.key} b={b} on={false} note onClick={pick(() => toggleExtraBuild(b.key))} />
               ))}

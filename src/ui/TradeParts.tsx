@@ -19,8 +19,8 @@ export interface DealItem {
   n: number;
 }
 
-/** A side of the deal, its things as chips that each give one back when tapped. */
-function Side({ label, tone, items, onTake, empty, active, onPick }: { label: string; tone: 'give' | 'get'; items: DealItem[]; onTake?: (id: string) => void; empty: ReactNode; active?: boolean; onPick?: () => void }) {
+/** A side of the deal, its things as chips that each give one back when tapped (Shift-click takes all back). */
+function Side({ label, tone, items, onTake, empty, active, onPick }: { label: string; tone: 'give' | 'get'; items: DealItem[]; onTake?: (id: string, all?: boolean) => void; empty: ReactNode; active?: boolean; onPick?: () => void }) {
   return (
     // (Where a side is chosen to fill, a tap anywhere on it chooses it; its label is the button that says so.)
     <div className={`deal-side ${tone}${onPick ? ' pickable' : ''}${active ? ' active' : ''}`} role="group" aria-label={label} onClick={onPick}>
@@ -42,7 +42,17 @@ function Side({ label, tone, items, onTake, empty, active, onPick }: { label: st
         ) : (
           items.map((it) =>
             onTake ? (
-              <button key={it.id} type="button" className="deal-chip" onClick={() => onTake(it.id)} aria-label={`${it.n} ${it.name}: take one back`}>
+              <button
+                key={it.id}
+                type="button"
+                className="deal-chip"
+                onClick={(e) => {
+                  // Taking a chip back must not bubble to the side container and switch the active Sea Glass palette.
+                  e.stopPropagation();
+                  onTake(it.id, e.shiftKey);
+                }}
+                aria-label={`${it.n} ${it.name}: take one back`}
+              >
                 <img src={asset(it.icon)} alt="" draggable={false} />
                 <b>{it.n}</b>
                 <span className="deal-x" aria-hidden>
@@ -66,7 +76,7 @@ function Side({ label, tone, items, onTake, empty, active, onPick }: { label: st
  * The deal: what you give, what you get, side by side. `onSwap` turns it round (the arrow between
  * the sides is its button); without it the arrow only reads left to right.
  */
-export function Deal({ give, get, giveLabel = 'You give', getLabel = 'You get', onTakeGive, onTakeGet, onSwap, giveEmpty, getEmpty, active, onPick }: { give: DealItem[]; get: DealItem[]; giveLabel?: string; getLabel?: string; onTakeGive?: (id: string) => void; onTakeGet?: (id: string) => void; onSwap?: () => void; giveEmpty: ReactNode; getEmpty: ReactNode; active?: 'give' | 'get'; onPick?: (side: 'give' | 'get') => void }) {
+export function Deal({ give, get, giveLabel = 'You give', getLabel = 'You get', onTakeGive, onTakeGet, onSwap, giveEmpty, getEmpty, active, onPick }: { give: DealItem[]; get: DealItem[]; giveLabel?: string; getLabel?: string; onTakeGive?: (id: string, all?: boolean) => void; onTakeGet?: (id: string, all?: boolean) => void; onSwap?: () => void; giveEmpty: ReactNode; getEmpty: ReactNode; active?: 'give' | 'get'; onPick?: (side: 'give' | 'get') => void }) {
   return (
     <div className="deal">
       <Side label={giveLabel} tone="give" items={give} onTake={onTakeGive} empty={giveEmpty} active={active === 'give'} onPick={onPick && (() => onPick('give'))} />
@@ -99,8 +109,8 @@ export interface TileSpec {
   off?: string | null;
 }
 
-/** Tiles of one size in one grid, under a heading saying what a tap does. */
-export function Palette({ label, tone, tiles, onTap }: { label: string; tone: 'give' | 'get'; tiles: TileSpec[]; onTap: (id: string) => void }) {
+/** Tiles of one size in one grid, under a heading saying what a tap does. Right-click decrements when `onAltTap` is supplied. */
+export function Palette({ label, tone, tiles, onTap, onAltTap }: { label: string; tone: 'give' | 'get'; tiles: TileSpec[]; onTap: (id: string, shift?: boolean) => void; onAltTap?: (id: string) => void }) {
   return (
     <div className="palette" role="group" aria-label={label}>
       <span className="palette-label">{label}</span>
@@ -113,7 +123,15 @@ export function Palette({ label, tone, tiles, onTap }: { label: string; tone: 'g
             aria-disabled={t.off ? true : undefined}
             aria-label={`${t.name}, ${t.sub}${t.badge ? `, ${t.badge}` : ''}${t.picked ? `, ${t.picked} in the deal` : ''}${t.off ? `. ${t.off}` : ''}`}
             title={t.off ?? undefined}
-            onClick={() => (t.off ? explain(t.off) : onTap(t.id))}
+            onClick={(e) => (t.off ? explain(t.off) : onTap(t.id, e.shiftKey))}
+            onContextMenu={
+              onAltTap
+                ? (e) => {
+                    e.preventDefault();
+                    onAltTap(t.id);
+                  }
+                : undefined
+            }
           >
             {t.badge && <span className={`tile-badge chip rate ${t.badgeClass ?? ''}`}>{t.badge}</span>}
             {!!t.picked && <span className="tile-n">{t.picked}</span>}
@@ -154,21 +172,31 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
     picked: get[r],
     off: give[r] > 0 ? `You're giving ${CARD_NAMES[r].toLowerCase()}` : get[r] >= 19 ? 'That’s all there are' : null,
   }));
-  const addGive = (r: string) => {
+  const addGive = (r: string, shift = false) => {
+    const k = r as Card;
+    const next = shift ? mine[k] : Math.min(mine[k], give[k] + 1);
+    if (next === give[k]) return;
     sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
-    onGive({ ...give, [r]: give[r as Card] + 1 });
+    onGive({ ...give, [k]: next });
   };
-  const addGet = (r: string) => {
+  const addGet = (r: string, shift = false) => {
+    const k = r as Card;
+    const next = Math.min(19, get[k] + (shift ? 2 : 1));
+    if (next === get[k]) return;
     sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
-    onGet({ ...get, [r]: get[r as Card] + 1 });
+    onGet({ ...get, [k]: next });
   };
-  const takeGive = (r: string) => {
+  const takeGive = (r: string, all = false) => {
+    const k = r as Card;
+    if (give[k] <= 0) return;
     sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
-    onGive(less(give, r));
+    onGive(all ? { ...give, [k]: 0 } : less(give, r));
   };
-  const takeGet = (r: string) => {
+  const takeGet = (r: string, all = false) => {
+    const k = r as Card;
+    if (get[k] <= 0) return;
     sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
-    onGet(less(get, r));
+    onGet(all ? { ...get, [k]: 0 } : less(get, r));
   };
   const swapSides = () => {
     sfx.play('cardLand', { volume: 0.58, rate: 1.0 });
@@ -196,7 +224,7 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
           active={side}
           onPick={pickSide}
         />
-        {side === 'give' ? <Palette label="Choose what you give" tone="give" onTap={addGive} tiles={giveTiles} /> : <Palette label="Choose what you want" tone="get" onTap={addGet} tiles={getTiles} />}
+        {side === 'give' ? <Palette label="Choose what you give" tone="give" onTap={addGive} onAltTap={(r) => takeGive(r)} tiles={giveTiles} /> : <Palette label="Choose what you want" tone="get" onTap={addGet} onAltTap={(r) => takeGet(r)} tiles={getTiles} />}
       </>
     );
   }
@@ -213,8 +241,8 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
         giveEmpty="Tap your cards below"
         getEmpty={open ? 'Any offer: leave it empty and they bid' : 'Tap what you want below'}
       />
-      <Palette label="Your cards · tap to give" tone="give" onTap={addGive} tiles={giveTiles} />
-      <Palette label="Ask for · tap to want" tone="get" onTap={addGet} tiles={getTiles} />
+      <Palette label="Your cards · tap to give" tone="give" onTap={addGive} onAltTap={(r) => takeGive(r)} tiles={giveTiles} />
+      <Palette label="Ask for · tap to want" tone="get" onTap={addGet} onAltTap={(r) => takeGet(r)} tiles={getTiles} />
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useUI } from '../game/store';
 import { CARDS, emptyCards, type GameState, type PlayerId, type CardCounts } from '../engine';
@@ -64,6 +64,28 @@ export function useChanged<T>(value: T): boolean {
   const changed = useRef(false);
   if (!changed.current && !Object.is(value, first.current)) changed.current = true;
   return changed.current;
+}
+
+/**
+ * Brief signed change badge (+N / −N) whenever a numeric counter moves after initial mount.
+ * Clears itself after `ms` so rapid harvests or builds pop smoothly without lingering clutter.
+ */
+export function useDelta(value: number, ms = 850): { delta: number; seq: number } | null {
+  const prev = useRef(value);
+  const seq = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [shown, setShown] = useState<{ delta: number; seq: number } | null>(null);
+  useEffect(() => {
+    const d = value - prev.current;
+    prev.current = value;
+    if (d === 0) return;
+    seq.current++;
+    setShown({ delta: d, seq: seq.current });
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setShown(null), ms);
+  }, [value, ms]);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  return shown;
 }
 
 /**

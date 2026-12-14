@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionOf, bind, dragJob, keyLabel, keysOf, sanitizeKeys, sanitizeMouse, DEFAULT_MOUSE } from '../src/game/bindings';
+import { actionOf, bind, bindHint, dragJob, keyLabel, keysOf, sanitizeKeys, sanitizeMouse, DEFAULT_MOUSE } from '../src/game/bindings';
 
 describe('key bindings', () => {
   it('answers to the usual keys until one is chosen', () => {
@@ -46,6 +46,12 @@ describe('key bindings', () => {
     expect(keyLabel('Numpad1')).toBe('Num 1');
     expect(keyLabel('Equal')).toBe('=');
     expect(keyLabel('')).toBe('None');
+  });
+
+  it('omits keycap hints for unbound actions', () => {
+    const b = bind({}, 'roll', 'KeyT');
+    expect(bindHint('roll', b)).toBe('T');
+    expect(bindHint('trade', b)).toBe('');
   });
 });
 

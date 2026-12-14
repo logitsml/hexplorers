@@ -367,13 +367,16 @@ function VoyageSummary({ settings: s }: { settings: RoomSettings }) {
 /** The room's code and the ways to pass it on (and, where the room lets anyone watch, the link to watch). */
 function Invite({ code, url, watchUrl, spectators, onQr }: { code: string; url: string; watchUrl: string | null; spectators: number; onQr: () => void }) {
   const [copied, setCopied] = useState<null | 'join' | 'watch'>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (copyTimer.current && clearTimeout(copyTimer.current)), []);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const copy = async (which: 'join' | 'watch', link: string) => {
     press();
     try {
       await navigator.clipboard.writeText(link);
       setCopied(which);
-      setTimeout(() => setCopied(null), 2000);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(null), 2000);
     } catch {
       // (No clipboard here: the link is selected to copy by hand.)
       window.prompt('Copy this link', link);
@@ -405,7 +408,7 @@ function Invite({ code, url, watchUrl, spectators, onQr }: { code: string; url: 
             Share invite
           </button>
         )}
-        <button className="btn ghost small invite-copy" onClick={() => void copy('join', url)} aria-live="polite">
+        <button className={`btn ghost small invite-copy${copied === 'join' ? ' copied' : ''}`} onClick={() => void copy('join', url)} aria-live="polite">
           <LineIcon name={copied === 'join' ? 'check' : 'copy'} size={16} />
           <Morph>{copied === 'join' ? 'Link copied' : canShare ? 'Copy link' : 'Copy invite link'}</Morph>
         </button>
@@ -414,7 +417,7 @@ function Invite({ code, url, watchUrl, spectators, onQr }: { code: string; url: 
         </button>
         {watchUrl && (
           <button
-            className="icon-btn tip invite-watch"
+            className={`icon-btn tip invite-watch${copied === 'watch' ? ' copied' : ''}`}
             data-tip={copied === 'watch' ? 'Watch link copied' : spectators > 0 ? `Copy the link to watch · ${spectators} watching` : 'Copy the link to watch'}
             aria-label={copied === 'watch' ? 'Watch link copied' : `Copy the link to watch${spectators > 0 ? `: ${spectators} watching` : ''}`}
             onClick={() => void copy('watch', watchUrl)}

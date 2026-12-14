@@ -8,7 +8,7 @@
 // The oil, coin and fish deals are the ones the rules list (legalActions), so nothing is offered
 // that the engine would refuse.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { cardKinds, tradeRatios, usesCoins, type Action, type Card } from '../engine';
 import { useUI } from '../game/store';
 import { session } from '../app/session';
@@ -77,6 +77,14 @@ export function SupplyTrade() {
   /** Cards paid at a rate for cards: the kinds taken may differ. */
   const mixes = (p: Pay | null) => !!p && p !== 'coin' && p !== 'fish' && p !== 'oil';
   const cap = give && get ? (mixes(give) && get !== 'coin' ? payCap(give) : pairCap(give, get)) : give ? payCap(give) : get ? takeCap(get) : 0;
+  // After executing a trade, clear a chosen payment that can no longer afford another deal and return to the give side.
+  const giveCap = give ? payCap(give) : 1;
+  useEffect(() => {
+    if (give && giveCap < 1) {
+      setGive(null);
+      setSide('give');
+    }
+  }, [give, giveCap]);
 
   /** What paying `p` hands over, `n` times; what taking `k` brings, `n` times. */
   const paid = (p: Pay, n: number) => (p === 'coin' ? 2 * n : p === 'fish' ? (fishPay ? fishPay.reduce((a, b) => a + b, 0) : 4) * n : p === 'oil' ? n : ratios[p] * n);
@@ -122,10 +130,11 @@ export function SupplyTrade() {
     if (!give && get && get !== k) return setGets({ [k]: 1 });
     setGets({ ...gets, [k]: have + 1 });
   };
-  const dropGet = (id: string) => {
-    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
+  const dropGet = (id: string, all = false) => {
     const k = id as Take;
-    const n = (gets[k] ?? 0) - 1;
+    if ((gets[k] ?? 0) <= 0) return;
+    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
+    const n = all ? 0 : (gets[k] ?? 0) - 1;
     const next = { ...gets };
     if (n > 0) next[k] = n;
     else delete next[k];
@@ -206,9 +215,9 @@ export function SupplyTrade() {
             onPick={(s) => (s !== side && sfx.play('click', { volume: 0.62 }), setSide(s))}
           />
           {side === 'give' ? (
-            <Palette label="Choose what you give" tone="give" tiles={payTiles} onTap={(k) => (pickGive(k as Pay), !get && setSide('get'))} />
+            <Palette label="Choose what you give" tone="give" tiles={payTiles} onTap={(k) => (pickGive(k as Pay), !get && setSide('get'))} onAltTap={(k) => give === k && dropGive()} />
           ) : (
-            <Palette label="Choose what you get" tone="get" tiles={takeTiles} onTap={(k) => pickGet(k as Take)} />
+            <Palette label="Choose what you get" tone="get" tiles={takeTiles} onTap={(k) => pickGet(k as Take)} onAltTap={(k) => dropGet(k)} />
           )}
         </>
       ) : (
@@ -224,8 +233,8 @@ export function SupplyTrade() {
             giveEmpty="Tap what you pay with"
             getEmpty="Tap what you take"
           />
-          <Palette label="Pay with · tap to add" tone="give" tiles={payTiles} onTap={(k) => pickGive(k as Pay)} />
-          <Palette label="Take from the supply" tone="get" tiles={takeTiles} onTap={(k) => pickGet(k as Take)} />
+          <Palette label="Pay with · tap to add" tone="give" tiles={payTiles} onTap={(k) => pickGive(k as Pay)} onAltTap={(k) => give === k && dropGive()} />
+          <Palette label="Take from the supply" tone="get" tiles={takeTiles} onTap={(k) => pickGet(k as Take)} onAltTap={(k) => dropGet(k)} />
         </>
       )}
       <div className="footer">

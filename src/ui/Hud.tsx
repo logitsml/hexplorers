@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { keyLabel, keysOf, type BindAction } from '../game/bindings';
+import { bindHint, type BindAction } from '../game/bindings';
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
 import { EASE_PROMPT, EXIT, SPRING_UI } from './motion';
 import { useShallow } from 'zustand/react/shallow';
@@ -8,6 +8,7 @@ import {
   RESOURCES,
   cardKinds,
   devCardsInGame,
+  handLimit,
   legalRoads,
   playableDevCards,
   expectedIncome,
@@ -25,12 +26,13 @@ import {
 } from '../engine';
 import { useUI } from '../game/store';
 import { session } from '../app/session';
+import { resetCurrentView } from '../app/viewMode';
 import { PLAYER_PALETTE } from '../render/board/pieces';
 import { DEV_NAMES, DEV_TEXT, CARD_ICON, CARD_NAMES, CARD_TINT, asset } from '../game/names';
 import { tokensOf, type TokenHolding } from '../game/holdings';
 import { DevCard, Icon, ResourceCard } from './Cards';
 import { Morph } from './Morph';
-import { total, useBank, useChanged, useHand, useSeats } from './hooks';
+import { total, useBank, useChanged, useDelta, useHand, useSeats } from './hooks';
 import { sfx } from '../audio/sfx';
 import { availability, buyDevCard, cancelPlacement, cardForSale, endTurn, openModal, rollDice, toggleBuild, toggleExtraBuild, tradeFromHand, undoLast } from '../game/commands';
 import { EXTRA_HOTKEYS, extraBuilds, type ExtraBuild } from '../game/builds';
@@ -115,12 +117,30 @@ export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, 
   const active = state.currentPlayer === id && state.phase !== 'gameOver';
   // Hidden Victory Point cards are revealed to everyone once the game is over.
   const vp = id === me || state.phase === 'gameOver' ? totalVictoryPoints(state, id) : publicVictoryPoints(state, id);
-  const vpChanged = useChanged(vp);
+  const vpDelta = useDelta(vp, 950);
   const hidden = id === me ? totalVictoryPoints(state, id) - publicVictoryPoints(state, id) : 0;
   const avatarIdx = session.avatars[id] ?? -1;
   const held = total(hand);
-  // How many cards a player holds is public (which they are isn't); more than seven risk a discard.
-  const many = held > 7 && id !== me;
+  // How many cards a player holds is public (which they are isn't); exceeding their wall-aware limit risks a discard.
+  const limit = handLimit(state, id);
+  const many = held > limit && id !== me;
+  // Race tooltips for Longest Route (5+) and Biggest Army (3+).
+  const routeLeader = state.longestRoadHolder !== null ? state.players[state.longestRoadHolder] : null;
+  const routeNeed = routeLeader ? routeLeader.longestRoad + 1 : 5;
+  const routeTip =
+    state.longestRoadHolder === id
+      ? `Longest Route holder (${p.longestRoad} roads · +2 VP)`
+      : routeLeader
+        ? `Longest continuous route · needs ${routeNeed} to take Longest Route from ${routeLeader.name}`
+        : 'Longest continuous route · 5+ claims Longest Route (+2 VP)';
+  const armyLeader = state.largestArmyHolder !== null ? state.players[state.largestArmyHolder] : null;
+  const armyNeed = armyLeader ? armyLeader.playedKnights + 1 : 3;
+  const armyTip =
+    state.largestArmyHolder === id
+      ? `Biggest Army holder (${p.playedKnights} knights · +2 VP)`
+      : armyLeader
+        ? `Knights played · needs ${armyNeed} to take Biggest Army from ${armyLeader.name}`
+        : 'Knights played · 3+ claims Biggest Army (+2 VP)';
   // What the expansions count, for every seat (it's all public): coins, fish, prisoners, defence,
   // and the tiles that move the winning line. With no development cards, their stat gives way to
   // the guilds' ventures held, or goes.
@@ -157,14 +177,19 @@ export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, 
       </div>
       <div className="vp tip" data-tip={vpTip} tabIndex={anchor ? 0 : undefined} role="img" aria-label={`${vp} victory points: ${vpParts}`}>
         <span className="vp-num">
-          {vpChanged && <motion.span key={vp} className="vp-flash" initial={{ opacity: 0.9, scale: 0.6 }} animate={{ opacity: 0, scale: 1.6 }} transition={{ duration: 0.8 }} aria-hidden />}
+          {vpDelta && vpDelta.delta > 0 && <motion.span key={`f${vpDelta.seq}`} className="vp-flash" initial={{ opacity: 0.9, scale: 0.6 }} animate={{ opacity: 0, scale: 1.6 }} transition={{ duration: 0.8 }} aria-hidden />}
+          {vpDelta && (
+            <motion.span key={`d${vpDelta.seq}`} className={`delta-pop${vpDelta.delta > 0 ? ' up' : ' down'}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: [0, 1, 1, 0], y: [4, -10, -12, -16] }} transition={{ duration: 0.9, times: [0, 0.2, 0.72, 1] }} aria-hidden>
+              {vpDelta.delta > 0 ? `+${vpDelta.delta}` : `−${Math.abs(vpDelta.delta)}`}
+            </motion.span>
+          )}
           <Morph>{vp}</Morph>
         </span>
         <small>VP</small>
       </div>
       <div className="pstats">
-        <span className={`stat tip${many ? ' many' : ''}`} data-tip={many ? 'Resource cards: more than 7, so a seven costs them half' : 'Resource cards'}>
-          <Icon name="cards" size={18} label={many ? 'Resource cards, more than 7' : 'Resource cards'} /> <Morph>{held}</Morph>
+        <span className={`stat tip${many ? ' many' : ''}`} data-tip={many ? `Resource cards: over ${limit}, so a seven costs them half` : limit > 7 ? `Resource cards (town walls raise safe limit to ${limit})` : 'Resource cards'}>
+          <Icon name="cards" size={18} label={many ? `Resource cards, over ${limit}` : 'Resource cards'} /> <Morph>{held}</Morph>
         </span>
         {devs && (
           <span className="stat tip" data-tip="Development cards">
@@ -178,12 +203,12 @@ export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, 
         )}
         {/* Knights and routes only once there is something to count. */}
         {p.playedKnights > 0 && (
-          <span className="stat tip" data-tip="Knights played">
+          <span className="stat tip" data-tip={armyTip}>
             <Icon name="knight" size={18} label="Knights played" /> <Morph>{p.playedKnights}</Morph>
           </span>
         )}
         {p.longestRoad > 1 && (
-          <span className="stat tip" data-tip="Longest continuous route">
+          <span className="stat tip" data-tip={routeTip}>
             <Icon name="route" size={18} label="Longest route" /> <Morph>{p.longestRoad}</Morph>
           </span>
         )}
@@ -197,21 +222,23 @@ export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, 
       <SeatOnline player={id} anchor={anchor} />
       {awards && (
         <div className="pawards">
-          {state.longestRoadHolder === id && (
-            <span className="badge-award tip" data-tip="Longest Route: +2 victory points">
-              <Icon name="route" size={14} /> Route +2
-            </span>
-          )}
-          {state.largestArmyHolder === id && (
-            <span className="badge-award tip" data-tip="Biggest Army: +2 victory points">
-              <Icon name="knight" size={14} /> Army +2
-            </span>
-          )}
-          {marks.map((m) => (
-            <span key={m.key} className={`badge-award mark ${m.tone} tip`} data-tip={m.label} role="img" aria-label={m.label}>
-              <img src={asset(m.icon)} alt="" draggable={false} /> {m.text}
-            </span>
-          ))}
+          <AnimatePresence initial={false}>
+            {state.longestRoadHolder === id && (
+              <motion.span key="route" className="badge-award tip" data-tip="Longest Route: +2 victory points" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1, transition: SPRING_UI }} exit={{ opacity: 0, scale: 0.85, transition: EXIT }}>
+                <Icon name="route" size={14} /> Route +2
+              </motion.span>
+            )}
+            {state.largestArmyHolder === id && (
+              <motion.span key="army" className="badge-award tip" data-tip="Biggest Army: +2 victory points" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1, transition: SPRING_UI }} exit={{ opacity: 0, scale: 0.85, transition: EXIT }}>
+                <Icon name="knight" size={14} /> Army +2
+              </motion.span>
+            )}
+            {marks.map((m) => (
+              <motion.span key={m.key} className={`badge-award mark ${m.tone} tip`} data-tip={m.label} role="img" aria-label={m.label} initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1, transition: SPRING_UI }} exit={{ opacity: 0, scale: 0.85, transition: EXIT }}>
+                <img src={asset(m.icon)} alt="" draggable={false} /> {m.text}
+              </motion.span>
+            ))}
+          </AnimatePresence>
         </div>
       )}
       {!anchor && (
@@ -385,13 +412,13 @@ export function TopRight() {
   );
 }
 
-/** Flies the camera home; dim while the view is already there, lit once it has wandered. */
+/** Fits the 2D flat map or flies the 3D camera home; dim at home, lit once wandered. */
 export function ResetViewButton() {
   const off = useUI((s) => s.cameraOffHome);
   const binds = useUI((s) => s.settings.keys);
-  const key = keyLabel(keysOf('home', binds)[0] ?? '');
+  const key = bindHint('home', binds);
   return (
-    <button className={`icon-btn tip reset-view${off ? ' away' : ''}`} data-tip={key ? `Reset view (${key})` : 'Reset view'} onClick={() => session.world?.rig.reset()} aria-label="Reset view">
+    <button className={`icon-btn tip reset-view${off ? ' away' : ''}`} data-tip={key ? `Reset view (${key})` : 'Reset view'} onClick={() => (sfx.play('click', { volume: 0.6 }), resetCurrentView())} aria-label="Reset view">
       <Filled name="focus">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <circle cx="12" cy="12" r="7" />
@@ -406,7 +433,7 @@ export function ResetViewButton() {
 function MuteButton() {
   const muted = useUI((s) => s.muted);
   const binds = useUI((s) => s.settings.keys);
-  const key = keyLabel(keysOf('mute', binds)[0] ?? '');
+  const key = bindHint('mute', binds);
   return (
     <button className="icon-btn tip" data-tip={key ? `${muted ? 'Sound off' : 'Sound on'} (${key})` : muted ? 'Sound off' : 'Sound on'} onClick={() => setMuted(!muted)} aria-label="Mute" aria-pressed={muted}>
       <Filled name={muted ? 'muted' : 'sound'}>
@@ -800,6 +827,8 @@ export function HandArea() {
   const view = useUI((s) => s.view);
   const me = useUI((s) => s.me);
   const busy = useUI((s) => s.busy);
+  const hoveredCost = useUI((s) => s.hoveredCost);
+  const interaction = useUI((s) => s.interaction);
   const hand = useHand(me);
   const fitRef = useHandFit();
   // (Watching online there's no hand of yours: the seat drawn is only known by its size.)
@@ -810,18 +839,31 @@ export function HandArea() {
   const groups = devGroups(view, me, busy);
   // On your turn a card in hand opens a trade with it put up (oil can't be traded).
   const trading = !!availability()?.main;
+  const held = total(hand);
+  const limit = handLimit(view, me);
+  const overLimit = held > limit;
+  // Cross-highlight cards needed by the hovered build button (or active paid placement mode).
+  const activeCost =
+    hoveredCost ??
+    (interaction.kind === 'road' && !interaction.free
+      ? COSTS.road
+      : interaction.kind === 'settlement'
+        ? COSTS.settlement
+        : interaction.kind === 'city'
+          ? COSTS.city
+          : null);
   // Slots only move when a stack appears or empties.
   const slotKey = groups.map((g) => g.type).join();
   return (
     <div className="hand-wrap" ref={fitRef} data-hud-obstacle="hand">
       {/* Slides aside when the development cards' panel appears or goes. */}
-      <motion.div className={`hand parchment${total(hand) === 0 ? ' all-empty' : ''}`} data-anchor="hand" layout="position" layoutDependency={groups.length > 0} transition={{ type: 'spring', duration: 0.4, bounce: 0 }}>
-        <div className="section-label">
-          Your hand · <Morph>{total(hand)}</Morph>
+      <motion.div className={`hand parchment${held === 0 ? ' all-empty' : ''}`} data-anchor="hand" layout="position" layoutDependency={groups.length > 0} transition={{ type: 'spring', duration: 0.4, bounce: 0 }}>
+        <div className={`section-label${overLimit ? ' over-limit tip' : ''}`} data-tip={overLimit ? `Over your ${limit}-card limit: a seven discards half` : undefined}>
+          Your hand · <Morph>{held}</Morph>
         </div>
         {/* Every kind in play: commodities and oil sit after the resources (an empty one is a slim slot). */}
         {cardKinds(view).map((r) => (
-          <HandStack key={r} r={r} n={hand[r]} trade={trading && r !== 'oil' && hand[r] > 0} />
+          <HandStack key={r} r={r} n={hand[r]} trade={trading && r !== 'oil' && hand[r] > 0} need={activeCost?.[r] ?? 0} />
         ))}
         {/* Then the expansions' tokens, spent like cards (game/holdings.ts), past a divider. */}
         {tokens.length > 0 && <span className="hand-divider" aria-hidden />}
@@ -877,10 +919,12 @@ function DevSlotButton({ g, view, me, busy, slotKey }: { g: ReturnType<typeof de
 }
 
 /** (Memoised, as is a supply stack: a new state redraws only the stacks whose count changed.) */
-const HandStack = memo(function HandStack({ r, n, trade }: { r: Card; n: number; trade: boolean }) {
+const HandStack = memo(function HandStack({ r, n, trade, need = 0 }: { r: Card; n: number; trade: boolean; need?: number }) {
   const nChanged = useChanged(n);
+  const delta = useDelta(n, 850);
   const layers = Math.min(n, 5);
   const place = (i: number) => ({ x: i * 3, y: -i * 3, rotate: (i - (layers - 1) / 2) * 1.6 });
+  const costState = need > 0 ? (n >= need ? ' paying' : ' short') : '';
   // (On your turn, a real <button> opens a trade with one of these put up.)
   const content = (
     <>
@@ -902,6 +946,11 @@ const HandStack = memo(function HandStack({ r, n, trade }: { r: Card; n: number;
           </motion.div>
         ))}
       </AnimatePresence>
+      {delta && (
+        <motion.span key={`hd${delta.seq}`} className={`delta-pop stack-delta${delta.delta > 0 ? ' up' : ' down'}`} initial={{ opacity: 0, y: 2 }} animate={{ opacity: [0, 1, 1, 0], y: [2, -12, -14, -18] }} transition={{ duration: 0.85, times: [0, 0.2, 0.72, 1] }} aria-hidden>
+          {delta.delta > 0 ? `+${delta.delta}` : `−${Math.abs(delta.delta)}`}
+        </motion.span>
+      )}
       {n > 0 && (
         <div className="count" aria-hidden>
           {nChanged && <motion.span key={n} className="count-ring" initial={{ opacity: 0.8, scale: 0.8 }} animate={{ opacity: 0, scale: 1.7 }} transition={{ duration: 0.6 }} aria-hidden />}
@@ -912,13 +961,13 @@ const HandStack = memo(function HandStack({ r, n, trade }: { r: Card; n: number;
   );
   if (trade) {
     return (
-      <button type="button" className={`stack tip ${n === 0 ? 'empty' : ''} tradeable`} data-anchor={`hand-${r}`} data-tip={`${CARD_NAMES[r]} · click to trade`} aria-label={`${CARD_NAMES[r]}: ${n}. Trade it`} onClick={() => tradeFromHand(r)} style={{ ['--tint' as string]: CARD_TINT[r] }}>
+      <button type="button" className={`stack tip ${n === 0 ? 'empty' : ''} tradeable${costState}`} data-anchor={`hand-${r}`} data-tip={`${CARD_NAMES[r]} · click to trade`} aria-label={`${CARD_NAMES[r]}: ${n}. Trade it`} onClick={() => tradeFromHand(r)} style={{ ['--tint' as string]: CARD_TINT[r] }}>
         {content}
       </button>
     );
   }
   return (
-    <div className={`stack tip ${n === 0 ? 'empty' : ''}`} data-anchor={`hand-${r}`} data-tip={CARD_NAMES[r]} role="img" aria-label={`${CARD_NAMES[r]}: ${n}`} style={{ ['--tint' as string]: CARD_TINT[r] }}>
+    <div className={`stack tip ${n === 0 ? 'empty' : ''}${costState}`} data-anchor={`hand-${r}`} data-tip={CARD_NAMES[r]} role="img" aria-label={`${CARD_NAMES[r]}: ${n}`} style={{ ['--tint' as string]: CARD_TINT[r] }}>
       {content}
     </div>
   );
@@ -1041,9 +1090,10 @@ export function useReasons() {
  */
 export function ReasonButton({ reason, onClick, className, children, title, ...rest }: { reason: string | null; onClick: () => void; className: string; children: React.ReactNode; title?: string } & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'className' | 'title' | 'disabled'>) {
   const id = useId();
+  const tip = reason ?? title;
   return (
     <>
-      <button {...rest} type="button" className={className} aria-disabled={reason ? true : undefined} aria-describedby={reason ? id : undefined} title={reason ?? title} onClick={() => (reason ? explain(reason) : onClick())}>
+      <button {...rest} type="button" className={tip ? `${className} tip` : className} data-tip={tip} aria-disabled={reason ? true : undefined} aria-describedby={reason ? id : undefined} onClick={() => (reason ? explain(reason) : onClick())}>
         {children}
       </button>
       {reason && (
@@ -1078,7 +1128,7 @@ function Actions() {
   const free = interaction.kind === 'road' && !!interaction.free;
   const picking = interaction.kind === 'pick' ? interaction.label : null;
   // (The keys as the player has them: game/bindings.ts.)
-  const hk = (a: BindAction) => keyLabel(keysOf(a, binds)[0] ?? '');
+  const hk = (a: BindAction) => bindHint(a, binds);
   const rollKey = hk('roll'), tradeKey = hk('trade'), supplyKey = hk('supply'), endKey = hk('endTurn');
   return (
     <div className="actions parchment">
@@ -1109,7 +1159,7 @@ function Actions() {
       )}
       <div className={`end-row${info.undo ? ' with-undo' : ''}${glass ? ' with-trade' : ''}`}>
         {info.undo && (
-          <button className="btn ghost undo-btn" onClick={undoLast} title="Undo: take back your last move (Ctrl+Z)" aria-label="Undo">
+          <button className="btn ghost undo-btn tip" onClick={undoLast} data-tip="Undo: take back your last move (Ctrl+Z)" aria-label="Undo">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M9 14 4 9l5-5" />
               <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
@@ -1157,18 +1207,41 @@ const FREE_ROADS = 'Place your free roads first';
  * `note` is the reason in a few words under it, where there's room (the phone's Build sheet).
  */
 export function BuildButton({ label, hotkey, cost, reason, on, onClick, icon, note }: { label: string; hotkey: string; cost: CardCounts; reason: string | null; on: boolean; onClick: () => void; icon: React.ReactNode; note?: string | null }) {
+  const me = useUI((s) => s.me);
+  const hand = useHand(me);
+  const myTurn = useUI((s) => !!s.view && s.view.currentPlayer === s.me && s.view.phase === 'main');
   const blocked = on && reason !== FREE_ROADS ? null : reason;
   const keyHint = hotkey ? ` (${hotkey})` : '';
   const title = blocked ? `${label}: ${blocked}` : `${label}${keyHint}${on ? ' — click again or press Esc to cancel' : ''}`;
+  const hoverOn = () => useUI.getState().set({ hoveredCost: cost });
+  const hoverOff = () => {
+    if (useUI.getState().hoveredCost === cost) useUI.getState().set({ hoveredCost: null });
+  };
+  useEffect(() => () => hoverOff(), [cost]);
   return (
-    <ReasonButton className={`build-btn ${on ? 'on' : ''}`} reason={blocked} onClick={onClick} title={title} aria-pressed={on} aria-label={`${label}${on ? ', placing' : ''}. Costs ${describeCards(cost)}`}>
+    <ReasonButton
+      className={`build-btn ${on ? 'on' : ''}`}
+      reason={blocked}
+      onClick={onClick}
+      title={title}
+      aria-pressed={on}
+      aria-label={`${label}${on ? ', placing' : ''}. Costs ${describeCards(cost)}`}
+      onPointerEnter={hoverOn}
+      onPointerLeave={hoverOff}
+      onFocus={hoverOn}
+      onBlur={hoverOff}
+    >
       <span className="ico">
         {icon}
         {hotkey && <kbd className="hk">{hotkey}</kbd>}
       </span>
       <span className="lbl">{label}</span>
       <span className="cost">
-        {CARDS.flatMap((r) => Array.from({ length: cost[r] }, (_, i) => <img key={`${r}${i}`} src={asset(CARD_ICON[r])} alt={CARD_NAMES[r]} />))}
+        {CARDS.flatMap((r) =>
+          Array.from({ length: cost[r] }, (_, i) => (
+            <img key={`${r}${i}`} className={myTurn && hand[r] < i + 1 ? 'short' : undefined} src={asset(CARD_ICON[r])} alt={CARD_NAMES[r]} />
+          )),
+        )}
       </span>
       {/* (Heard in full from the reason the button is described by.) */}
       {blocked && note && (
@@ -1186,6 +1259,8 @@ export function BuildButton({ label, hotkey, cost, reason, on, onClick, icon, no
  */
 export function PausedPill() {
   const paused = useUI((s) => s.paused);
+  const binds = useUI((s) => s.settings.keys);
+  const pauseKey = bindHint('pause', binds);
   const touch = useCompact();
   return (
     <AnimatePresence>
@@ -1194,7 +1269,7 @@ export function PausedPill() {
           <span>Paused</span>
           <button type="button" className="btn gold small" onClick={() => (sfx.play('click'), session.setPaused(false))}>
             <PlayGlyph size={16} />
-            Carry on{!touch && <kbd>P</kbd>}
+            Carry on{!touch && pauseKey && <kbd>{pauseKey}</kbd>}
           </button>
         </motion.div>
       )}

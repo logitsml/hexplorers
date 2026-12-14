@@ -2,7 +2,7 @@
 
 import { useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_SETTINGS, useUI, type Settings } from '../game/store';
-import { keyLabel, keysOf } from '../game/bindings';
+import { bindHint } from '../game/bindings';
 import { RESOURCES, type Resource } from '../engine/types';
 import { CARD_NAMES } from '../game/names';
 import { session } from '../app/session';
@@ -285,7 +285,7 @@ export function SettingsModal() {
             {/* (Named by what it says, which says what pressing does: a fixed name, "Mute all
                 sound", would be read out while the button says "Turn it on".) */}
             {(() => {
-              const muteKey = keyLabel(keysOf('mute', settings.keys)[0] ?? '');
+              const muteKey = bindHint('mute', settings.keys);
               return (
                 <button type="button" className={`mute-btn${muted ? ' on' : ''}`} aria-keyshortcuts={muteKey || undefined} onClick={() => setMuted(!muted)}>
                   <LineIcon name={muted ? 'muted' : 'sound'} size={22} />

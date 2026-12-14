@@ -231,6 +231,10 @@ export interface UIStore {
   flatLayout: null | { cx: number; cy: number; k: number; wx: number; wz: number; w: number; h: number; free: FlatRect; safe: FlatRect };
   /** The board spot being previewed (hovered, chosen with the keys, or tapped once). */
   boardFocus: null | { kind: 'vertex' | 'edge' | 'hex'; id: number };
+  /** Build cost currently hovered or focused in the build bar, for hand cost/shortfall cross-highlighting. */
+  hoveredCost: CardCounts | null;
+  /** Temporary highlighted board spots from an expansion proposal hover (shown in both 3D and 2D). */
+  previewSpot: null | { kind: 'vertex' | 'edge' | 'hex'; ids: number[] };
   /**
    * The pieces as presented so far, ahead of `view` (which waits for the whole move): the flat
    * map shows each piece as it is placed, with its sound. Null when `view` is up to date.
@@ -417,6 +421,8 @@ export const useUI = create<UIStore>((set, get) => ({
   flatPhase: null,
   flatLayout: null,
   boardFocus: null,
+  hoveredCost: null,
+  previewSpot: null,
   mapPieces: null,
   hurry: false,
   introSkip: false,

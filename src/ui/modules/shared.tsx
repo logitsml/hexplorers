@@ -92,6 +92,7 @@ export function pickTarget(actions: Action[]): SpotKind | null {
 
 /** Light up spots on the board for a moment (a proposal hovered), or put back the pick's own. */
 export function previewSpots(kind: SpotKind | null, ids: number[] = []) {
+  useUI.getState().set({ previewSpot: kind && ids.length ? { kind, ids } : null });
   if (kind) session.view?.showMarkers(kind, ids);
   else session.presenter?.syncMarkers();
 }

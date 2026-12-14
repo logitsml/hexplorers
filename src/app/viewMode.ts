@@ -178,7 +178,7 @@ async function change(to: ViewMode, quick: boolean, still: () => boolean, w: Non
     const pose = flatPose(fit);
     // The map is mounted at a hair's opacity (laid out and painted) while the camera rises, so it
     // is ready to fade in on arrival.
-    store.set({ viewMode: '2d', flatLayout: layoutOf(pose, fit), boardFocus: null, flatPhase: store.flatPhase === 'shown' ? 'shown' : 'pre' });
+    store.set({ viewMode: '2d', flatLayout: layoutOf(pose, fit), boardFocus: null, cameraOffHome: !sameCam(cam, FIT_CAM), flatPhase: store.flatPhase === 'shown' ? 'shown' : 'pre' });
     if (quick) {
       // (A dissolve with no flight: the map comes up over the island as it is, and the camera moves under it.)
       await frames(2);
@@ -357,6 +357,8 @@ export function previewFlat(next: FlatCam) {
   if (!v || !fit) return;
   stopGlide();
   live = clampCam(next, fit.box);
+  const off = !sameCam(live, FIT_CAM);
+  if (useUI.getState().cameraOffHome !== off) useUI.getState().set({ cameraOffHome: off });
   wear(sameCam(live, cam) ? null : between(cam, live, v.centre, v.k0));
 }
 
@@ -391,7 +393,7 @@ export function settleFlat() {
   cam = next;
   const pose = flatPose(fit);
   w.rig.jumpTo(pose);
-  flushSync(() => useUI.getState().set({ flatLayout: layoutOf(pose, fit) }));
+  flushSync(() => useUI.getState().set({ flatLayout: layoutOf(pose, fit), cameraOffHome: !sameCam(cam, FIT_CAM) }));
   stopGlide();
   wear(null);
 }
@@ -441,6 +443,12 @@ export function panFlatBy(dx: number, dy: number) {
 
 /** Back to the whole board (a double tap). */
 export const fitFlat = () => glideFlat(FIT_CAM);
+
+/** Reset whichever board view is currently active: fits the 2D flat map or flies the 3D camera home. */
+export function resetCurrentView() {
+  if (useUI.getState().viewMode === '2d') fitFlat();
+  else session.world?.rig.reset();
+}
 
 // On the title, the view re-fits its lift above the menu (a phone turned).
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;

@@ -7,7 +7,7 @@
 
 import { useUI } from '../game/store';
 import { session } from './session';
-import { toggleView, zoomFlatBy, panFlatBy, fitFlat } from './viewMode';
+import { toggleView, zoomFlatBy, panFlatBy, fitFlat, resetCurrentView } from './viewMode';
 import { availability, buyDevCard, cancelPlacement, endTurn, openModal, rollDice, toggleBuild, toggleExtraBuild, undoLast } from '../game/commands';
 import { sfx } from '../audio/sfx';
 import { EXTRA_HOTKEYS, extraBuilds } from '../game/builds';
@@ -59,6 +59,12 @@ export function installShortcuts(): () => void {
     }
     if (key === '.') {
       store.set({ hurry: true });
+      return;
+    }
+    if (store.replay && !store.modal && (act === 'pause' || (key === ' ' && !focusedControl(el)))) {
+      e.preventDefault();
+      sfx.play('click', { volume: 0.65 });
+      session.replayControls.toggle();
       return;
     }
     if (act === 'pause' && !store.modal && !session.presenter?.spectating) {
@@ -119,6 +125,24 @@ export function installShortcuts(): () => void {
         return;
       case 'flat':
         toggleView();
+        return;
+      case 'home':
+        if (store.viewMode === '2d') {
+          e.preventDefault();
+          resetCurrentView();
+        }
+        return;
+      case 'panLeft':
+        if (store.viewMode === '2d') panFlatBy(-1, 0);
+        return;
+      case 'panRight':
+        if (store.viewMode === '2d') panFlatBy(1, 0);
+        return;
+      case 'panUp':
+        if (store.viewMode === '2d') panFlatBy(0, -1);
+        return;
+      case 'panDown':
+        if (store.viewMode === '2d') panFlatBy(0, 1);
         return;
       // (On the flat map, + and - zoom it; on the island the camera zooms while they're held.)
       case 'zoomIn':

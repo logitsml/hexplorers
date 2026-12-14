@@ -55,7 +55,7 @@ export function toggleBuild(kind: BuildKind) {
   sfx.play('click');
   const spots = kind === 'road' ? legalRoads(view, me) : kind === 'settlement' ? legalSettlements(view, me) : legalCities(view, me);
   // (The status line gives way to what to tap, which the dock or the actions say.)
-  store.set({ interaction: { kind, spots }, hint: store.hint === MAIN_HINT ? '' : store.hint });
+  store.set({ interaction: { kind, spots }, hoveredCost: null, hint: store.hint === MAIN_HINT ? '' : store.hint });
   session.presenter?.syncMarkers();
 }
 
@@ -107,7 +107,7 @@ export function toggleExtraBuild(key: ExtraBuildKey) {
   if (!b.actions.length || store.busy) return;
   sfx.play('click');
   const spots = [...new Set(b.actions.map((a) => spotOf(a, b.target)).filter((v) => v >= 0))];
-  store.set({ interaction: { kind: 'pick', target: b.target, spots, label: b.label, actions: b.actions }, choice: null, hint: b.hint });
+  store.set({ interaction: { kind: 'pick', target: b.target, spots, label: b.label, actions: b.actions }, choice: null, hoveredCost: null, hint: b.hint });
   session.presenter?.syncMarkers();
 }
 
@@ -126,15 +126,22 @@ export function inventionMove(picks: readonly Card[], oil: readonly OilInvention
 /** The move a Hoarder naming `kind` makes: the base card's, or naming oil, the engine's oil move (Oil). */
 export const monopolyMove = (kind: Card): Action => (kind === 'oil' ? { type: 'oil/monopoly' } : { type: 'playMonopoly', resource: kind as Resource });
 
-/** Leave an optional placement mode (never cancels mandatory ones like set-up or the robber). */
+/** Leave an optional placement mode or open expansion choice list (never cancels mandatory moves). */
 export function cancelPlacement(): boolean {
   const store = useUI.getState();
   const k = store.interaction.kind;
-  if (k !== 'road' && k !== 'settlement' && k !== 'city') return false;
-  if (k === 'road' && store.interaction.free) return false;
+  const hasChoice = store.choice !== null;
+  const baseOptional = (k === 'road' && !store.interaction.free) || k === 'settlement' || k === 'city';
+  const pickOptional = k === 'pick' && !!store.view && store.view.pending.length === 0 && (store.view.phase === 'main' || store.view.phase === 'roll');
+  if (!baseOptional && !pickOptional && !hasChoice) return false;
   // (Back in your turn with nothing to place, the status line says what's open again.)
-  const main = store.view?.phase === 'main' && store.view.currentPlayer === store.me && store.hint === '';
-  store.set({ interaction: { kind: 'idle' }, ...(main ? { hint: MAIN_HINT } : {}) });
+  const main = store.view?.phase === 'main' && store.view.currentPlayer === store.me && (store.hint === '' || pickOptional);
+  store.set({
+    ...(baseOptional || pickOptional ? { interaction: { kind: 'idle' } } : {}),
+    ...(hasChoice ? { choice: null } : {}),
+    hoveredCost: null,
+    ...(main ? { hint: MAIN_HINT } : {}),
+  });
   session.presenter?.syncMarkers();
   session.view?.showGhost(null);
   return true;

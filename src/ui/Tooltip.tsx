@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { session } from '../app/session';
 import { useUI } from '../game/store';
-import { RESOURCES, publicVictoryPoints, totalVictoryPoints, type GameState, type Resource } from '../engine';
+import { RESOURCES, publicVictoryPoints, totalCards, totalVictoryPoints, type GameState, type Resource } from '../engine';
+import { onRiverCorner } from '../engine/modules/rivers/queries';
 import { CARD_NAMES } from '../game/names';
 import { seenHex } from '../game/hexView';
 import type { HoverInfo } from '../app/input';
@@ -72,13 +73,15 @@ export function TileTooltip() {
           {here.map(({ player, settlements, cities }) => {
             const p = view.players[player];
             const vp = player === mySeat ? totalVictoryPoints(view, player) : publicVictoryPoints(view, player);
+            const cards = totalCards(p.hand);
             const pieces = [cities && `${cities} ${cities === 1 ? 'town' : 'towns'}`, settlements && `${settlements} house${settlements === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+            const stealNote = robbing && !robbed && player !== mySeat ? (cards === 0 ? 'empty hand' : `${cards} card${cards === 1 ? '' : 's'}`) : '';
             return (
               <div key={player} className="tt-player">
                 <SeatMark seat={player} color={PLAYER_PALETTE[p.color].ui} size={10} />
                 <span className="tt-name">{player === mySeat ? 'You' : p.name}</span>
                 <span className="tt-vp">{vp} VP</span>
-                <span className="tt-pieces">{pieces}</span>
+                <span className="tt-pieces">{stealNote ? `${pieces} · ${stealNote}` : pieces}</span>
               </div>
             );
           })}
@@ -145,18 +148,36 @@ function SpotInfo({ state, vertex, hover }: { state: GameState; vertex: number; 
   const v = state.board.vertices[vertex];
   const per: Partial<Record<Resource, number>> = {};
   let total = 0;
+  let bountyPips = 0;
+  let fishPips = 0;
+  let oilPips = 0;
   for (const h of v.hexes) {
-    const { resource: r, pips: p } = seenHex(state, h);
-    if (!r || p === 0) continue;
-    per[r] = (per[r] ?? 0) + p;
-    total += p;
+    const hex = state.board.hexes[h];
+    const seen = seenHex(state, h);
+    if (seen.hidden) continue;
+    if (seen.resource && seen.pips > 0) {
+      per[seen.resource] = (per[seen.resource] ?? 0) + seen.pips;
+      total += seen.pips;
+    } else if (hex.terrain === 'bounty' && seen.pips > 0) {
+      bountyPips += seen.pips;
+    } else if ((hex.terrain === 'lake' || (hex.terrain === 'sea' && !!state.ext.fisheries)) && seen.pips > 0) {
+      fishPips += seen.pips;
+    }
+    if (hex.well && seen.pips > 0) oilPips += seen.pips;
   }
+  const hasRiver = !!state.ext.rivers && onRiverCorner(state, vertex);
+  const specials = [
+    bountyPips > 0 && `Bounty field (${bountyPips} dots)`,
+    fishPips > 0 && `Fishing ground (${fishPips} dots)`,
+    oilPips > 0 && `Oil well (${oilPips} dots)`,
+    hasRiver && 'River (+1 coin)',
+  ].filter((x): x is string => !!x);
   const port = v.port;
   return (
-    <Floating hover={hover} contentKey={`spot:${vertex}:${total}:${port ?? ''}`}>
+    <Floating hover={hover} contentKey={`spot:${vertex}:${total}:${bountyPips}:${fishPips}:${oilPips}:${hasRiver ? 1 : 0}:${port ?? ''}`}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline' }}>
         <b className="title-font">This spot</b>
-        <span style={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{total} dots</span>
+        <span style={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{total + bountyPips} dots</span>
       </div>
       <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
         {RESOURCES.filter((r) => per[r]).map((r) => (
@@ -169,18 +190,19 @@ function SpotInfo({ state, vertex, hover }: { state: GameState; vertex: number; 
             <span className="sr-only">{per[r]} dots</span>
           </span>
         ))}
-        {total === 0 && <span style={{ color: 'var(--ink-soft)' }}>No production</span>}
+        {total === 0 && specials.length === 0 && <span style={{ color: 'var(--ink-soft)' }}>No production</span>}
       </div>
-      {total > 0 && (
+      {specials.length > 0 && <div style={{ marginTop: 4, color: 'var(--ink-soft)' }}>{specials.join(' · ')}</div>}
+      {total + bountyPips > 0 && (
         // (What dots mean: the more of them, the more often the dice pay this spot.)
-        <div style={{ marginTop: 4, color: 'var(--ink-soft)' }}>{total >= 9 ? 'Pays often' : total >= 5 ? 'Pays fairly often' : 'Pays rarely'}: more dots, more rolls</div>
+        <div style={{ marginTop: 4, color: 'var(--ink-soft)' }}>{total + bountyPips >= 9 ? 'Pays often' : total + bountyPips >= 5 ? 'Pays fairly often' : 'Pays rarely'}: more dots, more rolls</div>
       )}
       {port && (
         <div style={{ marginTop: 4, color: 'var(--ink-soft)' }}>
           Harbour: {port === 'any' ? '3:1 any resource' : `2:1 ${CARD_NAMES[port]}`}
         </div>
       )}
-      <div className="tt-foot">≈ {(total / 36).toFixed(2)} cards per roll</div>
+      <div className="tt-foot">≈ {((total + bountyPips) / 36).toFixed(2)} cards per roll</div>
     </Floating>
   );
 }

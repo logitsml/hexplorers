@@ -758,7 +758,74 @@
   background: var(--glass-well);
   box-shadow: 0 1px 3px var(--glass-shadow-near);
 }
+/* Restore 2:1 (kelp) and 3:1 (dusk amber) harbour ratio cues inside Sea Glass supply trade tiles. */
+:root[data-look='glass'] .tile-badge.r2 {
+  background: var(--glass-get);
+  color: var(--glass-get-text);
+  box-shadow: inset 0 0 0 1px var(--glass-get-strong), 0 1px 3px var(--glass-shadow-near);
+}
+:root[data-look='glass'] .tile-badge.r3 {
+  background: var(--glass-give);
+  color: var(--glass-give-text);
+  box-shadow: inset 0 0 0 1px var(--glass-give-strong), 0 1px 3px var(--glass-shadow-near);
+}
 :root[data-look='glass'] .tile-n { top: 6px; left: 6px; border-radius: 999px; }
+
+/* Sea Glass parity for VP flashes, stack count rings, micro-deltas, build-hover hand highlights, shortfall chips, replay progress bar and roll keycap. */
+:root[data-look='glass'] .vp-flash {
+  background: radial-gradient(circle, color-mix(in srgb, var(--glass-accent-ring) 72%, transparent) 0%, transparent 72%);
+}
+:root[data-look='glass'] .count-ring {
+  box-shadow: 0 0 0 2px var(--glass-accent-ring);
+}
+:root[data-look='glass'] .delta-pop.up {
+  background: var(--glass-get);
+  color: var(--glass-get-text);
+  border-color: var(--glass-get-strong);
+}
+:root[data-look='glass'] .delta-pop.down {
+  background: var(--glass-give);
+  color: var(--glass-give-text);
+  border-color: var(--glass-give-strong);
+}
+:root[data-look='glass'] .stack.paying .stack-card:last-of-type .card,
+:root[data-look='glass'] .stack.paying .card:last-of-type {
+  box-shadow: 0 0 0 2.5px var(--glass-get-strong), var(--shadow-sm);
+}
+:root[data-look='glass'] .stack.short:not(.empty) .stack-card:last-of-type .card,
+:root[data-look='glass'] .stack.short:not(.empty) .card:last-of-type {
+  box-shadow: 0 0 0 2.5px var(--glass-give-strong), var(--shadow-sm);
+}
+:root[data-look='glass'] .stack.short.empty {
+  background: color-mix(in srgb, var(--glass-give) 55%, var(--glass-well));
+  box-shadow: inset 0 0 0 2px var(--glass-give-strong);
+}
+:root[data-look='glass'] .hand-wrap .section-label.over-limit {
+  color: var(--glass-give-text);
+}
+:root[data-look='glass'] .res-chips .chip.missing {
+  background: var(--glass-give);
+  color: var(--glass-give-text);
+  box-shadow: inset 0 0 0 1px var(--glass-give-strong);
+}
+:root[data-look='glass'] .replay-track {
+  background: var(--glass-well);
+}
+:root[data-look='glass'] .replay-track div {
+  background: var(--glass-accent);
+}
+:root[data-look='glass'] .roll-btn kbd {
+  background: color-mix(in srgb, var(--glass-on-accent) 18%, transparent);
+  color: var(--glass-on-accent);
+  border-color: color-mix(in srgb, var(--glass-on-accent) 32%, transparent);
+  box-shadow: none;
+}
+:root[data-look='glass'] .invite-copy.copied,
+:root[data-look='glass'] .invite-watch.copied {
+  background: var(--glass-get);
+  color: var(--glass-get-text);
+  box-shadow: inset 0 0 0 1px var(--glass-get-strong);
+}
 
 /* --- Polish: focus, edges, wrapping. --- */
 /* These pills are light glass: their focus ring is the ink, like every other. */
