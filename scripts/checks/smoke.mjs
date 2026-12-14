@@ -173,6 +173,40 @@ async function quit() {
   return until(() => window.__ui.getState().screen === 'title', 'back to the title', 30000);
 }
 
+/**
+ * The 3D scene beside the title's menu, photographed as shown (canvas and page together): its
+ * mean brightness and spread, 0..255. A frame the chain never drew shows as a flat black field.
+ */
+async function sceneBeside() {
+  await page.waitForTimeout(2500);
+  const png = (await page.screenshot({ clip: { x: 760, y: 120, width: 480, height: 560 } })).toString('base64');
+  return ui(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    let sum = 0, sq = 0, n = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      sum += l;
+      sq += l * l;
+      n++;
+    }
+    const mean = sum / n;
+    return { mean: Math.round(mean), spread: Math.round(Math.sqrt(Math.max(0, sq / n - mean * mean))) };
+  }, png);
+}
+
+async function titleShowsScene(what) {
+  const s = await sceneBeside();
+  check(s.mean > 14 && s.spread > 3, `the title shows the island and sea ${what} (brightness ${s.mean}, spread ${s.spread})`);
+}
+
 // 1. Boot. (The engine, as the page serves it, for the legal moves and the presets.)
 await page.goto(`${URL}/?seed=7&q=low`);
 check(await until(() => !!document.querySelector('.menu-card'), 'title menu'), 'title menu shows');
@@ -181,12 +215,14 @@ await ui(async () => {
   window.__presets = await import('/src/engine/presets.ts');
 });
 await page.waitForTimeout(2000);
+await titleShowsScene('on Low');
 
 // 2. A game: set-up, a roll, 2D and back.
 await newGame();
 check(await playSetup(), 'set-up plays through');
 check(await firstRoll(), 'a roll is presented');
 await flatAndQuit();
+await titleShowsScene('after a game');
 
 // 3. Leaving in the middle of the intro.
 await page.waitForTimeout(2500);

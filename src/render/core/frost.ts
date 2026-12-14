@@ -13,7 +13,7 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, If, Loop, abs, clamp, convertToTexture, dot, float, int, length, max, min, mix, screenCoordinate, screenUV, uniform, uniformArray, vec3 } from 'three/tsl';
+import { Fn, If, Loop, abs, clamp, convertToTexture, dot, float, int, length, max, min, mix, screenCoordinate, screenUV, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { frameState } from '../util/frame';
 
@@ -49,8 +49,11 @@ export class Frost {
    */
   apply(shown: Node<'vec4'>, frame: Node<'vec3'>, own: <T>(node: T) => T): Node<'vec3'> {
     // Frost operates strictly in display-encoded 0..1 sRGB, so 8-bit targets (inherited by
-    // gaussianBlur) halve memory bandwidth with identical visual fidelity.
-    const source = own(convertToTexture(shown, null, null, { type: THREE.UnsignedByteType } as never)) as unknown as RTTLike;
+    // gaussianBlur) halve memory bandwidth with identical visual fidelity. Always a copy of its
+    // own: handed a texture (the reproject chain's finished frame), convertToTexture would give
+    // that texture back, and the skipping and shrinking below would then stop or shrink the frame
+    // itself, leaving the screen black wherever no panel is frosted (the title).
+    const source = own(convertToTexture(vec4(shown.rgb, 1), null, null, { type: THREE.UnsignedByteType } as never)) as unknown as RTTLike;
     this.source = source;
     this.setScale();
     // Skip the source copy and both Gaussian blur passes completely when no panels are frosted
