@@ -199,12 +199,14 @@ export class CastleLife implements LifeModule {
     for (const r of this.rises) {
       const id = r.tile.hex.id;
       const rise = effects.riseValues[id] ?? 0;
-      // (No beacon burns on a hex pollution has destroyed.)
-      const up = rise > -0.05 && r.lit && (effects.scarValues[id] ?? 0) < 0.85;
+      const scar = effects.scarValues[id] ?? 0;
+      const aliveK = 1 - THREE.MathUtils.smoothstep(scar, 0.75, 0.96);
+      // (No beacon burns on a hex pollution has destroyed: ease out smoothly as scar closes in.)
+      const up = rise > -0.05 && r.lit && aliveK > 0.02;
       r.fire.visible = up;
       r.flare = Math.max(0, r.flare - dt * 0.3);
-      const heat = flame * (0.9 + Math.sin(t * 7 + id * 3) * 0.1) * (1 + r.flare * 2);
-      r.fire.scale.set(1 + r.flare * 0.4, 0.85 + Math.sin(t * 8 + id) * 0.15 + r.flare * 0.8, 1 + r.flare * 0.4);
+      const heat = flame * (0.9 + Math.sin(t * 7 + id * 3) * 0.1) * (1 + r.flare * 2) * aliveK;
+      r.fire.scale.set((1 + r.flare * 0.4) * aliveK, (0.85 + Math.sin(t * 8 + id) * 0.15 + r.flare * 0.8) * aliveK, (1 + r.flare * 0.4) * aliveK);
       r.fire.position.y = r.beacon.y + Math.max(0, rise);
       r.glow.gain = up ? heat : 0;
       if (up && (r.smokeTimer -= dt * (1 + r.flare * 3)) <= 0) {
@@ -217,14 +219,18 @@ export class CastleLife implements LifeModule {
       }
     }
     this.ravens.forEach(({ rise: r, node, phase }, i) => {
-      const rise = effects.riseValues[r.tile.hex.id] ?? 0;
+      const id = r.tile.hex.id;
+      const rise = effects.riseValues[id] ?? 0;
+      const scar = effects.scarValues[id] ?? 0;
+      const vis = (rise > -0.05 ? 1 : 0) * (1 - THREE.MathUtils.smoothstep(scar, 0.72, 0.94));
       // Wide, slow circles about the crag, rising and falling on the air, wider when startled.
       const ph = t * 0.32 + phase;
       const rad = 0.42 + 0.08 * Math.sin(ph * 0.7) + r.flare * 0.3;
       const x = r.tile.hex.x + Math.cos(ph) * rad, z = r.tile.hex.z + Math.sin(ph) * rad;
       node.position.set(x, r.top + 0.22 + 0.05 * Math.sin(ph * 1.3 + i), z);
-      node.rotation.set(-0.35, -(ph + Math.PI / 2), 0, 'YXZ');
-      node.visible = rise > -0.05 && (effects.scarValues[r.tile.hex.id] ?? 0) < 0.85;
+      node.rotation.set(-0.35 + Math.sin(t * 7 + phase) * 0.1, -(ph + Math.PI / 2), 0, 'YXZ');
+      node.scale.setScalar(Math.max(0.001, vis));
+      node.visible = vis > 0.02;
     });
   }
 

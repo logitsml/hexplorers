@@ -92,10 +92,11 @@ export class ForestLife implements LifeModule {
         }
       }
     }
-    // Desert: wisps of sand and a tumbleweed now and then.
+    // Desert: wisps of sand and a tumbleweed now and then (suppressed during rain).
     if (this.desert && (this.ctx.effects.riseValues[this.desert.hex.id] ?? 0) > -0.05) {
+      const dry = this.ctx.effects.rain.value < 0.25;
       this.sandTimer -= dt;
-      if (this.sandTimer <= 0) {
+      if (dry && this.sandTimer <= 0) {
         this.sandTimer = 0.18;
         const a = Math.random() * Math.PI * 2;
         const r = 0.3 + Math.random() * 0.45;
@@ -119,13 +120,15 @@ export class ForestLife implements LifeModule {
       if (w) {
         if (!w.active) {
           this.weedCooldown -= dt;
-          if (this.weedCooldown <= 0) {
-            // Blown across the desert, downwind.
+          if (dry && this.weedCooldown <= 0) {
+            // Blown across the desert, downwind (position & scale set before showing to prevent a 1-frame flash).
             const a = WIND_ANGLE + Math.PI + (Math.random() - 0.5) * 0.8;
             w.from.set(this.desert.hex.x + Math.cos(a) * 0.55, 0, this.desert.hex.z + Math.sin(a) * 0.55);
             w.to.set(this.desert.hex.x - Math.cos(a) * 0.55, 0, this.desert.hex.z - Math.sin(a) * 0.55);
             w.t = 0;
             w.active = true;
+            w.mesh.position.set(w.from.x, this.desert.shape.height(w.from.x - this.desert.hex.x, w.from.z - this.desert.hex.z) + 0.022, w.from.z);
+            w.mesh.scale.setScalar(0.001);
             w.mesh.visible = true;
           }
         } else {

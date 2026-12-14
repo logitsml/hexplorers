@@ -539,21 +539,21 @@ export class WellsLife implements LifeModule {
       w.boost = Math.max(0, w.boost - dt * 0.18);
       this.spurt(w, dt);
       const slow = fx.get(id).y > 0.5 ? 0.35 : 1;
-      if (w.sweep) this.swing(w, w.sweep, dt, slow);
+      if (w.sweep) this.swing(w, w.sweep, dt, slow, up);
       else if (w.gin) this.wind(w, w.gin, dt, slow, up);
     }
   }
 
   /** The sweep: the pole rocks on its pin, the bucket on its rope dipping into the pit and coming up dripping. */
-  private swing(w: Well, sw: Sweep, dt: number, slow: number) {
+  private swing(w: Well, sw: Sweep, dt: number, slow: number, up: boolean) {
     w.phase += dt * 1.7 * (1 + w.boost * 2.2) * slow;
     const theta = sweepAngle(w.phase);
     _l.compose(PIVOT, _q.setFromAxisAngle(Z, theta), ONE);
     pose(sw.pole, _m.multiplyMatrices(w.frame, _l));
     _tip.set(PIVOT.x + Math.cos(theta) * LONG, PIVOT.y + Math.sin(theta) * LONG, 0);
     pose(sw.bucket, _m.multiplyMatrices(w.frame, _l.makeTranslation(_tip.x, _tip.y, 0)));
-    // Drips off the bucket as it comes up out of the pit.
-    if (Math.cos(w.phase) > 0 && _tip.y > 0.05 && (w.drip -= dt) <= 0) {
+    // Drips off the bucket only once the tile has surfaced (never dripping from empty air above sea).
+    if (up && Math.cos(w.phase) > 0 && _tip.y > 0.05 && (w.drip -= dt) <= 0) {
       w.drip = 0.1 + Math.random() * 0.12;
       const at = _v.set(_tip.x + (Math.random() - 0.5) * 0.006, _tip.y - ROPE - 0.017, (Math.random() - 0.5) * 0.006).applyMatrix4(w.frame);
       this.ctx.particles.spray.emit({ x: at.x, y: at.y, z: at.z, vx: 0, vy: -0.05, vz: 0, life: 0.5, size: 0.006, gravity: 1.5, color: '#16110d' });

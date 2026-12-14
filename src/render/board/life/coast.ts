@@ -214,10 +214,11 @@ export class CoastLife implements LifeModule {
       s.head.rotation.z = -0.35 + v * 0.75;
       s.head.rotation.y = v * Math.sin(t * 0.9 + s.phase) * 0.6;
       s.root.scale.y = SEAL_SCALE * (1 + Math.sin(t * 1.6 + s.phase) * 0.02);
-      s.root.visible = (this.ctx.effects.riseValues[s.tile.hex.id] ?? 0) > -0.05;
+      s.root.visible = (this.ctx.effects.riseValues[s.tile.hex.id] ?? 0) > -1.2;
     }
-    // Waves bursting against a sea cliff now and then.
-    this.sprayTimer -= dt;
+    // Waves bursting against a sea cliff now and then (stronger and more frequent in wind/rain).
+    const chop = 1 + this.ctx.effects.rain.value * 0.85;
+    this.sprayTimer -= dt * chop;
     if (this.sprayTimer <= 0 && this.cliffs.length) {
       this.sprayTimer = 0.7 + Math.random() * 1.6;
       const c = this.cliffs[Math.floor(Math.random() * this.cliffs.length)];
@@ -228,7 +229,8 @@ export class CoastLife implements LifeModule {
       const z = c.tile.hex.z + (c.az + (c.bz - c.az) * u) * k;
       const ox = c.ax + c.bx, oz = c.az + c.bz;
       const ol = Math.hypot(ox, oz) || 1;
-      waterBurst(this.ctx.particles.spray, this.ctx.particles.mist, { x, y: SEA_LEVEL + 0.02, z, count: 22, radius: 0.07, up: [0.45, 1.0], out: [0.08, 0.22], push: [ox / ol, oz / ol], size: 0.032 });
+      waterBurst(this.ctx.particles.spray, this.ctx.particles.mist, { x, y: SEA_LEVEL + 0.02, z, count: Math.round(22 * chop), radius: 0.07, up: [0.45 * chop, 1.0 * chop], out: [0.08, 0.22 * chop], push: [ox / ol, oz / ol], size: 0.032 });
+      this.ctx.ripple?.(x + (ox / ol) * 0.06, z + (oz / ol) * 0.06, 0.14 * chop, 1.25);
     }
   }
 

@@ -389,8 +389,9 @@ export class Grounds {
         }
         const u = Math.max(0, L.t);
         const px = L.x0 + (L.x1 - L.x0) * u, pz = L.z0 + (L.z1 - L.z0) * u;
-        const py = SEA_LEVEL - 0.01 + 4 * L.h * u * (1 - u);
-        const pitch = Math.atan2(4 * L.h * (1 - 2 * u), Math.hypot(L.x1 - L.x0, L.z1 - L.z0));
+        // Start and finish deep enough below SEA_LEVEL (-0.034) so pitched noses/tails never pop above water.
+        const py = SEA_LEVEL - 0.034 + 4 * (L.h + 0.024) * u * (1 - u);
+        const pitch = Math.atan2(4 * (L.h + 0.024) * (1 - 2 * u), Math.hypot(L.x1 - L.x0, L.z1 - L.z0));
         _q.setFromEuler(_e.set(0, -Math.atan2(L.z1 - L.z0, L.x1 - L.x0), pitch, 'YZX'));
         M.fish!.setMatrixAt(L.slot, _m.compose(_p.set(px, py, pz), _q, _s.setScalar(L.t < 0 ? 0 : SIZE.fish)));
       }

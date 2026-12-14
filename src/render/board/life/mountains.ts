@@ -280,6 +280,7 @@ interface Mine {
   cartDir: number;
   pause: number;
   rush: number;
+  pickPhase: number;
   glow: Lamp;
 }
 
@@ -427,7 +428,7 @@ export class MountainsLife implements LifeModule {
         group.add(obj);
         this.goats.push({ tile: t, obj, x: p.x, z: p.z, from: p, to: p, hop: 1, wait: grnd.range(1, 6), rnd: grnd });
       }
-      this.mines.push({ tile: t, root, wheel, pick, miner, cart, lantern, setLantern, crystals, crystalMat, cartT: Math.random(), cartDir: 1, pause: Math.random() * 2, rush: 0, glow });
+      this.mines.push({ tile: t, root, wheel, pick, miner, cart, lantern, setLantern, crystals, crystalMat, cartT: Math.random(), cartDir: 1, pause: Math.random() * 2, rush: 0, pickPhase: (t.hex.id * 0.37) % 1, glow });
     }
   }
 
@@ -435,14 +436,25 @@ export class MountainsLife implements LifeModule {
     this.rest = shelter(this.rest, this.ctx.effects.rain.value, dt);
     for (const g of this.goats) {
       const rise = this.ctx.effects.riseValues[g.tile.hex.id] ?? 0;
-      g.obj.visible = rise > -0.1;
+      g.obj.visible = rise > -1.2;
+      const wasHop = g.hop;
       if (g.hop < 1) {
         g.hop = Math.min(1, g.hop + dt * 1.6);
         // Below zero it is still turning to face the foothold before it leaps.
         const u = Math.max(0, g.hop);
         g.x = g.from.x + (g.to.x - g.from.x) * u;
         g.z = g.from.z + (g.to.z - g.from.z) * u;
-      } else if ((g.wait -= dt) <= 0) {
+        if (wasHop < 1 && g.hop >= 1 && rise > -0.05 && this.rest < 0.25) {
+          const ly = g.tile.shape.height(g.x, g.z);
+          for (let j = 0; j < 2; j++) {
+            this.ctx.particles.dust.emit({
+              x: g.tile.hex.x + g.x, y: ly + 0.005, z: g.tile.hex.z + g.z,
+              vx: (Math.random() - 0.5) * 0.05, vy: 0.03 + Math.random() * 0.03, vz: (Math.random() - 0.5) * 0.05,
+              life: 0.45, size: 0.012, color: '#b7b1a6', alpha: 0.38, drag: 0.8,
+            });
+          }
+        }
+      } else if ((g.wait -= dt * (1 - 0.65 * this.rest)) <= 0) {
         // Bound to a nearby foothold.
         const p = this.foothold(g.tile, g.rnd);
         // (Never a leap across the number disc: every point of the bound keeps off it.)
@@ -468,10 +480,13 @@ export class MountainsLife implements LifeModule {
     for (const m of this.mines) {
       const blighted = this.ctx.effects.get(m.tile.hex.id).y > 0.5;
       const rise = this.ctx.effects.riseValues[m.tile.hex.id] ?? 0;
-      // (Out on a hex pollution has destroyed: the mine is gone with everything else.)
-      m.lantern.visible = rise > -0.02 && (this.ctx.effects.scarValues[m.tile.hex.id] ?? 0) < 0.85;
+      const scar = this.ctx.effects.scarValues[m.tile.hex.id] ?? 0;
+      const aliveM = 1 - THREE.MathUtils.smoothstep(scar, 0.75, 0.96);
+      // (Out on a hex pollution has destroyed: ease lantern out as the mine shrinks.)
+      m.lantern.visible = rise > -0.02 && aliveM > 0.02;
+      m.lantern.scale.setScalar(Math.max(0.001, aliveM));
       const flick = 0.85 + Math.sin(t * 9 + m.tile.hex.id) * 0.08 + Math.sin(t * 23) * 0.05;
-      const lv = (blighted ? 0.3 : 1) * flick * (1 + m.rush * 0.8);
+      const lv = (blighted ? 0.3 : 1) * flick * (1 + m.rush * 0.8) * aliveM;
       // An unlit bulb keeps a warm floor by day, so it never reads as a dead dark ball.
       m.setLantern(lanternColor.copy(LANTERN).multiplyScalar(lv * lampLevel(this.ctx.effects.night.value, 0.45)));
       m.glow.gain = rise > -0.02 ? lv : 0;
@@ -494,13 +509,26 @@ export class MountainsLife implements LifeModule {
       const z = -0.02 + m.cartT * (RAIL_LEN - 0.02);
       m.cart.position.set(0, 0.005 + Math.abs(Math.sin(t * 20)) * 0.0008 * (m.pause > 0 ? 0 : 1), z);
       m.cart.rotation.z = m.pause > 0 ? 0 : Math.sin(t * 18) * 0.02;
-      m.cart.visible = rise > -0.1;
-      // Hoist wheel turns while the cart moves; the miner swings the pick.
+      m.cart.visible = rise > -1.2;
+      // Hoist wheel turns while the cart moves; the miner swings the pick smoothly across blight toggles.
       m.wheel.rotation.z += dt * (m.pause > 0 ? 0.3 : 3) * (1 + m.rush * 3) * (blighted ? 0.2 : 1);
-      const swing = (t * (blighted ? 0.5 : 1.3) + m.tile.hex.id * 0.37) % 1;
+      const prevPick = m.pickPhase;
+      m.pickPhase = (m.pickPhase + dt * (blighted ? 0.5 : 1.3)) % 1;
+      const swing = m.pickPhase;
       // (Grounded through heavy rain: see shelter.)
       m.pick.rotation.x = (swing < 0.7 ? -1.6 * (swing / 0.7) : -1.6 + 1.6 * Math.min(1, (swing - 0.7) / 0.08)) * (1 - this.rest);
-      m.miner.visible = rise > -0.1;
+      m.miner.visible = rise > -1.2;
+      // Warm pickaxe sparks on the downstrike frame in dry weather.
+      if (prevPick < 0.78 && swing >= 0.78 && rise > -0.02 && aliveM > 0.5 && this.rest < 0.25) {
+        m.pick.getWorldPosition(_glint);
+        for (let j = 0; j < 3; j++) {
+          this.ctx.particles.sparkle.emit({
+            x: _glint.x, y: _glint.y + 0.006, z: _glint.z,
+            vx: (Math.random() - 0.5) * 0.16, vy: 0.08 + Math.random() * 0.12, vz: (Math.random() - 0.5) * 0.16,
+            life: 0.22 + Math.random() * 0.14, size: 0.009, color: '#ffcc66', alpha: 0.85, gravity: 0.65,
+          });
+        }
+      }
       // Crystals stay solid stone and catch the occasional sunlit diamond glint instead of inflating.
       if (rise > -0.05 && this.ctx.effects.night.value < 0.45 && m.crystals.length && Math.random() < dt * 0.9) {
         const cr = m.crystals[Math.floor(Math.random() * m.crystals.length)];
@@ -528,8 +556,11 @@ export class MountainsLife implements LifeModule {
     if (!m) return;
     m.rush = 1;
     m.pause = 0;
-    m.cartT = 0;
-    m.cartDir = 1;
+    // Only launch fresh from the tunnel mouth if already inside; an outside cart rushes cleanly along the rail.
+    if (m.cartT < 0.12) {
+      m.cartT = 0;
+      m.cartDir = 1;
+    }
     this.ctx.shake(0.04);
     const mouth = new THREE.Vector3(0, 0.03, 0.01).applyMatrix4(m.root.matrixWorld);
     for (let i = 0; i < 40; i++) {

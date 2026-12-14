@@ -162,6 +162,7 @@ interface Swimmer {
   nextDive: number;
   /** Eased night roost tuck 0..1 so ducks settle down smoothly instead of snapping scale. */
   crouch: number;
+  wakeTimer: number;
 }
 
 interface Pond {
@@ -173,7 +174,7 @@ interface Pond {
   fisher: THREE.Object3D;
   /** Open water (tile-local) where ducks may paddle and fish leap. */
   water: { x: number; z: number }[];
-  fish: { mesh: THREE.Object3D; t: number; from: THREE.Vector3; to: THREE.Vector3; delay: number }[];
+  fish: { mesh: THREE.Object3D; t: number; from: THREE.Vector3; to: THREE.Vector3; delay: number; splashedOut?: boolean }[];
   bite: number;
   rnd: Rand;
   /**
@@ -341,7 +342,7 @@ export class LakeLife implements LifeModule {
         node.scale.setScalar(1.3);
         group.add(node);
         this.parts.add(duckGeo, node, t.hex.id, true);
-        this.ducks.push({ lake: pond, node, x: p.x, z: p.z, yaw: rnd.range(0, 6.28), to: p, speed: 0.025, wait: rnd.range(0, 4), scare: 0, dive: 0, nextDive: rnd.range(2, 9), crouch: home ? 1 : 0 });
+        this.ducks.push({ lake: pond, node, x: p.x, z: p.z, yaw: rnd.range(0, 6.28), to: p, speed: 0.025, wait: rnd.range(0, 4), scare: 0, dive: 0, nextDive: rnd.range(2, 9), crouch: home ? 1 : 0, wakeTimer: rnd.range(0.2, 0.8) });
       }
       for (let s = 0; s < 2; s++) {
         const node = new THREE.Group();
@@ -513,13 +514,13 @@ export class LakeLife implements LifeModule {
       r.node.rotation.x = -0.12 * k;
       r.node.visible = r.sunk < 0.999;
     }
-    const alive = (id: number) => (effects.scarValues[id] ?? 0) < 0.85;
+    const alive = (id: number) => (effects.scarValues[id] ?? 0) < 0.995;
     for (const p of this.ponds) {
       const id = p.tile.hex.id;
       const rise = effects.riseValues[id] ?? 0;
-      p.boat.visible = rise > -0.1;
+      p.boat.visible = rise > -1.2;
       // (On a hex pollution has destroyed no one fishes, and nothing swims or flies.)
-      const here = rise > -0.1 && alive(id);
+      const here = rise > -0.6 && alive(id);
       this.fisherDay(p, dt, effects.night.value);
       p.fisher.visible = p.rod.visible = here && p.trip === 'out';
       p.walker.visible = here && (p.trip === 'leaving' || p.trip === 'returning');
@@ -532,13 +533,24 @@ export class LakeLife implements LifeModule {
       for (const f of p.fish) {
         if (f.t >= 1) continue;
         if ((f.delay -= dt) > 0) continue;
+        const wasT = f.t;
         f.t = Math.min(1, f.t + dt * 1.6);
         const u = f.t;
         f.mesh.visible = u < 1;
         f.mesh.position.lerpVectors(f.from, f.to, u);
-        f.mesh.position.y = p.level + Math.sin(u * Math.PI) * 0.07 - 0.004;
+        f.mesh.position.y = p.level + Math.sin(u * Math.PI) * 0.07 - 0.012;
         f.mesh.rotation.set(0, -Math.atan2(f.to.z - f.from.z, f.to.x - f.from.x), Math.cos(u * Math.PI) * 1.1);
-        if (u === 1 || (u > 0.02 && u < 0.08)) this.splash(f.mesh.position, u === 1 ? 10 : 5);
+        // Single-shot launch & splashdown bursts + lake ripples (frame-rate independent).
+        if (wasT === 0) f.splashedOut = false;
+        if (!f.splashedOut && u >= 0.06) {
+          f.splashedOut = true;
+          this.splash(f.mesh.position, 5);
+          this.ctx.ripple?.(f.mesh.position.x, f.mesh.position.z, 0.07, 0.7);
+        }
+        if (u === 1) {
+          this.splash(f.mesh.position, 10);
+          this.ctx.ripple?.(f.mesh.position.x, f.mesh.position.z, 0.1, 0.85);
+        }
       }
     }
     {
@@ -549,17 +561,17 @@ export class LakeLife implements LifeModule {
         // At night the ducks gather to roost by the hut's shore and sit still, heads tucked down.
         const night = effects.night.value > 0.6;
         if (night && d.lake.roost) d.to = { x: d.lake.roost.x + Math.cos(i * 2.4) * 0.03, z: d.lake.roost.z + Math.sin(i * 2.4) * 0.03 };
-        // In rain they dive now and then, tail up, and come up a moment later a little way off.
+        // In rain they dive now and then, tail up, slide cleanly underwater, and float back up nearby.
         if (effects.rain.value > 0.35 && !night && d.dive <= 0 && (d.nextDive -= dt) <= 0) {
           d.dive = 1.3;
           d.nextDive = d.lake.rnd.range(3, 9);
           this.splash(d.node.position, 4);
+          this.ctx.ripple?.(d.node.position.x, d.node.position.z, 0.08, 0.75);
         }
         if (d.dive > 0) {
-          const wasSubmerged = d.dive <= 1.05;
-          d.dive -= dt;
-          // Advance gently underwater during a dive so the duck surfaces a little way off.
-          if (wasSubmerged && d.dive > 0) {
+          const wasSubmerged = d.dive <= 1.0;
+          d.dive = Math.max(0, d.dive - dt);
+          if (wasSubmerged && d.dive > 0.22) {
             const nx = d.x + Math.cos(d.yaw) * d.speed * 1.35 * dt;
             const nz = d.z + Math.sin(d.yaw) * d.speed * 1.35 * dt;
             if (d.lake.tile.shape.features.water!.depth(nx, nz) > 0.025) {
@@ -567,7 +579,7 @@ export class LakeLife implements LifeModule {
               d.z = nz;
             }
           }
-          if (d.dive <= 0) {
+          if (d.dive <= 0.24 && d.dive + dt > 0.24) {
             d.node.position.set(d.lake.tile.hex.x + d.x, d.lake.level, d.lake.tile.hex.z + d.z);
             this.splash(d.node.position, 4);
             this.ctx.ripple?.(d.node.position.x, d.node.position.z, 0.09, 0.75);
@@ -584,24 +596,30 @@ export class LakeLife implements LifeModule {
           const v = d.speed * (1 + d.scare * 4) * dt;
           d.x += Math.cos(d.yaw) * v;
           d.z += Math.sin(d.yaw) * v;
+          if ((d.wakeTimer -= dt) <= 0 && rise > -0.05 && alive(id)) {
+            d.wakeTimer = 0.65 + d.lake.rnd.range(0, 0.35);
+            this.ctx.ripple?.(d.lake.tile.hex.x + d.x, d.lake.tile.hex.z + d.z, 0.04, 0.65);
+          }
         }
-        d.node.position.set(d.lake.tile.hex.x + d.x, d.lake.level + Math.sin(t * 2 + i) * 0.0008, d.lake.tile.hex.z + d.z);
+        // Smooth underwater descent (1.3 -> 0.96) and buoyant re-emergence (0.26 -> 0) with zero surface pop.
+        const diveSub = d.dive > 0 ? THREE.MathUtils.smoothstep(d.dive, 1.3, 0.96) * (1 - THREE.MathUtils.smoothstep(d.dive, 0.26, 0.0)) : 0;
+        d.node.position.set(d.lake.tile.hex.x + d.x, d.lake.level + Math.sin(t * 2 + i) * 0.0008 - diveSub * 0.034, d.lake.tile.hex.z + d.z);
         d.node.rotation.y = -d.yaw;
-        // (Tipped up as it goes under, and out of sight for the rest of the dive.)
-        // Idle on the water (by day), it dabbles now and then, bill under and tail up.
         const idle = dist < 0.02 && !night && d.dive <= 0;
         const dab = idle && Math.sin(t * 0.8 + i * 3.1) > 0.8 ? -0.55 : 0;
-        d.node.rotation.z = d.dive > 1.05 ? -(1.3 - d.dive) * 5 : d.node.rotation.z + (dab - d.node.rotation.z) * follow(dt, 5);
-        // Head tucked smoothly at the roost: the duck settles lower and rounder without snapping.
+        const divePitch = d.dive > 0.95 ? -(1.3 - d.dive) * 3.8 : d.dive > 0 && d.dive < 0.26 ? (d.dive / 0.26) * 0.35 : 0;
+        d.node.rotation.z = d.dive > 0 ? divePitch : d.node.rotation.z + (dab - d.node.rotation.z) * follow(dt, 5);
         d.crouch += ((night ? 1 : 0) - d.crouch) * follow(dt, 2.5);
         d.node.scale.set(1.3, 1.3 * (1 - 0.18 * d.crouch), 1.3);
-        d.node.visible = rise > -0.05 && alive(id) && !(d.dive > 0 && d.dive <= 1.05);
+        d.node.visible = rise > -0.6 && alive(id) && diveSub < 0.96;
       });
     }
     {
       this.swallows.forEach((sw, i) => {
         const p = sw.pond;
-        const rise = effects.riseValues[p.tile.hex.id] ?? 0;
+        const id = p.tile.hex.id;
+        const rise = effects.riseValues[id] ?? 0;
+        const scar = effects.scarValues[id] ?? 0;
         // Slowly precessing figure-of-eight loops low over the water, banking into each turn.
         const ph = t * 0.55 + sw.phase;
         const rot = t * 0.04 + sw.phase * 0.5;
@@ -610,12 +628,16 @@ export class LakeLife implements LifeModule {
         const lvx = Math.cos(ph) * 0.48, lvz = Math.cos(ph * 2) * 0.44;
         const x = lx * c - lz * s, z = lx * s + lz * c;
         const vx = lvx * c - lvz * s, vz = lvx * s + lvz * c;
-        // (Lower over the water before rain, as swallows fly, and roosting out of sight at night.)
-        const hOff = 0.068 * (1 - 0.55 * effects.rain.value) + Math.sin(ph * 3 + i) * 0.03 * (1 - 0.5 * effects.rain.value);
+        // Ease out smoothly into dusk & pollution rather than popping out of mid-air.
+        const duskVis = 1 - THREE.MathUtils.smoothstep(effects.night.value, 0.36, 0.56);
+        const scarVis = 1 - THREE.MathUtils.smoothstep(scar, 0.72, 0.94);
+        const vis = rise > -0.1 ? duskVis * scarVis : 0;
+        const hOff = 0.068 * (1 - 0.55 * effects.rain.value) + (1 - duskVis) * 0.09 + Math.sin(ph * 3 + i) * 0.03 * (1 - 0.5 * effects.rain.value);
         const y = p.level + hOff;
-        const shown = rise > -0.05 && alive(p.tile.hex.id) && effects.night.value < 0.5;
+        const shown = vis > 0.02;
         sw.node.position.set(p.tile.hex.x + x, y, p.tile.hex.z + z);
-        sw.node.rotation.set(-Math.sin(ph * 2) * 0.72, -Math.atan2(vz, vx), 0, 'YXZ');
+        sw.node.rotation.set(-Math.sin(ph * 2) * 0.72, -Math.atan2(vz, vx), Math.sin(t * 14 + sw.phase) * 0.14, 'YXZ');
+        sw.node.scale.setScalar(1.06 * Math.max(0.001, vis));
         sw.node.visible = shown;
         // Occasional water-skim droplets when a swallow dips right down to the surface.
         if (shown && hOff < 0.044 && Math.random() < dt * 1.4) {
@@ -646,6 +668,9 @@ export class LakeLife implements LifeModule {
       p.walker.position.y += Math.abs(Math.sin(p.at * 140)) * 0.0018;
       const dir = p.trip === 'leaving' ? 1 : -1;
       p.walker.rotation.y = -Math.atan2(_ahead.z * dir, _ahead.x * dir);
+      // Ease smoothly into/out of the hut doorway instead of snapping invisible on open shore.
+      const doorEase = THREE.MathUtils.smoothstep(len - p.at, 0, Math.min(0.032, len * 0.2));
+      p.walker.scale.setScalar(Math.max(0.001, doorEase));
       if (p.trip === 'leaving' && p.at >= len) p.trip = 'home';
       else if (p.trip === 'returning' && p.at <= 0) p.trip = 'out';
     }

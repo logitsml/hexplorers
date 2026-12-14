@@ -898,10 +898,12 @@ export class RiversLife implements LifeModule {
   update(dt: number) {
     const mill = this.mill;
     if (mill) {
-      // The wheel turns with the current, its paddles slapping up spray as they leave the water.
-      mill.angle += dt * 1.3 * mill.spin;
+      // The wheel turns faster in rain spate and slows when the robber blights the tile.
+      const blighted = this.ctx.effects.get(mill.tile.hex.id).y > 0.5;
+      const pace = (blighted ? 0.35 : 1) * (1 + this.ctx.effects.rain.value * 0.45);
+      mill.angle += dt * 1.3 * mill.spin * pace;
       mill.axle.rotation.z = mill.angle;
-      mill.timer -= dt;
+      mill.timer -= dt * pace;
       if (mill.timer <= 0 && (this.ctx.effects.riseValues[mill.tile.hex.id] ?? 0) > -0.02) {
         mill.timer = 0.05 + Math.random() * 0.07;
         const at = _wp.set(WHEEL_R * 0.7 * mill.spin, WHEEL_Y - WHEEL_R * 0.55, WHEEL_Z).applyMatrix4(mill.frame);

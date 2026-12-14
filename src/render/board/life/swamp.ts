@@ -238,10 +238,10 @@ export class SwampLife implements LifeModule {
     for (const m of this.marshes) {
       const id = m.tile.hex.id;
       const rise = effects.riseValues[id] ?? 0;
-      // (A hex pollution has destroyed is dead water: no heron, no mist off it, nothing alight.)
-      const alive = (effects.scarValues[id] ?? 0) < 0.85;
-      m.heron.visible = rise > -0.1 && alive;
-      if (rise < -0.05 || !alive) continue;
+      // (A hex pollution has destroyed is dead water: tilePropMaterial shrinks the heron cleanly to 0.)
+      const alive = (effects.scarValues[id] ?? 0) < 0.995;
+      m.heron.visible = rise > -1.2 && alive;
+      if (rise < -0.05 || (effects.scarValues[id] ?? 0) >= 0.85) continue;
       const lift = Math.max(0, rise);
       const ox = m.tile.hex.x, oz = m.tile.hex.z;
       m.stir = Math.max(0, m.stir - dt * 0.4);
@@ -264,6 +264,7 @@ export class SwampLife implements LifeModule {
         if (u >= 0.22 && !m.splashed) {
           m.splashed = true;
           _heronTip.set(0.05, 0.0, 0).applyMatrix4(m.heron.matrixWorld);
+          this.ctx.ripple?.(_heronTip.x, _heronTip.z, 0.06, 0.85);
           for (let i = 0; i < 6; i++)
             particles.spray.emit({ x: _heronTip.x, y: m.heron.position.y + 0.006, z: _heronTip.z, vx: (Math.random() - 0.5) * 0.12, vy: 0.12 + Math.random() * 0.1, vz: (Math.random() - 0.5) * 0.12, life: 0.6, size: 0.006, color: '#eef6f9', alpha: 0.8, gravity: 1.8, drag: 0.3, floor: m.heron.position.y });
         }

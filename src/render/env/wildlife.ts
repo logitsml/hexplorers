@@ -219,8 +219,11 @@ interface Fish {
   /** Horizontal travel accumulated during a leap, blended smoothly back so the fish never snaps backward on entry. */
   leapX: number;
   leapZ: number;
-  /** Smoothed heading (radians), so turns are gradual. */
+  /** Smoothed heading & pitch (radians), so turns and breaches ease organically. */
   yaw: number;
+  pitch: number;
+  prevY: number;
+  breached: boolean;
 }
 
 interface School {
@@ -334,7 +337,7 @@ export class Wildlife {
   private ripples: Ripple[] = [];
   private rippleMesh: THREE.InstancedMesh;
   private rippleAlpha: THREE.InstancedBufferAttribute;
-  private butterflies: { x: number; y: number; z: number; vx: number; vz: number; phase: number; hx: number; hz: number; hex: number; yaw?: number; perch: number; nextPerch: number; tx: number; tz: number }[] = [];
+  private butterflies: { x: number; y: number; z: number; vx: number; vz: number; phase: number; hx: number; hz: number; hex: number; yaw?: number; perch: number; nextPerch: number; tx: number; tz: number; vis: number }[] = [];
   private bPhaseAttr: THREE.InstancedBufferAttribute;
   /** Current rise offset of a tile (negative while the island rises), so meadow life follows it. */
   riseOf: (hex: number) => number = () => 0;
@@ -442,7 +445,7 @@ export class Wildlife {
       this.schools.push({ t: Math.random(), speed: 0.006 + Math.random() * 0.006, phase: Math.random() * 10, loop: this.shoreLoop(offset), dir: Math.random() < 0.5 ? 1 : -1 });
       const pal = si % palettes.length;
       for (let k = 0; k < perSchool; k++) {
-        this.fish[pal].push({ school: si, ox: (Math.random() - 0.5) * 0.35, oz: (Math.random() - 0.5) * 0.25, oy: -0.12 - Math.random() * 0.08, phase: Math.random() * 10, jump: -1, jumpPeak: 0.1, leapX: 0, leapZ: 0, yaw: NaN });
+        this.fish[pal].push({ school: si, ox: (Math.random() - 0.5) * 0.35, oz: (Math.random() - 0.5) * 0.25, oy: -0.12 - Math.random() * 0.08, phase: Math.random() * 10, jump: -1, jumpPeak: 0.1, leapX: 0, leapZ: 0, yaw: NaN, pitch: 0, prevY: SEA_LEVEL - 0.15, breached: false });
       }
     }
     this.fishMeshes.forEach((m, i) => (m.count = this.fish[i].length));
@@ -503,8 +506,11 @@ export class Wildlife {
         nextPerch: 2 + Math.random() * 5,
         tx: h.x + (Math.random() - 0.5) * 0.5,
         tz: h.z + (Math.random() - 0.5) * 0.5,
+        vis: 1,
       });
     }
+    // Maps with no pasture or fields hexes draw 0 butterflies instead of stacking 16 at (0,0,0).
+    this.butterflyMesh.count = this.butterflies.length;
   }
 
   /** A closed loop around the island at a given distance from the shore (out from its middle). */
@@ -546,7 +552,15 @@ export class Wildlife {
   }
 
   addRipple(x: number, z: number, size = 0.25, life = 1.6) {
-    if (this.ripples.length > 46) this.ripples.shift();
+    if (this.ripples.length > 46) {
+      // Evict the ring nearest invisible (highest age/life) instead of deleting a freshly visible one.
+      let oldest = 0, best = -1;
+      for (let i = 0; i < this.ripples.length; i++) {
+        const u = this.ripples[i].age / this.ripples[i].life;
+        if (u > best) (best = u), (oldest = i);
+      }
+      this.ripples.splice(oldest, 1);
+    }
     this.ripples.push({ x, z, age: 0, life, size });
   }
 
@@ -595,7 +609,9 @@ export class Wildlife {
       this.q2.setFromAxisAngle(X_AXIS, g.bank);
       q.multiply(this.q2);
       p.set(x, y, z);
-      s.set(0.83, 0.83, 0.83);
+      // Gulls gently tuck away at deep midnight instead of circling bright white in pitch darkness.
+      const gullVis = THREE.MathUtils.smoothstep(this.daylight.value, 0.04, 0.22);
+      s.setScalar(Math.max(0.0001, 0.83 * gullVis));
       m.compose(p, q, s);
       this.gullMesh.setMatrixAt(i, m);
       flapArr[i * 2] = g.beat;
@@ -630,14 +646,13 @@ export class Wildlife {
         let x = lp.x + nx * (f.oz + wob) + tx * f.ox + f.leapX;
         let z = lp.z + nz * (f.oz + wob) + tz * f.ox + f.leapZ;
         let y = SEA_LEVEL + f.oy + Math.sin(t * 2 + f.phase) * 0.01;
-        let pitch = 0;
+        let targetPitch = 0;
         let roll = 0;
         // Occasional natural low breach out of the water (0.07..0.13 above sea level).
         if (f.jump < 0 && Math.random() < dt * 0.012) {
           f.jump = 0;
           f.jumpPeak = 0.075 + Math.random() * 0.055;
-          this.addRipple(x, z, 0.13, 1.15);
-          this.splashAt(x, z, 7);
+          f.breached = false;
         }
         if (f.jump >= 0) {
           const stepJ = dt * 1.75;
@@ -650,18 +665,27 @@ export class Wildlife {
           f.leapZ += tz * fwdStep;
           x += tx * fwdStep;
           z += tz * fwdStep;
-          // Tangent climb/dive pitch + slight silver-flank roll at apex.
-          pitch = Math.atan2(Math.cos(u * Math.PI) * Math.PI * (f.jumpPeak - f.oy), 0.22);
-          roll = arc * 0.45 * (f.phase % 2 > 1 ? 1 : -1);
-          if (f.jump >= 1) {
-            f.jump = -1;
+          // Emit breach & re-entry splashes on actual SEA_LEVEL crossings instead of deep underwater.
+          if (!f.breached && f.prevY < SEA_LEVEL && y >= SEA_LEVEL) {
+            f.breached = true;
+            this.addRipple(x, z, 0.13, 1.15);
+            this.splashAt(x, z, 7);
+          } else if (f.breached && f.prevY >= SEA_LEVEL && y < SEA_LEVEL) {
+            f.breached = false;
             this.addRipple(x, z, 0.18, 1.45);
             this.splashAt(x, z, 11);
           }
+          // Smoothly blended tangent climb/dive pitch + silver-flank roll at apex.
+          const edgeBlend = THREE.MathUtils.smoothstep(u, 0, 0.15) * (1 - THREE.MathUtils.smoothstep(u, 0.85, 1));
+          targetPitch = Math.atan2(Math.cos(u * Math.PI) * Math.PI * (f.jumpPeak - f.oy), 0.22) * edgeBlend;
+          roll = arc * 0.45 * (f.phase % 2 > 1 ? 1 : -1);
+          if (f.jump >= 1) f.jump = -1;
         }
+        f.prevY = y;
+        f.pitch += (targetPitch - f.pitch) * follow(dt, 14);
         const heading = Math.atan2(tz, tx);
         q.setFromAxisAngle(Y_AXIS, -heading);
-        this.q2.setFromAxisAngle(Z_AXIS, pitch);
+        this.q2.setFromAxisAngle(Z_AXIS, f.pitch);
         q.multiply(this.q2);
         if (roll !== 0) {
           this.q2.setFromAxisAngle(X_AXIS, roll);
@@ -695,7 +719,7 @@ export class Wildlife {
       s.set(size, 1, size);
       m.compose(p, q, s);
       this.rippleMesh.setMatrixAt(n, m);
-      alpha[n] = (1 - u) * (1 - u) * 0.32;
+      alpha[n] = THREE.MathUtils.smoothstep(u, 0, 0.1) * (1 - u) * (1 - u) * 0.32;
       n++;
     }
     if (n > 0) {
@@ -708,17 +732,19 @@ export class Wildlife {
     // and rain/dusk sheltering.
     const bArr = this.bPhaseAttr.array as Float32Array;
     const bDrag = Math.exp(-1.2 * dt);
-    const shelterRain = this.rain > 0.25;
+    const rainOpen = 1 - THREE.MathUtils.smoothstep(this.rain, 0.14, 0.32);
     this.butterflies.forEach((b, i) => {
       const k = t * 0.75 + b.phase;
       const rise = this.riseOf(b.hex);
-      if (b.perch > 0) {
-        b.perch -= dt;
+      const wantVis = rise < -0.05 ? 0 : rainOpen;
+      b.vis += (wantVis - b.vis) * follow(dt, 3.5);
+      if (b.perch > 0 || wantVis < 0.5) {
+        b.perch = Math.max(0, b.perch - dt);
         b.vx *= Math.exp(-6 * dt);
         b.vz *= Math.exp(-6 * dt);
         b.y += (0.045 + rise - b.y) * follow(dt, 4);
         bArr[i * 2 + 1] += (0.12 - bArr[i * 2 + 1]) * follow(dt, 6);
-        if (b.perch <= 0) {
+        if (b.perch <= 0 && wantVis >= 0.5) {
           b.nextPerch = 3.5 + Math.random() * 5.5;
           b.tx = b.hx + (Math.random() - 0.5) * 0.75;
           b.tz = b.hz + (Math.random() - 0.5) * 0.75;
@@ -745,8 +771,8 @@ export class Wildlife {
       e.set(0, b.yaw ?? 0, 0);
       q.setFromEuler(e);
       p.set(b.x, b.y, b.z);
-      // Hide underwater while the meadow rises, or sheltered during rain.
-      s.setScalar(rise < -0.05 || shelterRain ? 0.0001 : 1);
+      // Descend and shrink smoothly when sheltering from rain or while the meadow rises.
+      s.setScalar(Math.max(0.0001, b.vis));
       m.compose(p, q, s);
       this.butterflyMesh.setMatrixAt(i, m);
     });

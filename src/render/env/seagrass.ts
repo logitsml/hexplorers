@@ -4,7 +4,6 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, clamp, cos, dot, mix, positionGeometry, positionLocal, positionWorld, sin, time, uniform, vec3 } from 'three/tsl';
 import { DETAIL_LAYER, SEA_LEVEL, type SdfField } from '../board/layout';
-import { Rand } from '../util/noise';
 import { instancedMesh } from '../board/instancing';
 import { windDir, windStrength } from './wind';
 import { cloudShadeHere } from './clouds';
@@ -90,8 +89,14 @@ export class Seagrass {
   }
 
   place(sdf: SdfField) {
-    const r = new Rand(91);
-    const rnd = () => r.next();
+    // Deterministic spatial-hash grid: each coastal cell owns its own clump seed so revealing a
+    // fog hex never shifts RNG counts or teleports existing seagrass meadows around the island.
+    const hash = (ix: number, iz: number, salt: number) => {
+      let h = Math.imul(ix ^ 0x9e3779b1, 0x85ebca6b) ^ Math.imul(iz ^ 0xc2b2ae35, 0x27d4eb2f) ^ Math.imul(salt, 0x165667b1);
+      h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+      h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    };
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -100,27 +105,33 @@ export class Seagrass {
     let n = 0;
     const cap = Math.min(MAX, frameState.ultra ? MAX : frameState.seaLow ? 360 : 540);
     const R = sdf.extent * 0.95;
-    for (let tries = 0; tries < 50000 && n < cap; tries++) {
-      const x = (rnd() * 2 - 1) * R, z = (rnd() * 2 - 1) * R;
-      const s = sdf.sample(x, z);
-      // Place in the clear coastal shallows (s = 0.22..0.92, weighted toward 0.25..0.68) where refraction reveals the meadows.
-      if (s < 0.22 || s > 0.92) continue;
-      if (s > 0.68 && rnd() > 0.35) continue;
-      // Patchy meadows rather than an even carpet.
-      const patch = Math.sin(x * 1.7 + Math.sin(z * 1.3) * 2) * Math.cos(z * 1.9 - x * 0.6);
-      if (patch < 0.12) continue;
-      const shelf = THREE.MathUtils.smoothstep(s, 0.05, 1.8);
-      const depth = 0.42 + shelf * 3.2;
-      const y = SEA_LEVEL - depth;
-      const k = 0.8 + rnd() * 0.9;
-      // Tallest blade is ~0.38 (+ sway); keep every tip well under the surface so meadows nestle beneath the reef.
-      const sy = Math.min(k * (0.62 + rnd() * 0.48), (depth - 0.2) / 0.48);
-      if (sy < 0.3) continue;
-      q.setFromAxisAngle(up, rnd() * Math.PI * 2);
-      m.compose(v.set(x, y - 0.01, z), q, sc.set(k, sy, k));
-      this.mesh.setMatrixAt(n, m);
-      this.phase.setX(n, rnd() * Math.PI * 2);
-      n++;
+    const step = frameState.ultra ? 0.24 : frameState.seaLow ? 0.34 : 0.28;
+    const cells = Math.ceil(R / step);
+    for (let iz = -cells; iz <= cells && n < cap; iz++) {
+      for (let ix = -cells; ix <= cells && n < cap; ix++) {
+        const x = (ix + hash(ix, iz, 1)) * step;
+        const z = (iz + hash(ix, iz, 2)) * step;
+        if (Math.abs(x) > R || Math.abs(z) > R) continue;
+        const s = sdf.sample(x, z);
+        // Place in the clear coastal shallows (s = 0.22..0.92, weighted toward 0.25..0.68) where refraction reveals the meadows.
+        if (s < 0.22 || s > 0.92) continue;
+        if (s > 0.68 && hash(ix, iz, 3) > 0.35) continue;
+        // Patchy meadows rather than an even carpet.
+        const patch = Math.sin(x * 1.7 + Math.sin(z * 1.3) * 2) * Math.cos(z * 1.9 - x * 0.6);
+        if (patch < 0.12) continue;
+        const shelf = THREE.MathUtils.smoothstep(s, 0.05, 1.8);
+        const depth = 0.42 + shelf * 3.2;
+        const y = SEA_LEVEL - depth;
+        const k = 0.8 + hash(ix, iz, 4) * 0.9;
+        // Tallest blade is ~0.38 (+ sway); keep every tip well under the surface so meadows nestle beneath the reef.
+        const sy = Math.min(k * (0.62 + hash(ix, iz, 5) * 0.48), (depth - 0.2) / 0.48);
+        if (sy < 0.3) continue;
+        q.setFromAxisAngle(up, hash(ix, iz, 6) * Math.PI * 2);
+        m.compose(v.set(x, y - 0.01, z), q, sc.set(k, sy, k));
+        this.mesh.setMatrixAt(n, m);
+        this.phase.setX(n, hash(ix, iz, 7) * Math.PI * 2);
+        n++;
+      }
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;

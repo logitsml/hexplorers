@@ -432,8 +432,9 @@ interface Person {
   body: THREE.Object3D;
   legs: THREE.Object3D[];
   arms: THREE.Object3D[];
-  /** The hand lantern, shown after dark. */
+  /** The hand lantern, shown after dark (eased smoothly via `lanternAmt`). */
   lantern: THREE.Object3D;
+  lanternAmt: number;
 }
 
 interface Rig {
@@ -442,6 +443,7 @@ interface Rig {
   legs: THREE.Object3D[];
   cart: THREE.Group;
   wheels: THREE.Object3D[];
+  lamp: ReturnType<LampLights['add']> | null;
   /** Where the horse has been (newest last), so the cart can follow in its tracks. */
   trail: { x: number; z: number }[];
 }
@@ -677,7 +679,7 @@ export class Travellers {
     lantern.add(flame);
     arms[0].add(lantern);
     root.add(body);
-    return { root, person: { body, legs, arms, lantern } };
+    return { root, person: { body, legs, arms, lantern, lanternAmt: this.dark ? 1 : 0 } };
   }
 
   private makeRig(owner: PlayerId): { root: THREE.Group; rig: Rig } {
@@ -717,14 +719,14 @@ export class Travellers {
       cart.add(m);
     }
     // The lantern lights the road round the cart after dark.
-    this.lamps?.add(cart, { x: 0.0168, y: WHEEL_R + 0.0233, z: -0.0095 }, { color: CART_LIGHT, distance: 0.28, strength: 0.22 });
+    const lamp = this.lamps?.add(cart, { x: 0.0168, y: WHEEL_R + 0.0233, z: -0.0095 }, { color: CART_LIGHT, distance: 0.28, strength: 0.22 }) ?? null;
     horse.scale.setScalar(SCALE * HORSE_SCALE);
     cart.scale.setScalar(SCALE * CART_SCALE);
     for (const g of [horse, cart]) {
       g.rotation.order = 'YXZ';
       root.add(g);
     }
-    return { root, rig: { horse, head, legs, cart, wheels, trail: [] } };
+    return { root, rig: { horse, head, legs, cart, wheels, lamp, trail: [] } };
   }
 
   private roadsOf(owner: PlayerId) {
@@ -817,7 +819,11 @@ export class Travellers {
         const walkersNow = this.walkers.filter((w) => w.owner === owner && !w.leaving && w.kind === 'walker').length;
         this.making = [];
         const made = kind === 'cart' ? this.makeRig(owner) : this.makePerson(owner, walkersNow === 0 ? 0 : 1);
-        if (kind === 'walker') made.root.scale.setScalar(SCALE);
+        if (kind === 'walker') made.root.scale.setScalar(0.001);
+        else if ('rig' in made && made.rig) {
+          made.rig.horse.scale.setScalar(0.001);
+          made.rig.cart.scale.setScalar(0.001);
+        }
         made.root.rotation.order = 'YXZ';
         this.group.add(made.root);
         const w: Traveller = {
@@ -854,7 +860,7 @@ export class Travellers {
           phase: Math.random() * 6,
           y: NaN,
           cartY: NaN,
-          stay: 1,
+          stay: 0,
           leaving: false,
           parts: this.making,
         };
@@ -921,7 +927,7 @@ export class Travellers {
     // On the back, a little above the hips, leaning into the load.
     crate.position.set(-0.0062, 0.0245, 0);
     made.person.body.add(crate);
-    made.root.scale.setScalar(SCALE);
+    made.root.scale.setScalar(0.001);
     made.root.rotation.order = 'YXZ';
     this.group.add(made.root);
     const segs: Segment[] = [];
@@ -959,9 +965,10 @@ export class Travellers {
       legs[0].rotation.z = swing * LEG_SWING * gait;
       legs[1].rotation.z = -swing * LEG_SWING * gait;
       for (const a of arms) a.rotation.z = 0.9 + Math.sin(t * 2 + w.stride * 0.1) * 0.05;
-      // At the door: in they go.
+      // Ease cleanly out at departure and shrink into the doorway on arrival.
+      const appear = THREE.MathUtils.smoothstep(w.t, 0, 0.22);
       const gone = Math.max(0, (w.t - w.duration) / 0.3);
-      w.root.scale.setScalar(SCALE * Math.max(0.001, 1 - gone));
+      w.root.scale.setScalar(SCALE * Math.max(0.001, appear * (1 - gone)));
     }
     const done = this.porters.filter((w) => w.t >= w.duration + 0.3);
     if (!done.length) return;
@@ -1047,20 +1054,44 @@ export class Travellers {
     }
     for (const w of this.walkers) {
       if (w.leaving) {
-        // Fading away where it stands.
-        w.stay = Math.max(0, w.stay - dt / 0.6);
-        w.root.scale.setScalar((w.kind === 'walker' ? SCALE : 1) * Math.max(0.001, w.stay));
+        // Fade cleanly in place: scale horse/cart locally (scaling w.root around 0,0,0 would pull
+        // world-positioned cart rigs across the island toward the origin).
+        w.stay = Math.max(0, w.stay - dt / 0.55);
+        const s = Math.max(0.001, w.stay * w.stay * (3 - 2 * w.stay));
+        if (w.rig) {
+          w.rig.horse.scale.setScalar(SCALE * HORSE_SCALE * s);
+          w.rig.cart.scale.setScalar(SCALE * CART_SCALE * s);
+          if (w.rig.lamp) w.rig.lamp.gain = s;
+        } else {
+          w.root.scale.setScalar(SCALE * s);
+        }
         continue;
       }
       if (!this.mine(w.edge, w.owner)) {
-        const mine = this.roadsOf(w.owner);
-        if (!mine.length) continue;
-        this.enterRoad(w, mine[0], true);
+        // Road removed under this traveller: leave smoothly instead of teleporting across the board.
+        w.leaving = true;
+        this.roadKey = -1;
+        continue;
+      }
+      if (w.stay < 1) {
+        w.stay = Math.min(1, w.stay + dt / 0.45);
+        const s = Math.max(0.001, w.stay * w.stay * (3 - 2 * w.stay));
+        if (w.rig) {
+          w.rig.horse.scale.setScalar(SCALE * HORSE_SCALE * s);
+          w.rig.cart.scale.setScalar(SCALE * CART_SCALE * s);
+          if (w.rig.lamp) w.rig.lamp.gain = s;
+        } else {
+          w.root.scale.setScalar(SCALE * s);
+        }
       }
       const step = this.advance(w, dt);
       if (w.kind === 'cart') this.poseCart(w, step, dt, t);
       else this.posePerson(w, step, dt, t);
-      if (w.person) w.person.lantern.visible = this.dark;
+      if (w.person) {
+        w.person.lanternAmt += ((this.dark ? 1 : 0) - w.person.lanternAmt) * follow(dt, 6);
+        w.person.lantern.visible = w.person.lanternAmt > 0.02;
+        w.person.lantern.scale.setScalar(Math.max(0.001, w.person.lanternAmt));
+      }
       // Feet, hooves and wheels wear the verges where they pass (the road itself hides it).
       if (step > 0 && w.rig) {
         this.tread(w.rig.horse.position.x, w.rig.horse.position.z, 0.025, step * 5);

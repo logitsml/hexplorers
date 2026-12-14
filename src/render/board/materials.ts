@@ -1281,7 +1281,7 @@ function makeRockMaterial(effects: TileEffects, mossy: boolean, shore: boolean) 
       const climb = q.oneMinus().pow(3).oneMinus();
       const settle = sin(q.mul(Math.PI)).mul(0.06);
       const lift = climb.oneMinus().mul(-0.55).add(settle);
-      const grown = smoothstep(-0.6, -0.05, r).mul(smoothstep(0, 0.35, q).mul(0.45).add(0.55)).mul(step(0.001, q));
+      const grown = smoothstep(-0.6, -0.05, r).mul(smoothstep(0, 0.35, q));
       m.positionNode = positionLocal.mul(grown).add(vec3(0, r.add(lift).mul(inv), 0));
     } else {
       m.positionNode = positionLocal.mul(smoothstep(-0.6, -0.05, r)).add(vec3(0, r.mul(inv), 0));

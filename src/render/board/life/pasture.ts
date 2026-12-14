@@ -241,6 +241,7 @@ interface Sheep {
   speed: number;
   phase: number;
   hop: number;
+  hopAmp: number;
   rnd: Rand;
   lamb: boolean;
   inside: (x: number, z: number) => boolean;
@@ -423,6 +424,7 @@ export class PastureLife implements LifeModule {
           speed: lamb ? 0.075 : 0.055,
           phase: rnd.range(0, 10),
           hop: 0,
+          hopAmp: 0.065,
           ground: NaN,
           turnLeft: 0,
           rnd,
@@ -536,11 +538,14 @@ export class PastureLife implements LifeModule {
       const bob = stride * Math.abs(Math.sin(s.gait)) * 0.005;
       if (speed > 0 || Number.isNaN(s.ground)) s.ground = s.tile.shape.height(s.x, s.z);
       const ground = s.ground;
-      // Occasional playful lamb hops in fair daytime weather.
-      if (s.lamb && s.hop <= 0 && s.state !== 'rest' && this.ctx.effects.night.value < 0.4 && this.ctx.effects.rain.value < 0.3 && s.rnd.next() < dt * 0.05) {
-        s.hop = 0.72;
+      // Occasional playful lamb hops in fair daytime weather (starting smoothly from sin(0) = 0).
+      const scar = this.ctx.effects.scarValues[s.tile.hex.id] ?? 0;
+      if (s.lamb && s.hop <= 0 && scar < 0.75 && s.state !== 'rest' && this.ctx.effects.night.value < 0.4 && this.ctx.effects.rain.value < 0.3 && s.rnd.next() < dt * 0.05) {
+        s.hop = 1;
+        s.hopAmp = 0.065;
+        s.hopAmp = 0.044;
       }
-      const hopY = s.hop > 0 ? Math.sin((1 - s.hop) * Math.PI) * 0.065 : 0;
+      const hopY = s.hop > 0 ? Math.sin((1 - s.hop) * Math.PI) * s.hopAmp : 0;
       if (s.hop > 0) s.hop = Math.max(0, s.hop - dt * 2.2);
       // Align sheep gently to terrain hillside pitch so they never float on slopes.
       const hx = Math.cos(s.heading) * 0.035, hz = Math.sin(s.heading) * 0.035;
@@ -548,7 +553,7 @@ export class PastureLife implements LifeModule {
       s.root.position.set(s.tile.hex.x + s.x, ground - 0.003 + bob + hopY - s.lie * 0.022 * k * SHEEP_SCALE, s.tile.hex.z + s.z);
       s.root.rotation.set(Math.sin(s.gait) * 0.04 * stride, -s.heading, THREE.MathUtils.clamp(slopePitch, -0.35, 0.35), 'YXZ');
       // The flock wears tracks through the grass where it walks, and flattens it where it lies.
-      if (speed > 0.005 || s.lie > 0.5) this.ctx.effects.trail.stamp(s.tile.hex.x + s.x, s.tile.hex.z + s.z, 0.05 * k, dt * (s.lie > 0.5 ? 0.35 : speed * 3));
+      if (scar < 0.75 && (speed > 0.005 || s.lie > 0.5)) this.ctx.effects.trail.stamp(s.tile.hex.x + s.x, s.tile.hex.z + s.z, 0.05 * k, dt * (s.lie > 0.5 ? 0.35 : speed * 3));
       // Head: nibble bursts alternating with brief chewing pauses when grazing; saccadic attentive
       // glances when looking or resting; steady nodding when walking.
       let pitch: number, lift: number, turn: number;
@@ -664,6 +669,7 @@ export class PastureLife implements LifeModule {
     flock.forEach((s, i) => {
       this.ctx.animator.wait(i * 0.12).then(() => {
         s.hop = 1;
+        s.hopAmp = 0.065;
         s.state = 'look';
         s.timer = 2;
         const p = s.root.position;

@@ -152,6 +152,8 @@ interface Kiln {
   flare: number;
   stacks: THREE.Object3D[];
   shovel: THREE.Object3D | null;
+  shovelPos: THREE.Vector3 | null;
+  digPhase: number;
   glow: Lamp;
 }
 
@@ -271,6 +273,7 @@ export class HillsLife implements LifeModule {
       }
       // A digger working a bench of the clay pit, next to a full brick stack.
       let shovel: THREE.Object3D | null = null;
+      let shovelPos: THREE.Vector3 | null = null;
       const pit = t.shape.features.pit;
       if (pit) {
         const a = Math.atan2(-pit.z, -pit.x);
@@ -283,16 +286,18 @@ export class HillsLife implements LifeModule {
         arm.position.set(0.004, 0.02, 0);
         arm.add(props.mesh(digger.tool, mat));
         man.add(arm);
-        man.position.set(t.hex.x + dx, t.shape.height(dx, dz) - 0.002, t.hex.z + dz);
+        const my = t.shape.height(dx, dz) - 0.002;
+        man.position.set(t.hex.x + dx, my, t.hex.z + dz);
         man.rotation.y = -a - Math.PI / 2;
         man.scale.setScalar(FOLK_SCALE);
         group.add(man);
         shovel = arm;
+        shovelPos = new THREE.Vector3(t.hex.x + dx, my + 0.032, t.hex.z + dz);
       }
       const smokeAt = new THREE.Vector3(0.025, 0.142, -0.015).multiplyScalar(KILN_SCALE).applyAxisAngle(new THREE.Vector3(0, 1, 0), root.rotation.y).add(root.position);
       // The fire lights the yard in front of the kiln mouth (it burns by day too, unseen in the sun).
       const glow = this.ctx.lamps.add(root, { x: 0, y: 0.025, z: 0.1 }, { color: FIRE, distance: 0.75, strength: 0.9, day: 0.6, flicker: 0 });
-      this.kilns.push({ tile: t, root, fire, setFire, smokeAt, smokeTimer: Math.random(), flare: 0, stacks, shovel, glow });
+      this.kilns.push({ tile: t, root, fire, setFire, smokeAt, smokeTimer: Math.random(), flare: 0, stacks, shovel, shovelPos, digPhase: (t.hex.id * 0.31) % 1, glow });
     }
   }
 
@@ -300,21 +305,36 @@ export class HillsLife implements LifeModule {
     this.rest = shelter(this.rest, this.ctx.effects.rain.value, dt);
     for (const k of this.kilns) {
       const rise = this.ctx.effects.riseValues[k.tile.hex.id] ?? 0;
+      const scar = this.ctx.effects.scarValues[k.tile.hex.id] ?? 0;
+      const aliveK = 1 - THREE.MathUtils.smoothstep(scar, 0.75, 0.96);
       const blighted = this.ctx.effects.get(k.tile.hex.id).y > 0.5;
-      // (Out on a hex pollution has destroyed: the kiln is gone with everything else.)
-      k.fire.visible = rise > -0.02 && (this.ctx.effects.scarValues[k.tile.hex.id] ?? 0) < 0.85;
+      // (Out on a hex pollution has destroyed: ease out smoothly as tilePropMaterial shrinks the kiln.)
+      k.fire.visible = rise > -0.02 && aliveK > 0.02;
+      k.fire.scale.setScalar(Math.max(0.001, aliveK));
       k.flare = Math.max(0, k.flare - dt * 0.7);
       if (k.shovel) {
-        // Dig, lift, toss: a slow working rhythm (faster after production).
-        const u = (t * (blighted ? 0.35 : 0.8) * (1 + k.flare) + k.tile.hex.id * 0.31) % 1;
+        // Incremental phase avoids backward spinning when `flare` decays or `blighted` toggles.
+        const prev = k.digPhase;
+        k.digPhase = (k.digPhase + dt * (blighted ? 0.35 : 0.8) * (1 + k.flare)) % 1;
+        const u = k.digPhase;
         // (Planted in the clay through heavy rain: see shelter.)
         k.shovel.rotation.x = THREE.MathUtils.lerp(u < 0.5 ? 0.9 - u * 1.2 : 0.3 - Math.sin((u - 0.5) * Math.PI * 2) * 1.0, 0.9, this.rest);
+        // Subtle dry clay crumbs flicked off at the shovel toss apex.
+        if (k.shovelPos && prev < 0.75 && u >= 0.75 && rise > -0.02 && aliveK > 0.5 && this.rest < 0.25) {
+          for (let j = 0; j < 2; j++) {
+            this.ctx.particles.dust.emit({
+              x: k.shovelPos.x, y: k.shovelPos.y, z: k.shovelPos.z,
+              vx: (Math.random() - 0.5) * 0.07, vy: 0.05 + Math.random() * 0.04, vz: (Math.random() - 0.5) * 0.07,
+              life: 0.5 + Math.random() * 0.25, size: 0.011, color: '#a85a38', alpha: 0.45, gravity: 0.28, drag: 0.6,
+            });
+          }
+        }
       }
       const flicker = 0.75 + Math.sin(t * 13 + k.tile.hex.id) * 0.12 + Math.sin(t * 29) * 0.08;
       const heat = (blighted ? 0.25 : 1) * flicker + k.flare * 2.5;
       // A fire burns by day too, so its floor is high; at night it glows like every other light.
-      k.setFire(heated.copy(FIRE).multiplyScalar(heat * lampLevel(this.ctx.effects.night.value, 0.85)));
-      k.glow.gain = rise > -0.02 ? heat : 0;
+      k.setFire(heated.copy(FIRE).multiplyScalar(heat * aliveK * lampLevel(this.ctx.effects.night.value, 0.85)));
+      k.glow.gain = rise > -0.02 ? heat * aliveK : 0;
       k.smokeTimer -= dt * (blighted ? 0.3 : 1) * (1 + k.flare * 4);
       if (k.smokeTimer <= 0 && rise > -0.05) {
         k.smokeTimer = 0.28 + Math.random() * 0.2;

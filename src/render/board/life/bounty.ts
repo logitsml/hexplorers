@@ -81,6 +81,7 @@ interface Working {
   heap: THREE.Vector3;
   spate: number;
   swing: number;
+  panPhase: number;
   lift: number;
   smokeTimer: number;
   spillTimer: number;
@@ -225,7 +226,7 @@ export class BountyLife implements LifeModule {
       this.works.push({
         tile: t, root, panArm, pickArm, fire, glow, tail, pan, heap, crew, lantern, lanternGlow, sheave, kibble, hoist: t.hex.id * 0.37,
         smokeAt: new THREE.Vector3(fx, fy + 0.03, fz),
-        spate: 0, swing: 0, lift: 0, smokeTimer: Math.random(), spillTimer: 0, glintTimer: Math.random(),
+        spate: 0, swing: 0, panPhase: t.hex.id, lift: 0, smokeTimer: Math.random(), spillTimer: 0, glintTimer: Math.random(),
         rnd: new Rand(t.shape.seed * 3 + 1),
       });
     }
@@ -433,13 +434,18 @@ export class BountyLife implements LifeModule {
     for (const w of this.works) {
       const id = w.tile.hex.id;
       const rise = effects.riseValues[id] ?? 0;
-      // (On a hex pollution has destroyed the working is abandoned: no one at it, no fire, no lamp.)
-      const alive = (effects.scarValues[id] ?? 0) < 0.85;
+      const scar = effects.scarValues[id] ?? 0;
+      // (On a hex pollution has destroyed the working is abandoned: ease fire/lamp out smoothly.)
+      const alive = scar < 0.995;
+      const aliveK = 1 - THREE.MathUtils.smoothstep(scar, 0.75, 0.96);
       const up = rise > -0.05 && alive;
       const blighted = effects.get(id).y > 0.5;
       for (const c of w.crew) c.visible = alive;
-      if (w.lantern) w.lantern.visible = up;
-      if (w.lanternGlow) w.lanternGlow.gain = up ? flame * 0.8 : 0;
+      if (w.lantern) {
+        w.lantern.visible = up && aliveK > 0.02;
+        w.lantern.scale.setScalar(Math.max(0.001, aliveK));
+      }
+      if (w.lanternGlow) w.lanternGlow.gain = up ? flame * 0.8 * aliveK : 0;
       // The hoist: the kibble comes up the shaft, waits at the head, goes back down and waits below
       // (faster in spate), and the wheel turns with the rope.
       if (w.sheave && w.kibble && alive) {
@@ -455,8 +461,9 @@ export class BountyLife implements LifeModule {
       const pace = blighted ? 0.35 : 1;
       w.spate = Math.max(0, w.spate - dt * 0.35);
       w.lift = Math.max(0, w.lift - dt * 0.5);
-      // The pan swirls in slow circles, and comes up to the light when there is gold in it.
-      const sw = t * 2.2 * pace + id;
+      // Incremental pan phase prevents arm phase teleports whenever `blighted` toggles.
+      w.panPhase = (w.panPhase + dt * 2.2 * pace) % (Math.PI * 2);
+      const sw = w.panPhase;
       // (In heavy rain both stop work, the pan held still and the pick grounded: see shelter.)
       const rest = this.rest;
       w.panArm.rotation.set(Math.sin(sw) * 0.18 * (1 - rest), 0, -0.55 + Math.cos(sw) * 0.12 * (1 - rest) - w.lift * 0.9);
@@ -465,9 +472,9 @@ export class BountyLife implements LifeModule {
       const u = w.swing;
       w.pickArm.rotation.z = (u < 0.72 ? -2.6 * (u / 0.72) : -2.6 + 2.6 * Math.min(1, (u - 0.72) / 0.07)) * (1 - rest);
       // The fire flickers; by night it glows like every other light.
-      const flick = flame * (0.9 + Math.sin(t * 7 + id * 3) * 0.1);
-      w.fire.scale.set(1, 0.85 + Math.sin(t * 9 + id) * 0.15, 1);
-      w.fire.visible = up;
+      const flick = flame * (0.9 + Math.sin(t * 7 + id * 3) * 0.1) * aliveK;
+      w.fire.scale.set(aliveK, (0.85 + Math.sin(t * 9 + id) * 0.15) * aliveK, aliveK);
+      w.fire.visible = up && aliveK > 0.02;
       w.glow.gain = up ? flick * (blighted ? 0.4 : 1) : 0;
       if (!up) continue;
       const lift = Math.max(0, rise);
