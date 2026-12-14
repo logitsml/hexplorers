@@ -391,9 +391,14 @@ export class BoardView {
       this.still.add(tok.group);
       this.tokens.set(hex.id, tok);
     }
+    // Particles: the world's shared pools (bound before syncNumbers or any piece helper can touch them).
+    this.dust = world.particles.dust;
+    this.smoke = world.particles.smoke;
+    this.sparkle = world.particles.sparkle;
+
     // A resumed game's discs show the numbers its hexes bear now (a resurvey's swaps, pollution's
     // losses), not the printed ones the first commit after the intro would otherwise correct.
-    this.syncNumbers(state);
+    this.syncNumbers(state, false);
     // The fishing grounds' rafts, floats, fish and gulls.
     const ext = world.ext;
     if (ext) {
@@ -444,11 +449,6 @@ export class BoardView {
     this.still.add(this.robber);
     this.still.add(this.crowFlock.group);
     this.crowsDue = state.robberHex !== null && !barren(lookOf(this.board.hexes[state.robberHex]?.terrain ?? 'desert'));
-
-    // Particles: the world's shared pools.
-    this.dust = world.particles.dust;
-    this.smoke = world.particles.smoke;
-    this.sparkle = world.particles.sparkle;
 
     // Placement markers (instanced, pulsing gold).
     const { markerMat, ring, bar } = this.parts;
@@ -2751,7 +2751,7 @@ export class BoardView {
    * Reprint the discs whose numbers have changed: a resurvey swaps them, and pollution takes them
    * away for good (a disc with no number left is lifted off the board).
    */
-  private syncNumbers(s: GameState) {
+  private syncNumbers(s: GameState, animate = true) {
     if (!s.options.modules.length) return;
     for (const hex of s.board.hexes) {
       const tok = this.tokens.get(hex.id);
@@ -2764,7 +2764,7 @@ export class BoardView {
         tok.setNumbers(now);
         tok.group.scale.setScalar(1);
         tok.group.visible = true;
-      } else if (was.length && tok.group.visible) {
+      } else if (animate && was.length && tok.group.visible) {
         const g = tok.group;
         this.dustBurst(new THREE.Vector3(g.position.x, g.position.y, g.position.z), 10, 0.14);
         this.anim.tween({
