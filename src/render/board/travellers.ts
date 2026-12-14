@@ -12,6 +12,7 @@ import type { Board, PlayerColor, PlayerId } from '../../engine';
 import { MeshBuilder, compose, smoothSphere } from './geom';
 import { PLAYER_PALETTE, ROAD_LENGTH } from './pieces';
 import { SURFACE } from './surfaces';
+import type { SharedBatchMaterial } from './standInBatch';
 import { BRIDGE, deckY, edgeFrame, roadFrame } from './layout';
 import type { LampLights } from '../fx/lampLights';
 import { WINDOW_LIGHT, lampColor } from '../fx/lamps';
@@ -538,7 +539,7 @@ export class Travellers {
   constructor(
     private board: Board,
     private colors: PlayerColor[],
-    private material: THREE.Material | ((batch: THREE.BatchedMesh) => THREE.Material),
+    private material: THREE.Material | SharedBatchMaterial | ((batch: THREE.BatchedMesh) => THREE.Material),
     private ground: (x: number, z: number) => number,
     private roads: Map<number, { owner: PlayerId; obj: THREE.Object3D }>,
     private buildings: Map<number, { owner: PlayerId; obj: THREE.Object3D; kind: string }>,
@@ -589,6 +590,10 @@ export class Travellers {
         batch = this.batch = new THREE.BatchedMesh(BATCH_PARTS, this.batchRoom.vertices, this.batchRoom.indices);
         this.ownedMat = this.material(batch);
         batch.material = this.ownedMat;
+      } else if ('material' in this.material) {
+        batch = this.batch = new THREE.BatchedMesh(BATCH_PARTS, this.batchRoom.vertices, this.batchRoom.indices);
+        this.material.bind?.(batch);
+        batch.material = this.material.material;
       } else {
         batch = this.batch = new THREE.BatchedMesh(BATCH_PARTS, this.batchRoom.vertices, this.batchRoom.indices, this.material);
       }
@@ -620,6 +625,8 @@ export class Travellers {
         this.ownedMat?.dispose();
         this.ownedMat = this.material(batch);
         batch.material = this.ownedMat;
+      } else if ('material' in this.material) {
+        this.material.bind?.(batch);
       }
     }
     return batch.addInstance(gid);
@@ -1314,6 +1321,7 @@ export class Travellers {
   }
 
   dispose() {
+    if (this.batch && typeof this.material !== 'function' && 'material' in this.material) this.material.unbind?.(this.batch);
     this.batch?.dispose();
     this.batch = null;
     this.ownedMat?.dispose();

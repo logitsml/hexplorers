@@ -25,6 +25,7 @@ const SAILS = new Set(['ship', 'merchant', 'corsair', 'longship']);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 import { MARKS_SCALE, SEA_LEVEL, edgeFrame, hexSdf, roadFrame } from './layout';
+import type { SharedBatchMaterial } from './standInBatch';
 import { Animator, ease } from '../util/tween';
 import { waterBurst, type ParticleSystem } from '../fx/particles';
 import type { Lamp, LampLights } from '../fx/lampLights';
@@ -198,7 +199,7 @@ export class ModuleMarks {
 
   constructor(
     private board: Board,
-    private material: THREE.Material | ((batch: THREE.BatchedMesh) => THREE.Material),
+    private material: THREE.Material | SharedBatchMaterial | ((batch: THREE.BatchedMesh) => THREE.Material),
     private ctx: MarksContext,
   ) {
     this.group.name = 'module marks';
@@ -217,6 +218,8 @@ export class ModuleMarks {
         this.ownedMat?.dispose();
         this.ownedMat = this.material(batch);
         batch.material = this.ownedMat;
+      } else if ('material' in this.material) {
+        this.material.bind?.(batch);
       }
     }
     return batch.addInstance(id);
@@ -230,6 +233,10 @@ export class ModuleMarks {
         batch = this.batch = new THREE.BatchedMesh(MARKS_CAPACITY, this.room.vertices, this.room.indices);
         this.ownedMat = this.material(batch);
         batch.material = this.ownedMat;
+      } else if ('material' in this.material) {
+        batch = this.batch = new THREE.BatchedMesh(MARKS_CAPACITY, this.room.vertices, this.room.indices);
+        this.material.bind?.(batch);
+        batch.material = this.material.material;
       } else {
         batch = this.batch = new THREE.BatchedMesh(MARKS_CAPACITY, this.room.vertices, this.room.indices, this.material);
       }
@@ -1442,6 +1449,7 @@ export class ModuleMarks {
       p.obj.removeFromParent();
     }
     this.pieces.clear();
+    if (this.batch && typeof this.material !== 'function' && 'material' in this.material) this.material.unbind?.(this.batch);
     this.batch?.dispose();
     this.batch = null;
     this.ownedMat?.dispose();

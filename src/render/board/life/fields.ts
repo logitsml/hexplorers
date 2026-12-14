@@ -31,7 +31,7 @@ import {
 import { CORNER_OFFSETS } from '../../../engine/board';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose } from '../geom';
-import { bumpedNormal, detailFade, pooled, scarFor, scorch, tilePropMaterial } from '../materials';
+import { bumpedNormal, detailFade, pooled, scarFor, scorch } from '../materials';
 import { SURFACE } from '../surfaces';
 import type { TileInfo } from '../tiles';
 import type { Reserved } from '../decor';
@@ -293,32 +293,31 @@ export class FieldsLife implements LifeModule {
     // One crop material for every field: which tile, and its centre, come with the geometry.
     const canopyMat = this.tiles.length ? pooled(effects, 'canopy', () => this.canopyMaterial()) : null;
     if (canopyMat) this.disposables.push(canopyMat);
+    const stookOpts = { roughness: 0.85 };
+    const towerOpts = { roughness: 0.85, surfaces: true };
     for (const t of this.tiles) {
       // Crop canopy.
       const canopy = this.buildCanopy(t, canopyMat!);
       group.add(canopy);
       this.disposables.push(canopy.geometry);
-      const mat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85 });
-      this.disposables.push(mat);
-      const a = this.anchors.get(t.hex.id)!;
-      const towerMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85, surfaces: true });
-      this.disposables.push(towerMat);
-      const tower = props.mesh(mill.tower, towerMat);
+      const tid = t.hex.id;
+      const a = this.anchors.get(tid)!;
+      const tower = props.tile(mill.tower, tid, towerOpts);
       const y = t.shape.height(a.x, a.z) - 0.004;
       tower.position.set(t.hex.x + a.x, y, t.hex.z + a.z);
       // Face the sails roughly towards the default camera with some variety.
-      const yaw = Math.PI * 0.15 + Math.sin(t.hex.id * 3.1) * 0.6;
+      const yaw = Math.PI * 0.15 + Math.sin(tid * 3.1) * 0.6;
       tower.rotation.y = yaw;
       tower.scale.setScalar(1.6);
       tower.castShadow = tower.receiveShadow = true;
-      const sails = props.mesh(mill.sails, towerMat);
+      const sails = props.tile(mill.sails, tid, towerOpts);
       sails.position.set(0, 0.2, 0.066);
       sails.castShadow = true;
       tower.add(sails);
       group.add(tower);
-      this.mills.push({ tile: t, sails, speed: 0.7 + Math.sin(t.hex.id) * 0.15, boost: 0, angle: t.hex.id, spin: 0.7, x: tower.position.x, z: tower.position.z });
-      for (const s of this.stooks.get(t.hex.id)!) {
-        const m = props.mesh(stookGeo, mat);
+      this.mills.push({ tile: t, sails, speed: 0.7 + Math.sin(tid) * 0.15, boost: 0, angle: tid, spin: 0.7, x: tower.position.x, z: tower.position.z });
+      for (const s of this.stooks.get(tid)!) {
+        const m = props.tile(stookGeo, tid, stookOpts);
         m.position.set(t.hex.x + s.x, t.shape.height(s.x, s.z) - 0.003, t.hex.z + s.z);
         m.rotation.y = s.x * 13;
         m.scale.setScalar(1.3);

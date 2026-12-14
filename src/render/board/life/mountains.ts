@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose, displace, smoothSphere } from '../geom';
 import { SURFACE } from '../surfaces';
-import { pooled, tilePropMaterial } from '../materials';
+import { pooled } from '../materials';
 import type { TileInfo } from '../tiles';
 import type { Reserved } from '../decor';
 import { shelter, type LifeContext, type LifeModule } from './common';
@@ -397,7 +397,6 @@ interface Mine {
   lantern: THREE.Object3D;
   setLantern(c: THREE.Color): void;
   crystals: THREE.Object3D[];
-  crystalMat: THREE.MeshStandardNodeMaterial;
   cartT: number;
   cartDir: number;
   pause: number;
@@ -462,19 +461,19 @@ export class MountainsLife implements LifeModule {
     const goatGeo = makeGoat();
     this.disposables.push(goatGeo);
     this.disposables.push(entranceGeo, cartGeo, heapGeo, crystalGeo, lanternGeo, frameGeo, wheelGeo, shedGeo, minerGeo, pickGeo);
+    const baseOpts = { roughness: 0.85 };
+    const surfOpts = { roughness: 0.85, surfaces: true };
+    const crystalOpts = { roughness: 0.15, metalness: 0.2, emissive: [0.1, 0.25, 0.5] as [number, number, number] };
     for (const t of this.tiles) {
       const sp = this.spots.get(t.hex.id)!;
-      const mat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85 });
-      const surfMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85, surfaces: true });
-      const crystalMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.15, metalness: 0.2, emissive: [0.1, 0.25, 0.5] });
-      this.disposables.push(mat, surfMat, crystalMat);
+      const tid = t.hex.id;
       const root = new THREE.Group();
       const y = t.shape.height(sp.x, sp.z) - 0.004;
       root.position.set(t.hex.x + sp.x, y, t.hex.z + sp.z);
       // Local +z points out of the tunnel along the rails.
       root.rotation.y = Math.PI / 2 - sp.yaw;
       root.scale.setScalar(2.1);
-      const ent = props.mesh(entranceGeo, surfMat);
+      const ent = props.tile(entranceGeo, tid, surfOpts);
       ent.castShadow = ent.receiveShadow = true;
       root.add(ent);
       // Its colour is this mine's lamp: one batched glow on WebGPU, else a material of the tile's own
@@ -483,7 +482,7 @@ export class MountainsLife implements LifeModule {
       let lantern: THREE.Object3D, setLantern: (c: THREE.Color) => void;
       if (lit) ({ obj: lantern, set: setLantern } = lit);
       else {
-        const lanternMat = pooled(effects, `mineLantern:${t.hex.id}`, () => new THREE.MeshBasicNodeMaterial({ color: '#ffcf7a' }));
+        const lanternMat = pooled(effects, `mineLantern:${tid}`, () => new THREE.MeshBasicNodeMaterial({ color: '#ffcf7a' }));
         this.disposables.push(lanternMat);
         lantern = new THREE.Mesh(lanternGeo, lanternMat);
         setLantern = (c) => lanternMat.color.copy(c);
@@ -491,7 +490,7 @@ export class MountainsLife implements LifeModule {
       lantern.position.set(0.036, 0.044, 0.03);
       root.add(lantern);
       const glow = this.ctx.lamps.add(root, { x: 0.036, y: 0.046, z: 0.04 }, { color: LANTERN, distance: 0.45, strength: 0.35, pool: 0.32 });
-      const heap = props.mesh(heapGeo, mat);
+      const heap = props.tile(heapGeo, tid, baseOpts);
       heap.position.set(-0.045, 0, RAIL_LEN - 0.005);
       heap.castShadow = heap.receiveShadow = true;
       root.add(heap);
@@ -500,37 +499,37 @@ export class MountainsLife implements LifeModule {
         [-0.05, 0.03],
         [0.06, RAIL_LEN - 0.01],
       ]) {
-        const c = props.mesh(crystalGeo, crystalMat);
+        const c = props.tile(crystalGeo, tid, crystalOpts);
         c.position.set(cx, 0, cz);
         root.add(c);
         crystals.push(c);
       }
-      const cart = props.mesh(cartGeo, surfMat);
+      const cart = props.tile(cartGeo, tid, surfOpts);
       cart.castShadow = true;
       root.add(cart);
       // Headframe with a turning hoist wheel beside the portal, an ore shed opposite.
-      const frame = props.mesh(frameGeo, surfMat);
+      const frame = props.tile(frameGeo, tid, surfOpts);
       frame.position.set(0.075, 0, 0.02);
       frame.castShadow = frame.receiveShadow = true;
       root.add(frame);
-      const wheel = props.mesh(wheelGeo, surfMat);
+      const wheel = props.tile(wheelGeo, tid, surfOpts);
       wheel.position.set(0.075, 0.108, 0.02);
       wheel.rotation.y = Math.PI / 2;
       wheel.castShadow = true;
       root.add(wheel);
-      const shed = props.mesh(shedGeo, surfMat);
+      const shed = props.tile(shedGeo, tid, surfOpts);
       shed.position.set(-0.085, 0, 0.035);
       shed.rotation.y = 0.35;
       shed.castShadow = shed.receiveShadow = true;
       root.add(shed);
       // A miner working the ore heap.
       const miner = new THREE.Group();
-      const body = props.mesh(minerGeo, mat);
+      const body = props.tile(minerGeo, tid, baseOpts);
       body.castShadow = true;
       miner.add(body);
       const pick = new THREE.Group();
       pick.position.set(0.004, 0.022, 0);
-      const pickMesh = props.mesh(pickGeo, surfMat);
+      const pickMesh = props.tile(pickGeo, tid, surfOpts);
       pick.add(pickMesh);
       miner.add(pick);
       miner.position.set(-0.02, 0, RAIL_LEN + 0.012);
@@ -544,14 +543,14 @@ export class MountainsLife implements LifeModule {
       for (let g = 0; g < 2; g++) {
         const p = this.foothold(t, grnd);
         if (!p) continue;
-        const obj = props.mesh(goatGeo, mat);
+        const obj = props.tile(goatGeo, tid, baseOpts);
         obj.castShadow = true;
         // (A goat's back comes to a person's waist and a little more: see pasture.ts on sizes.)
         obj.scale.setScalar(1.44);
         group.add(obj);
         this.goats.push({ tile: t, obj, x: p.x, z: p.z, from: p, to: p, hop: 1, wait: grnd.range(1, 6), rnd: grnd });
       }
-      this.mines.push({ tile: t, root, wheel, pick, miner, cart, lantern, setLantern, crystals, crystalMat, cartT: Math.random(), cartDir: 1, pause: Math.random() * 2, rush: 0, pickPhase: (t.hex.id * 0.37) % 1, glow });
+      this.mines.push({ tile: t, root, wheel, pick, miner, cart, lantern, setLantern, crystals, cartT: Math.random(), cartDir: 1, pause: Math.random() * 2, rush: 0, pickPhase: (tid * 0.37) % 1, glow });
     }
   }
 

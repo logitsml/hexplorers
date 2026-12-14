@@ -14,7 +14,7 @@
 import { writeMatrix, writeValue } from '../util/matrices';
 import * as THREE from 'three/webgpu';
 import { capacity } from './instancing';
-import { propBatchedMaterial, propInstancedMaterial, propLookOf, tilePropInstancedMaterial, tilePropOf, type PropOptions, type TileEffects } from './materials';
+import { pooled, propBatchedSlot, propInstancedMaterial, propLookOf, tilePropInstancedMaterial, tilePropOf, type PropOptions, type TileEffects, type TilePropOptions } from './materials';
 import { StandInBatch } from './standInBatch';
 
 interface Stand {
@@ -100,7 +100,8 @@ export class PropBatches {
   glow(geo: THREE.BufferGeometry, color: THREE.Color): { obj: THREE.Object3D; set(c: THREE.Color): void } | null {
     if (!this.loose) return null;
     if (!this.glowing) {
-      this.glowing = new StandInBatch(() => new THREE.MeshBasicNodeMaterial({ color: '#ffffff' }), { instances: 32, vertices: 4096, indices: 8192 }, { castShadow: false, receiveShadow: false }, this.loose, this.stage, 'glow');
+      const mat = pooled(this.effects, 'propGlow', () => new THREE.MeshBasicNodeMaterial({ color: '#ffffff' }));
+      this.glowing = new StandInBatch({ material: mat }, { instances: 32, vertices: 4096, indices: 8192 }, { castShadow: false, receiveShadow: false }, this.loose, this.stage, 'glow');
       if (this.stage.compiled && this.stage.warm) void this.stage.warm([this.glowing.mesh]);
     }
     const batch = this.glowing;
@@ -124,13 +125,24 @@ export class PropBatches {
     const key = `${JSON.stringify(look)}|${castShadow}|${layers}`;
     let batch = this.loosed.get(key);
     if (!batch) {
-      batch = new StandInBatch((mesh) => propBatchedMaterial(this.effects, look, mesh), { instances: 256, vertices: 32768, indices: 65536 }, { castShadow, receiveShadow: true, layers }, this.loose, this.stage, 'parts');
+      batch = new StandInBatch(propBatchedSlot(this.effects, look, key), { instances: 256, vertices: 32768, indices: 65536 }, { castShadow, receiveShadow: true, layers }, this.loose, this.stage, 'parts');
       // (A look first found mid-game: its mesh warms up hidden, see World.warm.)
       if (this.stage.compiled && this.stage.warm) void this.stage.warm([batch.mesh]);
       this.loosed.set(key, batch);
     }
     const obj = new THREE.Object3D();
     return batch.add(obj, geo) ? obj : null;
+  }
+
+  /**
+   * A prop bound to `tile` drawn as an instance on the shared tile-prop instanced material, without
+   * constructing an unused per-tile NodeMaterial in `tilePropMaterial` on each new random map.
+   */
+  tile(geo: THREE.BufferGeometry, tile: number, opts: TilePropOptions = {}): THREE.Object3D {
+    const twin = tilePropInstancedMaterial(this.effects, opts);
+    const obj = new THREE.Object3D();
+    this.stands.push({ obj, geo, material: twin, surfaces: !!opts.surfaces, tile, batch: null, flags: 0, mask: 0, seen: false });
+    return obj;
   }
 
   /**

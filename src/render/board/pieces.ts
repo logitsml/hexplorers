@@ -158,12 +158,12 @@ export const brightLift = (albedo: Node<'vec3'>) => brightLight(albedo, piecesNi
  * does in a piece's own space (cloth in the breeze, the size of its surface patterns) it does in
  * each instance's, by the instance's transform (see core/batchMatrix.ts).
  */
-export function pieceMaterial(night: FloatUniform, opts: { bright?: boolean } = {}, batch?: THREE.BatchedMesh): THREE.MeshStandardNodeMaterial {
+export function pieceMaterial(night: FloatUniform, opts: { bright?: boolean } = {}, batch?: THREE.BatchedMesh | Node<'mat4'>): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.58, metalness: 0 });
   const glow = attribute<'float'>('glow', 'float');
   const sway = attribute<'float'>('sway', 'float');
   const surfId = attribute<'float'>('surface', 'float');
-  const own = batch ? batchMatrix(batch) : null;
+  const own = batch ? ('isBatchedMesh' in batch ? batchMatrix(batch) : batch) : null;
   const size = own ? worldScale.mul(varying(mat3(own).mul(vec3(1, 0, 0)).length())) : worldScale;
   // Roof shingles, ashlar stone, brick, plaster, timber, metal, kerb joints, planking and sailcloth PBR in each piece's own space.
   const pbr = surfacePBR(surfId, positionGeometry, normalGeometry, size);

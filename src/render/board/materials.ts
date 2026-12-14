@@ -70,7 +70,7 @@ import { gust, windFor, windDir, windStrength } from '../env/wind';
 import { rainRings, sinceBreaker, surfSet, withUnderwaterCaustics } from '../env/surf';
 import { cloudShadeHere } from '../env/clouds';
 import { SURFACE, surfaceMetal, surfaceNormal, surfacePBR, worldScale } from './surfaces';
-import { batchMatrix } from '../core/batchMatrix';
+import { batchMatrix, dynamicBatchMatrix } from '../core/batchMatrix';
 
 /** Global weather wetness (0..1, set by World from Weather.wet) so player pieces and piers glisten in rain too. */
 export const weatherWet = uniform(0).setGroup(renderGroup);
@@ -1335,11 +1335,31 @@ export function propInstancedMaterial(effects: TileEffects, opts: PropOptions = 
  * propMaterial(effects, opts) for one batched mesh of parts (see standInBatch.ts): each part's
  * tile on its geometry as before, its size in the world (for the surface patterns) its instance's.
  */
-export function propBatchedMaterial(effects: TileEffects, opts: PropOptions, batch: THREE.BatchedMesh) {
+export function propBatchedMaterial(effects: TileEffects, opts: PropOptions, batch: THREE.BatchedMesh | Node<'mat4'>) {
   return makePropMaterial(effects, opts, false, batch);
 }
 
-function makePropMaterial(effects: TileEffects, opts: PropOptions, asInstance = false, batch?: THREE.BatchedMesh) {
+const batchedSlots = new WeakMap<TileEffects, Map<string, { material: THREE.MeshStandardNodeMaterial; bind(m: THREE.BatchedMesh): void; unbind(m: THREE.BatchedMesh): void }>>();
+
+/**
+ * Session-pooled batched prop material + dynamic matrix slot for `slotKey` so expansion games
+ * reuse one compiled shader across games instead of leaking fresh NodeMaterials per board.
+ */
+export function propBatchedSlot(effects: TileEffects, opts: PropOptions, slotKey: string) {
+  let map = batchedSlots.get(effects);
+  if (!map) batchedSlots.set(effects, (map = new Map()));
+  let entry = map.get(slotKey);
+  if (!entry) {
+    const slot = dynamicBatchMatrix();
+    const material = makePropMaterial(effects, opts, false, slot.node);
+    material.dispose = () => {};
+    entry = { material, bind: slot.bind, unbind: slot.unbind };
+    map.set(slotKey, entry);
+  }
+  return entry;
+}
+
+function makePropMaterial(effects: TileEffects, opts: PropOptions, asInstance = false, batch?: THREE.BatchedMesh | Node<'mat4'>) {
   const m = new THREE.MeshStandardNodeMaterial({ roughness: opts.roughness ?? 0.75, metalness: opts.metalness ?? 0 });
   const tile = opts.instanced || asInstance ? attribute<'float'>('aTile', 'float') : attribute<'float'>('tile', 'float');
   const fx = fxFor(effects, tile);
@@ -1353,7 +1373,8 @@ function makePropMaterial(effects: TileEffects, opts: PropOptions, asInstance = 
   }
   // Optional surface PBR (albedo shade, 1-px tangent normals, roughness, metalness) + upward-facing rain wetness.
   const surfId = attribute<'float'>('surface', 'float');
-  const size = asInstance ? worldScale.mul(attribute<'float'>('aScale', 'float')) : batch ? worldScale.mul(varying(mat3(batchMatrix(batch)).mul(vec3(1, 0, 0)).length() as unknown as FloatNode) as unknown as FloatNode) : worldScale;
+  const own = batch ? ('isBatchedMesh' in batch ? batchMatrix(batch) : batch) : null;
+  const size = asInstance ? worldScale.mul(attribute<'float'>('aScale', 'float')) : own ? worldScale.mul(varying(mat3(own).mul(vec3(1, 0, 0)).length() as unknown as FloatNode) as unknown as FloatNode) : worldScale;
   const pbr = opts.surfaces ? surfacePBR(surfId, positionGeometry, normalGeometry, size) : null;
   const upWet = effects.wet.mul(smoothstep(0.32, 0.84, normalWorld.y));
   const albedo = pbr ? vertexAlbedo().mul(pbr.z) : vertexAlbedo();

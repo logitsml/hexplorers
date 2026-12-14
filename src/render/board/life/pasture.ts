@@ -8,7 +8,7 @@ import { CORNER_OFFSETS } from '../../../engine/board';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose, displace, smoothSphere, softenNormals, v3 } from '../geom';
 import { SURFACE } from '../surfaces';
-import { propMaterial, tilePropMaterial } from '../materials';
+import { propMaterial } from '../materials';
 import type { TileInfo } from '../tiles';
 import type { Decor, Reserved } from '../decor';
 import { RIM, TILE_SCALE, TOKEN_CLEAR } from '../layout';
@@ -475,16 +475,14 @@ export class PastureLife implements LifeModule {
       makeSheep(5, { lamb: true, black: true }),
     ];
     variants.forEach((v) => this.disposables.push(v.body, v.head, v.leg));
+    const woodOpts = { roughness: 0.85, surfaces: true };
+    const postEntries: { m: THREE.Matrix4; tile: number; sy: number }[] = [];
+    const railEntries: { m: THREE.Matrix4; tile: number }[] = [];
     for (const t of this.tiles) {
-      const woodMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85, surfaces: true });
-      this.disposables.push(woodMat);
-      const loop = this.loops.get(t.hex.id)!;
-      const gate = this.gates.get(t.hex.id)!;
+      const tid = t.hex.id;
+      const loop = this.loops.get(tid)!;
+      const gate = this.gates.get(tid)!;
       const n = loop.length;
-      const postMesh = instancedMesh(postGeo, woodMat, n);
-      const railMesh = instancedMesh(railGeo, woodMat, n);
-      const m = new THREE.Matrix4();
-      let railCount = 0;
       // (Where a river runs through the paddock, the fence stops at its banks; and short of an oil well's yard.)
       const river = t.shape.ctx.river;
       const wet = (x: number, z: number) => (!!river && !riverClear(river, x, z, 0)) || (!!t.shape.ctx.pad && onPad(t.shape.ctx.pad, x, z, 0.01));
@@ -493,33 +491,27 @@ export class PastureLife implements LifeModule {
         const q = loop[(i + 1) % n];
         const wx = t.hex.x + p.x, wz = t.hex.z + p.z;
         const y = t.shape.height(p.x, p.z) - 0.004;
-        if (wet(p.x, p.z)) {
-          postMesh.setMatrixAt(i, m.makeScale(0, 0, 0));
-          continue;
-        }
-        m.compose(new THREE.Vector3(wx, y, wz), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (i * 1.7) % 6.28), new THREE.Vector3(1, 1 + ((i * 7) % 5) * 0.03, 1));
-        postMesh.setMatrixAt(i, m);
+        if (wet(p.x, p.z)) continue;
+        const sy = 1 + ((i * 7) % 5) * 0.03;
+        postEntries.push({
+          m: new THREE.Matrix4().compose(new THREE.Vector3(wx, y, wz), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (i * 1.7) % 6.28), new THREE.Vector3(1, sy, 1)),
+          tile: tid,
+          sy,
+        });
         if (i === gate) continue; // open gate gap
         if ([0.25, 0.5, 0.75, 1].some((u) => wet(p.x + (q.x - p.x) * u, p.z + (q.z - p.z) * u))) continue;
         const dx = q.x - p.x, dz = q.z - p.z;
         const len = Math.hypot(dx, dz);
         const yq = t.shape.height(q.x, q.z) - 0.004;
         const rot = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.atan2(dz, dx), Math.atan2(yq - y, len), 'YZX'));
-        m.compose(new THREE.Vector3(wx, y, wz), rot, new THREE.Vector3(len, 1, 1));
-        railMesh.setMatrixAt(railCount++, m);
-      }
-      railMesh.count = railCount;
-      for (const mesh of [postMesh, railMesh]) {
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.instanceMatrix.needsUpdate = true;
-        mesh.computeBoundingSphere();
-        group.add(mesh);
-        this.posts.push(mesh);
+        railEntries.push({
+          m: new THREE.Matrix4().compose(new THREE.Vector3(wx, y, wz), rot, new THREE.Vector3(len, 1, 1)),
+          tile: tid,
+        });
       }
       // Open gate leaf swung inward.
       const gp = loop[gate], gq = loop[(gate + 1) % n];
-      const gateMesh = this.ctx.props.mesh(gateGeo, woodMat);
+      const gateMesh = this.ctx.props.tile(gateGeo, tid, woodOpts);
       const glen = Math.hypot(gq.x - gp.x, gq.z - gp.z) * 0.9;
       gateMesh.position.set(t.hex.x + gp.x, t.shape.height(gp.x, gp.z) - 0.004, t.hex.z + gp.z);
       gateMesh.rotation.y = -Math.atan2(gq.z - gp.z, gq.x - gp.x) - 1.1;
@@ -529,7 +521,7 @@ export class PastureLife implements LifeModule {
 
       const rnd = new Rand(t.shape.seed * 3 + 17);
       // (The paddock's bushes, its oak and its rocks, and its trough: a sheep's middle keeps half its length off them.)
-      const solids = this.decor()?.solids(t.hex.id, t.hex) ?? [];
+      const solids = this.decor()?.solids(tid, t.hex) ?? [];
       // Water trough somewhere inside.
       const inside = (x: number, z: number) => {
         const r = Math.hypot(x, z);
@@ -543,7 +535,7 @@ export class PastureLife implements LifeModule {
       for (let k = 0; k < 40; k++) {
         const x = rnd.range(-0.6, 0.6), z = rnd.range(-0.6, 0.6);
         if (!inside(x, z)) continue;
-        const tr = this.ctx.props.mesh(troughGeo, woodMat);
+        const tr = this.ctx.props.tile(troughGeo, tid, woodOpts);
         tr.position.set(t.hex.x + x, t.shape.height(x, z) - 0.002, t.hex.z + z);
         tr.rotation.y = rnd.range(0, Math.PI);
         tr.castShadow = true;
@@ -619,6 +611,42 @@ export class PastureLife implements LifeModule {
           inside,
         });
       }
+    }
+    // One shared instanced cedar-wood fence draw per part across every pasture (0 per-tile materials).
+    const fenceMat = propMaterial(effects, { roughness: 0.85, instanced: true, surfaces: true });
+    this.disposables.push(fenceMat);
+    if (postEntries.length) {
+      const postMesh = instancedMesh(postGeo, fenceMat, postEntries.length);
+      const cap = postMesh.instanceMatrix.count;
+      const pTile = new Float32Array(cap), pScale = new Float32Array(cap).fill(1);
+      postEntries.forEach((e, i) => {
+        postMesh.setMatrixAt(i, e.m);
+        pTile[i] = e.tile;
+        pScale[i] = 1 / e.sy;
+      });
+      postGeo.setAttribute('aTile', new THREE.InstancedBufferAttribute(pTile, 1));
+      postGeo.setAttribute('aRiseScale', new THREE.InstancedBufferAttribute(pScale, 1));
+      postMesh.castShadow = postMesh.receiveShadow = true;
+      postMesh.instanceMatrix.needsUpdate = true;
+      postMesh.computeBoundingSphere();
+      group.add(postMesh);
+      this.posts.push(postMesh);
+    }
+    if (railEntries.length) {
+      const railMesh = instancedMesh(railGeo, fenceMat, railEntries.length);
+      const cap = railMesh.instanceMatrix.count;
+      const rTile = new Float32Array(cap), rScale = new Float32Array(cap).fill(1);
+      railEntries.forEach((e, i) => {
+        railMesh.setMatrixAt(i, e.m);
+        rTile[i] = e.tile;
+      });
+      railGeo.setAttribute('aTile', new THREE.InstancedBufferAttribute(rTile, 1));
+      railGeo.setAttribute('aRiseScale', new THREE.InstancedBufferAttribute(rScale, 1));
+      railMesh.castShadow = railMesh.receiveShadow = true;
+      railMesh.instanceMatrix.needsUpdate = true;
+      railMesh.computeBoundingSphere();
+      group.add(railMesh);
+      this.posts.push(railMesh);
     }
     // One shared pooled PBR material across body, head & legs (surfaces drive wool/velvet/gloss/brass).
     const sheepMat = propMaterial(effects, { roughness: 0.95, instanced: true, fuzz: true, surfaces: true });

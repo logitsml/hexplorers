@@ -14,7 +14,8 @@ import { TokenFactory, type DiscCluster } from './tokens';
 import type { Grounds } from './grounds';
 import { seaLiftOf } from './seaLift';
 import { Harbours, RESOURCE_COLORS } from './ports';
-import { StandInBatch } from './standInBatch';
+import { StandInBatch, type SharedBatchMaterial } from './standInBatch';
+import { dynamicBatchMatrix } from '../core/batchMatrix';
 import { Travellers } from './travellers';
 import { Crows } from './crows';
 import { fogNumber, shownBoard } from './fogBoard';
@@ -170,6 +171,9 @@ interface ViewParts {
   pieceMat: THREE.MeshStandardNodeMaterial;
   roadMat: THREE.MeshStandardNodeMaterial;
   ghostMat: THREE.MeshStandardNodeMaterial;
+  buildBatchMat: SharedBatchMaterial;
+  travellerMat: SharedBatchMaterial;
+  marksMat: SharedBatchMaterial;
   flagMat: THREE.MeshStandardNodeMaterial;
   robberGeo: THREE.BufferGeometry;
   robberMat: THREE.MeshStandardNodeMaterial;
@@ -230,11 +234,21 @@ function viewParts(): ViewParts {
   const hexPhase = new Float32Array(HEX_MARKS * 6);
   for (let i = 0; i < hexPhase.length; i++) hexPhase[i] = Math.floor(i / 6) * 0.7;
   hexBar.setAttribute('aPhase', new THREE.InstancedBufferAttribute(hexPhase, 1));
+  // Session-pooled batched piece materials backed by mutable matrix-texture slots so new games
+  // never allocate fresh MeshStandardNodeMaterials or recompile the PBR surface shader graph.
+  const makeBatchSlot = (opts: { bright?: boolean }): SharedBatchMaterial => {
+    const slot = dynamicBatchMatrix();
+    const material = pieceMaterial(piecesNight, opts, slot.node);
+    return { material, bind: slot.bind, unbind: slot.unbind };
+  };
   return (parts = {
     markerTime,
     pieceMat: pieceMaterial(piecesNight),
     roadMat: roadMaterial(piecesNight),
     ghostMat,
+    buildBatchMat: makeBatchSlot({}),
+    travellerMat: makeBatchSlot({ bright: false }),
+    marksMat: makeBatchSlot({}),
     flagMat: flagMaterial(piecesNight),
     robberGeo: makeRobber(),
     robberMat: robberMaterial(piecesNight),
@@ -419,7 +433,7 @@ export class BoardView {
     this.travellers = new Travellers(
       this.board,
       this.colors,
-      (batch) => pieceMaterial(piecesNight, { bright: false }, batch),
+      this.parts.travellerMat,
       (x, z) => this.groundY(x, z),
       this.roads,
       this.buildings,
@@ -479,7 +493,7 @@ export class BoardView {
       const seats = this.colors.length;
       // (Every seat's shapes joined now, so its shaders are built for them by the game's start: see standInBatch.ts.)
       const shapes = this.colors.flatMap((c, seat) => [this.geo('settlement', c, seat), this.geo('city', c, seat)]);
-      this.buildBatch = new StandInBatch((mesh) => pieceMaterial(piecesNight, {}, mesh), { instances: 16 * seats, vertices: (verts('settlement') + verts('city')) * seats, indices: (idx('settlement') + idx('city')) * seats }, { castShadow: true, receiveShadow: true }, this.group, world.stage, 'buildings', shapes);
+      this.buildBatch = new StandInBatch(this.parts.buildBatchMat, { instances: 16 * seats, vertices: (verts('settlement') + verts('city')) * seats, indices: (idx('settlement') + idx('city')) * seats }, { castShadow: true, receiveShadow: true }, this.group, world.stage, 'buildings', shapes);
     }
     for (let v = 0; v < state.buildings.length; v++) {
       const b = state.buildings[v];
@@ -491,9 +505,9 @@ export class BoardView {
       else if (r?.kind === 'bridge') this.bridges.set(e, r.owner);
       if (r && r.kind !== 'road') this.crossings.set(e, r.owner);
     });
-    // The expansions' pieces, in one batch with a batch-bound piece material so surface scale & cloth sway honour each instance's transform.
+    // The expansions' pieces, in one batch sharing a session-pooled batch-bound piece material.
     if (ext) {
-      const marks = new ext.ModuleMarks(this.board, (batch) => pieceMaterial(piecesNight, {}, batch), {
+      const marks = new ext.ModuleMarks(this.board, this.parts.marksMat, {
       ground: (x, z) => this.groundY(x, z),
       smoke: world.particles.smoke,
       spray: world.particles.spray,

@@ -23,3 +23,43 @@ export function batchMatrix(mesh: THREE.BatchedMesh): Node<'mat4'> {
     return mat4(textureLoad(tex, ivec2(x, y)), textureLoad(tex, ivec2(x.add(1), y)), textureLoad(tex, ivec2(x.add(2), y)), textureLoad(tex, ivec2(x.add(3), y)));
   })() as unknown as Node<'mat4'>;
 }
+
+export interface BatchMatrixSlot {
+  readonly node: Node<'mat4'>;
+  bind(mesh: THREE.BatchedMesh): void;
+  unbind(mesh: THREE.BatchedMesh): void;
+}
+
+/**
+ * A reusable batched-mesh matrix reader backed by a mutable TextureNode, so a single session-cached
+ * material can serve every game's BatchedMesh in turn without constructing fresh materials or
+ * recompiling shaders (which otherwise leaks shader/node cache entries in Three.js WebGPU per game).
+ */
+export function dynamicBatchMatrix(): BatchMatrixSlot {
+  const placeholder = new THREE.DataTexture(new Float32Array(16), 4, 1, THREE.RGBAFormat, THREE.FloatType);
+  placeholder.needsUpdate = true;
+  const texNode = textureLoad(placeholder);
+  const node = Fn(() => {
+    const size = int((textureSize(texNode, int(0)) as unknown as Node<'ivec2'>).x).toConst();
+    const j = float(batchIndirectIndex).mul(4).toInt().toConst();
+    const x = j.mod(size).toConst();
+    const y = j.div(size).toConst();
+    return mat4(
+      textureLoad(texNode, ivec2(x, y)),
+      textureLoad(texNode, ivec2(x.add(1), y)),
+      textureLoad(texNode, ivec2(x.add(2), y)),
+      textureLoad(texNode, ivec2(x.add(3), y)),
+    );
+  })() as unknown as Node<'mat4'>;
+  return {
+    node,
+    bind(mesh: THREE.BatchedMesh) {
+      const t = (mesh as unknown as { _matricesTexture: THREE.DataTexture | null })._matricesTexture;
+      if (t) texNode.value = t;
+    },
+    unbind(mesh: THREE.BatchedMesh) {
+      const t = (mesh as unknown as { _matricesTexture: THREE.DataTexture | null })._matricesTexture;
+      if (t && texNode.value === t) texNode.value = placeholder;
+    },
+  };
+}

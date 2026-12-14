@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose, smoothSphere } from '../geom';
-import { tilePropMaterial, beachMaterial } from '../materials';
+import { beachMaterial } from '../materials';
 import { SEA_LEVEL } from '../layout';
 import { CORNER_OFFSETS } from '../../../engine/board';
 import type { TileInfo } from '../tiles';
@@ -189,8 +189,7 @@ export class CoastLife implements LifeModule {
       const [bx, bz] = CORNER_OFFSETS[(bch.side + 1) % 6];
       const u = rnd.range(0.3, 0.7), k = 1.09;
       const x = (ax + (bx - ax) * u) * k, z = (az + (bz - az) * u) * k;
-      const mat = tilePropMaterial(effects, t.hex.id, { roughness: 0.45 });
-      this.disposables.push(mat);
+      const sealOpts = { roughness: 0.45 };
       const root = new THREE.Group();
       // Rest on the sand itself (the beach slopes, so sample it).
       const ray = new THREE.Raycaster(new THREE.Vector3(t.hex.x + x, 1, t.hex.z + z), new THREE.Vector3(0, -1, 0));
@@ -199,11 +198,11 @@ export class CoastLife implements LifeModule {
       root.position.set(t.hex.x + x, y - 0.004, t.hex.z + z);
       root.rotation.y = -Math.atan2(bz - az, bx - ax) + (rnd.chance(0.5) ? 0 : Math.PI) + rnd.range(-0.3, 0.3);
       root.scale.setScalar(SEAL_SCALE);
-      const body = this.ctx.props.mesh(seal.body, mat);
+      const body = this.ctx.props.tile(seal.body, t.hex.id, sealOpts);
       body.castShadow = true;
       const head = new THREE.Group();
       head.position.set(0.055, 0.03, 0);
-      head.add(this.ctx.props.mesh(seal.head, mat));
+      head.add(this.ctx.props.tile(seal.head, t.hex.id, sealOpts));
       root.add(body, head);
       group.add(root);
       this.seals.push({ tile: t, root, head, phase: rnd.range(0, 6), look: 0, next: rnd.range(2, 8) });

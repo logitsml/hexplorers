@@ -43,15 +43,22 @@ interface Stand {
 const inverse = new THREE.Matrix4();
 const place = new THREE.Matrix4();
 
+export interface SharedBatchMaterial {
+  readonly material: THREE.Material;
+  bind?(mesh: THREE.BatchedMesh): void;
+  unbind?(mesh: THREE.BatchedMesh): void;
+}
+
 export class StandInBatch {
   readonly mesh: THREE.BatchedMesh;
   private geos = new Map<THREE.BufferGeometry, number>();
   private stands: Stand[] = [];
   private seen = false;
+  private constructing = true;
   private readonly synced = () => this.sync();
 
   constructor(
-    private make: (mesh: THREE.BatchedMesh) => THREE.Material,
+    private make: ((mesh: THREE.BatchedMesh) => THREE.Material) | SharedBatchMaterial,
     size: { instances: number; vertices: number; indices: number },
     flags: { castShadow: boolean; receiveShadow: boolean; layers?: number },
     parent: THREE.Object3D,
@@ -61,7 +68,12 @@ export class StandInBatch {
     shapes: THREE.BufferGeometry[] = [],
   ) {
     const mesh = new THREE.BatchedMesh(size.instances, size.vertices, size.indices);
-    mesh.material = make(mesh);
+    if (typeof make === 'function') {
+      mesh.material = make(mesh);
+    } else {
+      make.bind?.(mesh);
+      mesh.material = make.material;
+    }
     mesh.castShadow = flags.castShadow;
     mesh.receiveShadow = flags.receiveShadow;
     // (One draw list for every camera, and its bounds never stale: see the file's comment.)
@@ -70,6 +82,7 @@ export class StandInBatch {
     mesh.name = name;
     this.mesh = mesh;
     for (const g of shapes) this.shape(g);
+    this.constructing = false;
     parent.add(mesh);
     stage.beforeDraw.add(this.synced);
   }
@@ -99,9 +112,13 @@ export class StandInBatch {
     if (mesh.instanceCount >= mesh.maxInstanceCount) {
       mesh.setInstanceCount(mesh.maxInstanceCount * 2);
       // (Its matrices are in a new texture, which the material reads.)
-      const old = mesh.material as THREE.Material;
-      mesh.material = this.make(mesh);
-      old.dispose();
+      if (typeof this.make === 'function') {
+        const old = mesh.material as THREE.Material;
+        mesh.material = this.make(mesh);
+        old.dispose();
+      } else {
+        this.make.bind?.(mesh);
+      }
     }
     const id = mesh.addInstance(gid);
     // (Until its first frame: nowhere.)
@@ -129,10 +146,11 @@ export class StandInBatch {
     if (mesh._nextVertexStart + v > mesh._maxVertexCount || mesh._nextIndexStart + i > mesh._maxIndexCount) {
       mesh.setGeometrySize(Math.max(mesh._maxVertexCount * 2, mesh._nextVertexStart + v), Math.max(mesh._maxIndexCount * 2, mesh._nextIndexStart + i));
     }
-    // (The first shape gives the mesh its vertex attributes: a shader built before it is built again.)
+    // (The first shape gives the mesh its vertex attributes: if the mesh was already drawn empty
+    // after construction, rebuild its shader now; shapes joined during construction are pre-draw.)
     const first = !mesh.geometry.getAttribute('position');
     const gid = mesh.addGeometry(geo);
-    if (first) (mesh.material as THREE.Material).needsUpdate = true;
+    if (first && !this.constructing) (mesh.material as THREE.Material).needsUpdate = true;
     return gid;
   }
 
@@ -175,7 +193,8 @@ export class StandInBatch {
   dispose() {
     this.stage.beforeDraw.delete(this.synced);
     this.mesh.removeFromParent();
-    (this.mesh.material as THREE.Material).dispose();
+    if (typeof this.make === 'function') (this.mesh.material as THREE.Material).dispose();
+    else this.make.unbind?.(this.mesh);
     this.mesh.dispose();
     this.stands = [];
     this.geos.clear();

@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose } from '../geom';
-import { pooled, tilePropMaterial } from '../materials';
+import { pooled } from '../materials';
 import type { TileInfo } from '../tiles';
 import type { Reserved } from '../decor';
 import { shelter, type LifeContext, type LifeModule } from './common';
@@ -276,14 +276,13 @@ export class HillsLife implements LifeModule {
     const yardGeo = makeBrickYard(6);
     const digger = makeDigger();
     this.disposables.push(kilnGeo.body, kilnGeo.fire, rackGeo, yardGeo, digger.body, digger.tool, ...stackGeos);
+    const baseOpts = { roughness: 0.9 };
+    const kilnOpts = { roughness: 0.9, surfaces: true };
     for (const t of this.tiles) {
       const sp = this.spots.get(t.hex.id)!;
-      const mat = tilePropMaterial(effects, t.hex.id, { roughness: 0.9 });
-      this.disposables.push(mat);
+      const tid = t.hex.id;
       const root = new THREE.Group();
-      const kilnMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.9, surfaces: true });
-      this.disposables.push(kilnMat);
-      const kiln = props.mesh(kilnGeo.body, kilnMat);
+      const kiln = props.tile(kilnGeo.body, tid, kilnOpts);
       kiln.castShadow = kiln.receiveShadow = true;
       // Its colour is the kiln's heat: one batched glow on WebGPU, else a material of the tile's own
       // (kept from board to board).
@@ -291,7 +290,7 @@ export class HillsLife implements LifeModule {
       let fire: THREE.Object3D, setFire: (c: THREE.Color) => void;
       if (lit) ({ obj: fire, set: setFire } = lit);
       else {
-        const fireMat = pooled(effects, `kilnFire:${t.hex.id}`, () => new THREE.MeshBasicNodeMaterial({ color: '#ff8a2a' }));
+        const fireMat = pooled(effects, `kilnFire:${tid}`, () => new THREE.MeshBasicNodeMaterial({ color: '#ff8a2a' }));
         this.disposables.push(fireMat);
         fire = new THREE.Mesh(kilnGeo.fire, fireMat);
         setFire = (c) => fireMat.color.copy(c);
@@ -305,7 +304,7 @@ export class HillsLife implements LifeModule {
       group.add(root);
       const stacks: THREE.Object3D[] = [];
       sp.stacks.forEach((s, i) => {
-        const m = props.mesh(stackGeos[i % 3], kilnMat);
+        const m = props.tile(stackGeos[i % 3], tid, kilnOpts);
         m.position.set(t.hex.x + s.x, t.shape.height(s.x, s.z) - 0.003, t.hex.z + s.z);
         m.rotation.y = s.x * 9 + s.z * 4;
         m.scale.setScalar(1.7);
@@ -314,7 +313,7 @@ export class HillsLife implements LifeModule {
         stacks.push(m);
       });
       if (sp.rack) {
-        const m = props.mesh(rackGeo, kilnMat);
+        const m = props.tile(rackGeo, tid, kilnOpts);
         m.position.set(t.hex.x + sp.rack.x, t.shape.height(sp.rack.x, sp.rack.z) - 0.003, t.hex.z + sp.rack.z);
         m.rotation.y = sp.rack.x * 7;
         m.scale.setScalar(1.35);
@@ -322,7 +321,7 @@ export class HillsLife implements LifeModule {
         group.add(m);
       }
       if (sp.yard) {
-        const m = props.mesh(yardGeo, kilnMat);
+        const m = props.tile(yardGeo, tid, kilnOpts);
         m.position.set(t.hex.x + sp.yard.x, t.shape.height(sp.yard.x, sp.yard.z) - 0.001, t.hex.z + sp.yard.z);
         m.rotation.y = Math.atan2(sp.yard.x, sp.yard.z);
         m.scale.setScalar(1.6);
@@ -337,12 +336,12 @@ export class HillsLife implements LifeModule {
         const a = Math.atan2(-pit.z, -pit.x);
         const dx = pit.x + Math.cos(a) * pit.r * 0.45, dz = pit.z + Math.sin(a) * pit.r * 0.45;
         const man = new THREE.Group();
-        const body = props.mesh(digger.body, mat);
+        const body = props.tile(digger.body, tid, baseOpts);
         body.castShadow = true;
         man.add(body);
         const arm = new THREE.Group();
         arm.position.set(0.004, 0.02, 0);
-        arm.add(props.mesh(digger.tool, mat));
+        arm.add(props.tile(digger.tool, tid, baseOpts));
         man.add(arm);
         const my = t.shape.height(dx, dz) - 0.002;
         man.position.set(t.hex.x + dx, my, t.hex.z + dz);
