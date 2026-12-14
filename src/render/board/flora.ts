@@ -215,15 +215,16 @@ export function makeBroadleaf(seed: number, noise: Noise, opts: { birch?: boolea
   });
   trunk.dispose();
 
-  // Three primary forked boughs splitting into secondary limbs.
+  // Three primary forked boughs growing outward and upward from the trunk crown into the canopy
+  // (negative rz leans +y toward +x, which ry = -a maps radially outward along (cos a, sin a)).
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + r.range(-0.35, 0.35);
-    const br = new THREE.CylinderGeometry(0.0065, 0.011, 0.115, 5, 1, true);
-    b.addGeometry(br, compose(Math.cos(a) * 0.032, h * 0.56, Math.sin(a) * 0.032, 0, -a, 0.82), bark);
+    const br = new THREE.CylinderGeometry(0.006, 0.0105, 0.1, 5, 1, true);
+    b.addGeometry(br, compose(Math.cos(a) * 0.028, h * 0.6, Math.sin(a) * 0.028, 0, -a, -0.68), bark);
     br.dispose();
     const forkA = a + (i % 2 ? 0.55 : -0.55);
-    const sub = new THREE.CylinderGeometry(0.004, 0.0065, 0.075, 5, 1, true);
-    b.addGeometry(sub, compose(Math.cos(a) * 0.068 + Math.cos(forkA) * 0.018, h * 0.66, Math.sin(a) * 0.068 + Math.sin(forkA) * 0.018, 0, -forkA, 0.55), barkDark);
+    const sub = new THREE.CylinderGeometry(0.0038, 0.006, 0.068, 5, 1, true);
+    b.addGeometry(sub, compose(Math.cos(a) * 0.056 + Math.cos(forkA) * 0.015, h * 0.72, Math.sin(a) * 0.056 + Math.sin(forkA) * 0.015, 0, -forkA, -0.5), barkDark);
     sub.dispose();
   }
 

@@ -218,7 +218,7 @@ export function streamer(k: Kit, at: THREE.Vector3, len: number, h: number, c: T
       k.cloth(6, 2, (u, v) => {
         const depth = h * (1 - 0.55 * u);
         const notch = u > 0.99 ? Math.sin(Math.PI * v) * depth * 0.9 : 0;
-        return v3(at.x - u * len + notch, at.y - (v - 0.5) * depth - u * h * 0.25, Math.sin(u * 5) * 0.002);
+        return v3(at.x - u * len + notch, at.y - (v - 0.5) * depth - u * h * 0.25, at.z + Math.sin(u * 5) * 0.002);
       }, (u) => (hem && u < 0.12 ? hem : c)), 'x'),
   );
 }

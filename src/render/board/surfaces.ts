@@ -277,13 +277,14 @@ export function surfacePBR(id: F, p: V3, n: V3, worldUnits: F): V4 {
         rough.assign(s.rough.clamp(0.8, 0.94));
       })
       .ElseIf(id.lessThan(11.5), () => {
-        // Split metallic fittings: dark forged iron (rough 0.42) vs bright brushed brass/gold (rough 0.24).
-        const s = sampleTriplanarLocal(tex.timberWood, p, n, 14.0, dpx, dpy);
+        // Split metallic fittings: hammered forged iron & weathered lead (rough 0.44) vs brushed brass/gold (rough 0.24).
+        // Uses isotropic stucco grain rather than wood planks so flat lead roofs and shields never show plank stripes.
+        const s = sampleTriplanarLocal(tex.plasterStucco, p, n, 9.5, dpx, dpy);
         const lum = dot(vc, vec3(0.299, 0.587, 0.114));
         const brightBrass = smoothstep(0.18, 0.36, lum);
-        dN.assign(s.dN.mul(mix(float(0.24), float(0.14), brightBrass)));
-        shade.assign(mix(float(0.9), float(1.06), s.ao));
-        rough.assign(mix(float(0.42), float(0.24), brightBrass).add(s.rough.sub(0.7).mul(0.08)).clamp(0.18, 0.52));
+        dN.assign(s.dN.mul(mix(float(0.22), float(0.12), brightBrass)));
+        shade.assign(mix(float(0.94), float(1.04), s.ao));
+        rough.assign(mix(float(0.44), float(0.24), brightBrass).add(s.rough.sub(0.82).mul(0.12)).clamp(0.18, 0.54));
       })
       .ElseIf(id.lessThan(12.5), () => {
         // Still water inside stone wells and wooden pasture troughs: glassy surface with delicate micro-ripples.
