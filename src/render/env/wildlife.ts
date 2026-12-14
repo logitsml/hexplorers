@@ -32,40 +32,59 @@ const dcr = (a: number, b: number, c: number, d: number, u: number, u2: number) 
 
 function makeGull(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const white = C('#f6f4ef');
-  const grey = C('#b9bec6');
+  const white = C('#f7f5f0');
+  const grey = C('#b3bac4');
+  const blackTip = C('#26272c');
   const body = smoothSphere(0.013, 2);
-  body.scale(2.6, 0.9, 0.95);
-  b.addGeometry(body, compose(0, 0, 0), white);
+  body.scale(2.6, 0.88, 0.94);
+  b.addGeometry(body, compose(0, 0, 0), (_x, y, _z, o) => o.copy(y > 0.004 ? grey.clone().lerp(white, 0.5) : white));
   body.dispose();
-  const head = smoothSphere(0.009, 2);
+  const head = smoothSphere(0.0092, 2);
   b.addGeometry(head, compose(0.03, 0.006, 0), white);
   head.dispose();
-  const beak = new THREE.ConeGeometry(0.0028, 0.012, 5);
-  b.addGeometry(beak, compose(0.043, 0.004, 0, 0, 0, -Math.PI / 2), C('#f2b13a'));
+  const beak = new THREE.ConeGeometry(0.0028, 0.013, 5);
+  b.addGeometry(beak, compose(0.0435, 0.004, 0, 0, 0, -Math.PI / 2), (x, _y, _z, o) => o.set(x > 0.045 ? '#d8452a' : '#f2b53c'));
   beak.dispose();
-  const tail = new THREE.ConeGeometry(0.01, 0.022, 4);
-  tail.scale(1, 1, 0.3);
-  b.addGeometry(tail, compose(-0.038, 0.002, 0, 0, 0, Math.PI / 2), white);
-  tail.dispose();
-  // Wings: tapered quads along ±z (span axis), grey tops with dark tips.
+  for (const s of [-1, 1]) {
+    const eye = smoothSphere(0.0016, 0);
+    b.addGeometry(eye, compose(0.0335, 0.0082, s * 0.0076), C('#141416'));
+    eye.dispose();
+  }
+  // Fanned white tail feathers instead of a pointy cone.
+  const t0 = b.vertex(-0.025, 0.002, 0.005, white), t1 = b.vertex(-0.048, 0.002, 0.014, white);
+  const t2 = b.vertex(-0.05, 0.002, 0, white), t3 = b.vertex(-0.048, 0.002, -0.014, white);
+  const t4 = b.vertex(-0.025, 0.002, -0.005, white);
+  b.tri(t0, t1, t2);
+  b.tri(t0, t2, t4);
+  b.tri(t4, t2, t3);
+  // Cambered swept airfoil wings with dark outer primary tips and bright white mirror spots.
   for (const side of [-1, 1]) {
-    const segs = 4;
+    const segs = 5;
     const rows: number[][] = [];
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
-      const z = side * (0.008 + t * 0.075);
-      const chord = 0.03 * (1 - t * 0.65);
-      const sweep = -t * t * 0.02;
-      const col = t > 0.78 ? C('#2b2b2e') : grey.clone().lerp(white, 0.3 - t * 0.3);
-      rows.push([b.vertex(0.012 + sweep, 0.004, z, col), b.vertex(0.012 + sweep - chord, 0.004, z, col)]);
+      const z = side * (0.008 + t * 0.078);
+      const chord = 0.031 * (1 - t * 0.68);
+      const sweep = t < 0.4 ? t * 0.008 : 0.0032 - (t - 0.4) * (t - 0.4) * 0.068;
+      const camber = Math.sin(t * Math.PI) * 0.003;
+      const leCol = t > 0.78 ? blackTip : grey.clone().lerp(white, 0.25 - t * 0.2);
+      const teCol = t > 0.84 ? white : t > 0.72 ? blackTip : grey.clone().lerp(white, 0.42);
+      rows.push([
+        b.vertex(0.012 + sweep, 0.004 + camber, z, leCol),
+        b.vertex(0.012 + sweep - chord * 0.45, 0.0058 + camber, z, leCol),
+        b.vertex(0.012 + sweep - chord, 0.0032 + camber, z, teCol),
+      ]);
     }
     for (let i = 0; i < segs; i++) {
-      const [a0, a1] = rows[i];
-      const [b0, b1] = rows[i + 1];
-      // One face per wing (the material is double-sided; a second, coincident face z-fights).
-      if (side > 0) b.quad(a0, b0, b1, a1);
-      else b.quad(a0, a1, b1, b0);
+      const [a0, a1, a2] = rows[i];
+      const [b0, b1, b2] = rows[i + 1];
+      if (side > 0) {
+        b.quad(a0, b0, b1, a1);
+        b.quad(a1, b1, b2, a2);
+      } else {
+        b.quad(a0, a1, b1, b0);
+        b.quad(a1, a2, b2, b1);
+      }
     }
   }
   return b.build(true);
@@ -476,14 +495,24 @@ export class Wildlife {
     this.group.add(this.rippleMesh);
     this.disposables.push(ringGeo);
 
-    // Butterflies over pastures and fields: gently notched wing silhouette + flight/perch amplitude.
-    const bGeo = new THREE.PlaneGeometry(0.016, 0.012, 2, 2);
-    const bpPos = bGeo.getAttribute('position');
-    for (let i = 0; i < bpPos.count; i++) {
-      const x = bpPos.getX(i), y = bpPos.getY(i);
-      if (Math.abs(x) < 0.001 && Math.abs(y) > 0.002) bpPos.setY(i, y * 0.55);
-      else if (Math.abs(x) > 0.004 && Math.abs(y) < 0.001) bpPos.setX(i, x * 0.78);
+  // Butterflies over pastures and fields: distinct forewing + hindwing scalloped silhouette.
+  const bGeo = new THREE.PlaneGeometry(0.018, 0.014, 4, 4);
+  const bpPos = bGeo.getAttribute('position');
+  for (let i = 0; i < bpPos.count; i++) {
+    let x = bpPos.getX(i), y = bpPos.getY(i);
+    const ax = Math.abs(x) / 0.009;
+    const ny = y / 0.007;
+    // Pinched thorax waist, broader swept forewings (y > 0) and rounder smaller hindwings (y < 0).
+    if (ax < 0.15) y *= 0.45;
+    else if (Math.abs(ny) < 0.25 && ax > 0.5) x *= 0.68;
+    else if (ny > 0.35) {
+      x *= 1.06;
+      y += ax * 0.0014;
+    } else if (ny < -0.35) {
+      x *= 0.78;
     }
+    bpPos.setXYZ(i, x, y, 0);
+  }
     const bPhaseData = new Float32Array(count.butterflies * 2);
     for (let i = 0; i < count.butterflies; i++) {
       bPhaseData[i * 2] = Math.random() * 10;

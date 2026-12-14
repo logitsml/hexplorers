@@ -92,22 +92,45 @@ function makeRod(): THREE.BufferGeometry {
   return b.build(false);
 }
 
-/** A mallard drake about 0.03 long, facing +x, sitting on the water at y = 0. */
+/** A cute mallard drake about 0.032 long, facing +x, sitting on the water with teal speculum & sparkly eyes. */
 function makeDuck(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const body = smoothSphere(0.008, 1);
-  body.scale(1.6, 0.8, 1);
-  b.addGeometry(body, compose(0, 0.004, 0), (x, _y, _z, out) => out.set(x > 0.006 ? '#7a5a44' : x < -0.008 ? '#3a3a3e' : '#b8b2a6'));
+  const body = smoothSphere(0.0085, 1);
+  body.scale(1.65, 0.82, 1.02);
+  b.addGeometry(body, compose(0, 0.0045, 0), (x, y, z, out) => {
+    if (x > 0.006) out.set('#86553e');
+    else if (x < -0.0085) out.set('#3e3e44');
+    else if (Math.abs(z) > 0.0065 && x < 0.001 && x > -0.006 && y > 0.004) out.set('#2c6a98');
+    else out.set('#c4beb2');
+  });
   body.dispose();
-  const head = smoothSphere(0.0045, 1);
-  b.addGeometry(head, compose(0.011, 0.011, 0), C('#2f6a3a'));
+  // Cute upturned mallard tail curl.
+  const tail = new THREE.ConeGeometry(0.0032, 0.009, 5);
+  b.addGeometry(tail, compose(-0.014, 0.0085, 0, 0, 0, 0.95), C('#3c3c42'));
+  tail.dispose();
+  const neck = new THREE.CylinderGeometry(0.0032, 0.004, 0.006, 6);
+  b.addGeometry(neck, compose(0.0102, 0.0088, 0, 0, 0, -0.25), C('#317240'));
+  neck.dispose();
+  const head = smoothSphere(0.0048, 1);
+  head.scale(1.12, 1, 0.96);
+  b.addGeometry(head, compose(0.0118, 0.0124, 0), C('#2f7840'));
   head.dispose();
-  const bill = new THREE.ConeGeometry(0.0018, 0.006, 4);
-  b.addGeometry(bill, compose(0.017, 0.0105, 0, 0, 0, -Math.PI / 2), C('#e0b030'));
+  // Flat rounded yellow duck bill.
+  const bill = smoothSphere(0.0034, 1);
+  bill.scale(1.45, 0.42, 0.85);
+  b.addGeometry(bill, compose(0.0178, 0.0115, 0), C('#e6b634'));
   bill.dispose();
-  const ring = new THREE.TorusGeometry(0.0038, 0.0008, 4, 8);
-  b.addGeometry(ring, compose(0.0095, 0.0075, 0, Math.PI / 2, 0, 0.4), C('#f0f0ea'));
+  const ring = new THREE.TorusGeometry(0.0038, 0.00085, 4, 10);
+  b.addGeometry(ring, compose(0.01, 0.0082, 0, Math.PI / 2, 0, 0.35), C('#f4f3ec'));
   ring.dispose();
+  for (const s of [-1, 1]) {
+    const eye = smoothSphere(0.0013, 0);
+    b.addGeometry(eye, compose(0.0138, 0.0136, s * 0.0038), C('#181310'));
+    eye.dispose();
+    const glint = smoothSphere(0.00045, 0);
+    b.addGeometry(glint, compose(0.0146, 0.0141, s * 0.0044), C('#fffdf7'));
+    glint.dispose();
+  }
   return b.build(false);
 }
 
@@ -134,16 +157,23 @@ function makeSwallow(): THREE.BufferGeometry {
   return b.build(false);
 }
 
-/** A fish arcing out of the water, about 0.03 long, facing +x. */
+/** A leaping rainbow trout about 0.032 long, facing +x, with dorsal & forked caudal fins. */
 function makeFish(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const body = smoothSphere(0.006, 1);
-  body.scale(2.4, 1, 0.6);
-  b.addGeometry(body, compose(0, 0, 0), (_x, y, _z, out) => out.set(y > 0.002 ? '#5e7a86' : '#d8e2e6'));
+  body.scale(2.5, 1.02, 0.56);
+  b.addGeometry(body, compose(0, 0, 0), (_x, y, _z, out) => out.set(y > 0.0022 ? '#4d737f' : y > -0.0008 ? '#d6a6b2' : '#e4edf0'));
   body.dispose();
-  const tail = new THREE.ConeGeometry(0.004, 0.008, 4);
-  b.addGeometry(tail, compose(-0.017, 0, 0, 0, 0, Math.PI / 2, 1, 1, 0.3), C('#5e7a86'));
-  tail.dispose();
+  const dorsal = new THREE.ConeGeometry(0.0028, 0.007, 4);
+  dorsal.scale(1.2, 1, 0.25);
+  b.addGeometry(dorsal, compose(-0.002, 0.007, 0, 0, 0, 0.45), C('#50727e'));
+  dorsal.dispose();
+  for (const s of [-1, 1]) {
+    const lobe = new THREE.ConeGeometry(0.0028, 0.0085, 4);
+    lobe.scale(0.85, 1, 0.25);
+    b.addGeometry(lobe, compose(-0.017, s * 0.0026, 0, 0, 0, Math.PI / 2 + s * 0.35), C('#5b7a86'));
+    lobe.dispose();
+  }
   return b.build(false);
 }
 
@@ -449,45 +479,78 @@ export class LakeLife implements LifeModule {
       const post = new THREE.Vector3(r.post.x, 0, r.post.z);
       rod(b, post.clone().setY(level - 0.02), post.clone().setY(level + 0.05), 0.0045, pile);
     }
-    // The fisher's hut on the shore: plank walls under a steep thatch, a door to the table, a net
-    // hung to dry on poles beside it and a few fish on a line.
+    // The fisher's hut on the shore: timber-framed plank walls, stone step, thick layered thatch roof,
+    // hooped barrel, and a drying rack hung with net and silver fish.
     const hut = this.hut(t);
     if (hut) {
       const hy = t.shape.height(hut.x, hut.z);
+      b.surfaceId = SURFACE.stone;
+      const plinth = new THREE.BoxGeometry(0.08, 0.009, 0.06);
+      b.addGeometry(plinth, compose(hut.x, hy + 0.003, hut.z), C('#857f78'));
+      plinth.dispose();
+      const step = new THREE.BoxGeometry(0.024, 0.006, 0.012);
+      b.addGeometry(step, compose(hut.x - 0.015, hy + 0.002, hut.z + 0.034), C('#8f8982'));
+      step.dispose();
       b.surfaceId = SURFACE.planks;
-      const walls = new THREE.BoxGeometry(0.075, 0.042, 0.055);
-      b.addGeometry(walls, compose(hut.x, hy + 0.019, hut.z), C('#8a6a48'));
+      const walls = new THREE.BoxGeometry(0.075, 0.04, 0.055);
+      b.addGeometry(walls, compose(hut.x, hy + 0.023, hut.z), C('#98744e'));
       walls.dispose();
+      b.surfaceId = SURFACE.timber;
+      for (const sx of [-1, 1])
+        for (const sz of [-1, 1]) {
+          const post = new THREE.BoxGeometry(0.006, 0.042, 0.006);
+          b.addGeometry(post, compose(hut.x + sx * 0.037, hy + 0.023, hut.z + sz * 0.027), C('#6e4e32'));
+          post.dispose();
+        }
       b.surfaceId = SURFACE.roof;
       for (const sd of [-1, 1]) {
-        const roof = new THREE.BoxGeometry(0.088, 0.006, 0.046);
-        b.addGeometry(roof, compose(hut.x, hy + 0.058, hut.z + sd * 0.0155, sd * 0.85, 0, 0), C('#c9a86a'));
+        const roof = new THREE.BoxGeometry(0.092, 0.008, 0.048);
+        b.addGeometry(roof, compose(hut.x, hy + 0.06, hut.z + sd * 0.016, sd * 0.84, 0, 0), C('#cfa968'));
         roof.dispose();
       }
-      b.surfaceId = 0;
+      const ridge = new THREE.CylinderGeometry(0.0045, 0.0045, 0.094, 6);
+      b.addGeometry(ridge, compose(hut.x, hy + 0.078, hut.z, 0, 0, Math.PI / 2), C('#b59052'));
+      ridge.dispose();
+      b.surfaceId = SURFACE.timber;
       for (const sx of [-1, 1]) {
         const gable = new THREE.BufferGeometry();
         gable.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.0275, 0, 0, 0.0275, 0, 0.034, 0], 3));
         gable.computeVertexNormals();
-        b.addGeometry(gable, compose(hut.x + sx * 0.0372, hy + 0.04, hut.z, 0, sx > 0 ? 0 : Math.PI, 0), C('#7a5a3c'));
-        b.addGeometry(gable, compose(hut.x + sx * 0.0372, hy + 0.04, hut.z, 0, sx > 0 ? Math.PI : 0, 0), C('#7a5a3c'));
+        b.addGeometry(gable, compose(hut.x + sx * 0.0372, hy + 0.043, hut.z, 0, sx > 0 ? 0 : Math.PI, 0), C('#826040'));
+        b.addGeometry(gable, compose(hut.x + sx * 0.0372, hy + 0.043, hut.z, 0, sx > 0 ? Math.PI : 0, 0), C('#826040'));
         gable.dispose();
       }
       const door = new THREE.BoxGeometry(0.018, 0.03, 0.004);
-      b.addGeometry(door, compose(hut.x - 0.015, hy + 0.015, hut.z + 0.0285), C('#3a2a1c'));
+      b.addGeometry(door, compose(hut.x - 0.015, hy + 0.018, hut.z + 0.0285), C('#4a3422'));
       door.dispose();
-      const win = new THREE.BoxGeometry(0.014, 0.011, 0.004);
-      b.addGeometry(win, compose(hut.x + 0.018, hy + 0.025, hut.z + 0.0285), C('#e8c070'));
+      const winFrame = new THREE.BoxGeometry(0.018, 0.015, 0.003);
+      b.addGeometry(winFrame, compose(hut.x + 0.018, hy + 0.027, hut.z + 0.028), C('#5c4028'));
+      winFrame.dispose();
+      b.surfaceId = 0;
+      const win = new THREE.BoxGeometry(0.013, 0.01, 0.004);
+      b.addGeometry(win, compose(hut.x + 0.018, hy + 0.027, hut.z + 0.0292), C('#ecc270'));
       win.dispose();
-      // The net on its poles, off the hut's side.
+      // Hooped fish barrel by the hut corner.
+      b.surfaceId = SURFACE.timber;
+      const barrel = new THREE.CylinderGeometry(0.0095, 0.0085, 0.022, 8);
+      b.addGeometry(barrel, compose(hut.x - 0.048, hy + 0.011, hut.z + 0.018), C('#8b6542'));
+      barrel.dispose();
+      // The drying rack on poles off the hut's side: net + 3 silver drying fish.
       const nx = hut.x + 0.075, nz = hut.z + 0.01, ny = t.shape.height(nx, nz);
       for (const sd of [-1, 1]) rod(b, new THREE.Vector3(nx, ny - 0.004, nz + sd * 0.03), new THREE.Vector3(nx, ny + 0.055, nz + sd * 0.03), 0.0025, pile);
       rod(b, new THREE.Vector3(nx, ny + 0.053, nz - 0.032), new THREE.Vector3(nx, ny + 0.053, nz + 0.032), 0.0018, pile);
       b.surfaceId = SURFACE.canvas;
       const net = new THREE.PlaneGeometry(0.058, 0.04);
-      b.addGeometry(net, compose(nx, ny + 0.032, nz, 0, Math.PI / 2, 0), C('#5a5e58'));
-      b.addGeometry(net, compose(nx, ny + 0.032, nz, 0, -Math.PI / 2, 0), C('#5a5e58'));
+      b.addGeometry(net, compose(nx, ny + 0.032, nz, 0, Math.PI / 2, 0), C('#686c65'));
+      b.addGeometry(net, compose(nx, ny + 0.032, nz, 0, -Math.PI / 2, 0), C('#686c65'));
       net.dispose();
+      b.surfaceId = SURFACE.metal;
+      for (const fz of [-0.016, 0, 0.016]) {
+        const dryFish = smoothSphere(0.0038, 1);
+        dryFish.scale(0.45, 2.2, 0.65);
+        b.addGeometry(dryFish, compose(nx + 0.004, ny + 0.042, nz + fz), C('#b5c3cc'));
+        dryFish.dispose();
+      }
       b.surfaceId = 0;
     }
     // An upturned boat on the shore by the jetty's foot.

@@ -33,44 +33,64 @@ export interface FolkLook {
   kneel?: boolean;
 }
 
-/** A standing (or kneeling) figure facing +x, feet at the origin. */
+/** A standing (or kneeling) cute miniature diorama figure facing +x, feet at the origin. */
 export function makeFolk(o: FolkLook): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const skin = C(o.skin ?? '#e2b48c');
+  const skin = C(o.skin ?? '#e4b890');
   const k = o.kneel ? 0.62 : 1;
   if (o.robe) {
-    const robe = new THREE.CylinderGeometry(0.0045, 0.0075, 0.024, 8);
+    const robe = new THREE.CylinderGeometry(0.0046, 0.0078, 0.024, 8);
     b.addGeometry(robe, compose(0, 0.012, 0), C(o.coat));
     robe.dispose();
+    const sash = new THREE.CylinderGeometry(0.0058, 0.006, 0.0024, 8);
+    b.addGeometry(sash, compose(0, 0.014, 0), C(o.hatColor ?? '#8a3a2a'));
+    sash.dispose();
   } else {
-    const legs = new THREE.CylinderGeometry(0.0035, 0.004, 0.012 * k, 6);
-    b.addGeometry(legs, compose(o.kneel ? 0.002 : 0, 0.006 * k, 0, 0, 0, o.kneel ? 0.5 : 0), C(o.legs ?? '#3e3a44'));
-    legs.dispose();
-    const body = new THREE.CylinderGeometry(0.0045, 0.0055, 0.013, 8);
+    for (const s of [-1, 1]) {
+      const leg = new THREE.CylinderGeometry(0.0018, 0.002, 0.011 * k, 6);
+      b.addGeometry(leg, compose(o.kneel ? 0.002 : 0, 0.006 * k, s * 0.0021, 0, 0, o.kneel ? 0.5 : 0), C(o.legs ?? '#46414d'));
+      leg.dispose();
+      const boot = new THREE.BoxGeometry(0.0036, 0.0024, 0.0024);
+      b.addGeometry(boot, compose(o.kneel ? -0.0005 : 0.0008, 0.0012, s * 0.0021), C('#362a22'));
+      boot.dispose();
+    }
+    const body = new THREE.CylinderGeometry(0.0044, 0.0057, 0.0135, 8);
     b.addGeometry(body, compose(0, 0.012 * k + 0.0065, 0), C(o.coat));
     body.dispose();
+    const belt = new THREE.CylinderGeometry(0.0054, 0.0055, 0.0022, 8);
+    b.addGeometry(belt, compose(0, 0.012 * k + 0.002, 0), C('#4a3728'));
+    belt.dispose();
   }
-  const top = (o.robe ? 0.024 : 0.012 * k + 0.013) + 0.004;
-  const head = smoothSphere(0.0042, 1);
+  const top = (o.robe ? 0.024 : 0.012 * k + 0.013) + 0.0042;
+  const head = smoothSphere(0.0044, 1);
   b.addGeometry(head, compose(0, top, 0), skin);
   head.dispose();
-  const hat = C(o.hatColor ?? '#5a4a36');
+  const nose = smoothSphere(0.001, 0);
+  b.addGeometry(nose, compose(0.0043, top - 0.0004, 0), skin.clone().multiplyScalar(0.95));
+  nose.dispose();
+  const hat = C(o.hatColor ?? '#66543e');
   if (o.hat === 'brim') {
-    const brim = new THREE.CylinderGeometry(0.0085, 0.0085, 0.0012, 12);
+    const brim = new THREE.CylinderGeometry(0.0086, 0.0088, 0.0013, 12);
     b.addGeometry(brim, compose(0, top + 0.0032, 0), hat);
     brim.dispose();
-    const crown = new THREE.CylinderGeometry(0.0034, 0.0042, 0.0048, 10);
-    b.addGeometry(crown, compose(0, top + 0.0055, 0), hat);
+    const crown = new THREE.CylinderGeometry(0.0034, 0.0044, 0.0048, 10);
+    b.addGeometry(crown, compose(0, top + 0.0056, 0), hat);
     crown.dispose();
   } else if (o.hat === 'cap') {
-    const cap = new THREE.CylinderGeometry(0.0046, 0.0052, 0.003, 8);
-    b.addGeometry(cap, compose(0, top + 0.0035, 0), hat);
+    const peak = new THREE.BoxGeometry(0.0048, 0.0012, 0.006);
+    b.addGeometry(peak, compose(0.0034, top + 0.0026, 0), hat);
+    peak.dispose();
+    const cap = new THREE.CylinderGeometry(0.0044, 0.0052, 0.0032, 8);
+    b.addGeometry(cap, compose(0, top + 0.0036, 0), hat);
     cap.dispose();
   } else if (o.hat === 'wrap') {
-    const wrap = smoothSphere(0.0052, 1);
-    wrap.scale(1, 0.75, 1);
+    const wrap = smoothSphere(0.0054, 1);
+    wrap.scale(1.05, 0.78, 1.02);
     b.addGeometry(wrap, compose(-0.0004, top + 0.0022, 0), hat);
     wrap.dispose();
+    const tail = new THREE.BoxGeometry(0.003, 0.007, 0.0045);
+    b.addGeometry(tail, compose(-0.0042, top - 0.0015, 0, 0, 0, 0.25), hat);
+    tail.dispose();
   }
   return b.build(false);
 }

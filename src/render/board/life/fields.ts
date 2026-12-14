@@ -49,54 +49,158 @@ const CROP_H = 0.085;
 
 function makeWindmill(): { tower: THREE.BufferGeometry; sails: THREE.BufferGeometry } {
   const b = new MeshBuilder();
-  const plaster = C('#efe6d3');
+  const plaster = C('#f1e8d6');
   const stone = C('#9b958c');
-  const timber = C('#5b4130');
-  const roof = C('#7a4a2e');
-  // Stone footing, a whitewashed tower and a shingled cap (patterns in the shader).
+  const stoneDark = C('#7c766d');
+  const timber = C('#725238');
+  const timberLight = C('#8e6948');
+  const roof = C('#844d30');
+  const iron = C('#454240');
+  // Battered 14-sided stone footing with dressed threshold step.
   b.surfaceId = SURFACE.stone;
-  const base = new THREE.CylinderGeometry(0.055, 0.065, 0.02, 10);
-  b.addGeometry(base, compose(0, 0.01, 0), stone);
+  const base = new THREE.CylinderGeometry(0.056, 0.068, 0.026, 14);
+  b.addGeometry(base, compose(0, 0.013, 0), stone);
   base.dispose();
+  const step = new THREE.BoxGeometry(0.028, 0.009, 0.016);
+  b.addGeometry(step, compose(0, 0.0045, 0.067), stoneDark);
+  step.dispose();
+  // Gently waisted 14-sided Mediterranean limewashed smock tower.
   b.surfaceId = SURFACE.whitewash;
-  const tower = new THREE.CylinderGeometry(0.036, 0.056, 0.17, 10, 4);
-  b.addGeometry(tower, compose(0, 0.105, 0), plaster);
+  const tower = new THREE.CylinderGeometry(0.036, 0.057, 0.168, 14, 5);
+  const tp = tower.getAttribute('position');
+  for (let i = 0; i < tp.count; i++) {
+    const x = tp.getX(i), y = tp.getY(i), z = tp.getZ(i);
+    const u = (y + 0.084) / 0.168;
+    // Slight inward taper waist at mid-height gives an heirloom European mill silhouette.
+    const waist = 1 - Math.sin(u * Math.PI) * 0.055;
+    tp.setXYZ(i, x * waist, y, z * waist);
+  }
+  tower.computeVertexNormals();
+  b.addGeometry(tower, compose(0, 0.108, 0), plaster);
   tower.dispose();
-  b.surfaceId = SURFACE.plain;
-  const band = new THREE.CylinderGeometry(0.047, 0.05, 0.008, 10);
-  b.addGeometry(band, compose(0, 0.09, 0), timber);
+  // Cantilevered timber miller's gallery collar & 8 radial support brackets.
+  b.surfaceId = SURFACE.timber;
+  const band = new THREE.CylinderGeometry(0.053, 0.051, 0.007, 14);
+  b.addGeometry(band, compose(0, 0.092, 0), timber);
   band.dispose();
+  const rail = new THREE.TorusGeometry(0.052, 0.0022, 5, 14);
+  b.addGeometry(rail, compose(0, 0.106, 0, Math.PI / 2, 0, 0), timberLight);
+  rail.dispose();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const post = new THREE.BoxGeometry(0.0032, 0.016, 0.0032);
+    b.addGeometry(post, compose(Math.cos(a) * 0.051, 0.1, Math.sin(a) * 0.051), timber);
+    post.dispose();
+    const corbel = new THREE.BoxGeometry(0.004, 0.014, 0.004);
+    b.addGeometry(corbel, compose(Math.cos(a) * 0.047, 0.085, Math.sin(a) * 0.047, 0, -a, -0.52), timber);
+    corbel.dispose();
+  }
+  // Bell-cast flared shingled conical cap with wrought-iron finial & timber tailpole at back.
   b.surfaceId = SURFACE.roof;
-  const cap = new THREE.ConeGeometry(0.048, 0.07, 10);
-  b.addGeometry(cap, compose(0, 0.225, 0), roof);
+  const cap = new THREE.ConeGeometry(0.051, 0.072, 14, 4);
+  const cp = cap.getAttribute('position');
+  for (let i = 0; i < cp.count; i++) {
+    const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i);
+    const u = (y + 0.036) / 0.072; // 0 eaves .. 1 peak
+    const flare = 1 + (1 - u) * (1 - u) * 0.14;
+    cp.setXYZ(i, x * flare, y, z * flare);
+  }
+  cap.computeVertexNormals();
+  b.addGeometry(cap, compose(0, 0.226, 0), roof);
   cap.dispose();
-  b.surfaceId = SURFACE.plain;
-  const door = new THREE.BoxGeometry(0.02, 0.034, 0.01);
-  b.addGeometry(door, compose(0, 0.037, 0.056), timber);
-  door.dispose();
-  const win = new THREE.BoxGeometry(0.012, 0.014, 0.008);
-  b.addGeometry(win, compose(0, 0.13, 0.044), C('#3b2a1c'));
-  win.dispose();
-  const hub = new THREE.CylinderGeometry(0.008, 0.008, 0.03, 8);
+  b.surfaceId = SURFACE.metal;
+  const finial = new THREE.CylinderGeometry(0.0014, 0.0028, 0.018, 6);
+  b.addGeometry(finial, compose(0, 0.268, 0), iron);
+  finial.dispose();
+  // Recessed timber arched door with lintel & iron strap hinges.
+  b.surfaceId = SURFACE.timber;
+  const doorFrame = new THREE.BoxGeometry(0.025, 0.038, 0.009);
+  b.addGeometry(doorFrame, compose(0, 0.038, 0.056), timber);
+  doorFrame.dispose();
+  const doorLeaf = new THREE.BoxGeometry(0.019, 0.033, 0.0095);
+  b.addGeometry(doorLeaf, compose(0, 0.036, 0.0575), timberLight);
+  doorLeaf.dispose();
+  b.surfaceId = SURFACE.metal;
+  for (const hy of [0.027, 0.045]) {
+    const strap = new THREE.BoxGeometry(0.013, 0.0022, 0.002);
+    b.addGeometry(strap, compose(-0.002, hy, 0.0628), iron);
+    strap.dispose();
+  }
+  // Two shuttered upper windows (front & side) + wooden cap-turning tailpole down the rear.
+  for (const wy of [0, Math.PI * 0.55]) {
+    const sx = Math.sin(wy) * 0.045, sz = Math.cos(wy) * 0.045;
+    b.surfaceId = SURFACE.plain;
+    const pane = new THREE.BoxGeometry(0.011, 0.015, 0.006);
+    b.addGeometry(pane, compose(sx, 0.138, sz, 0, wy, 0), C('#34251a'));
+    pane.dispose();
+    b.surfaceId = SURFACE.timber;
+    for (const sd of [-1, 1]) {
+      const shut = new THREE.BoxGeometry(0.0055, 0.015, 0.003);
+      b.addGeometry(shut, compose(sx + Math.cos(wy) * sd * 0.0085, 0.138, sz - Math.sin(wy) * sd * 0.0085, 0, wy, 0), C('#5e7a48'));
+      shut.dispose();
+    }
+    const sill = new THREE.BoxGeometry(0.016, 0.003, 0.008);
+    b.addGeometry(sill, compose(sx, 0.129, sz, 0, wy, 0), timberLight);
+    sill.dispose();
+  }
+  b.surfaceId = SURFACE.timber;
+  const tailpole = new THREE.CylinderGeometry(0.0026, 0.0034, 0.175, 6);
+  b.addGeometry(tailpole, compose(0, 0.13, -0.078, 0.42, 0, 0), timber);
+  tailpole.dispose();
+  const hub = new THREE.CylinderGeometry(0.009, 0.01, 0.032, 8);
   b.addGeometry(hub, compose(0, 0.2, 0.05, Math.PI / 2, 0, 0), timber);
   hub.dispose();
+  // Two plump tied linen flour sacks resting beside the mill door.
+  b.surfaceId = SURFACE.canvas;
+  for (const [fx, fz, fyaw] of [[-0.032, 0.058, 0.3], [-0.044, 0.049, -0.4]] as const) {
+    const sack = new THREE.SphereGeometry(0.0105, 8, 6);
+    sack.scale(0.85, 1.35, 0.72);
+    b.addGeometry(sack, compose(fx, 0.012, fz, 0.15, fyaw, -0.1), C('#e7dac0'));
+    sack.dispose();
+  }
   const tw = b.build(false);
-  // Four lattice sails with canvas.
+
+  // Four tapered lattice timber sails with gently cambered, wind-billowed woven linen cloth.
   const s = new MeshBuilder();
+  b.surfaceId = SURFACE.metal;
+  s.surfaceId = SURFACE.metal;
+  const boss = new THREE.CylinderGeometry(0.011, 0.011, 0.012, 8);
+  s.addGeometry(boss, compose(0, 0, 0.002, Math.PI / 2, 0, 0), iron);
+  boss.dispose();
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2;
-    const arm = new THREE.BoxGeometry(0.006, 0.15, 0.004);
-    s.addGeometry(arm, compose(Math.sin(a) * 0.075, Math.cos(a) * 0.075, 0, 0, 0, -a), timber);
+    const sa = Math.sin(a), ca = Math.cos(a);
+    s.surfaceId = SURFACE.timber;
+    const arm = new THREE.BoxGeometry(0.0058, 0.154, 0.0045);
+    s.addGeometry(arm, compose(sa * 0.077, ca * 0.077, 0, 0, 0, -a), timber);
     arm.dispose();
-    const cloth = new THREE.BoxGeometry(0.028, 0.1, 0.002);
-    const ox = Math.sin(a) * 0.09 + Math.cos(a) * 0.017;
-    const oy = Math.cos(a) * 0.09 - Math.sin(a) * 0.017;
-    s.addGeometry(cloth, compose(ox, oy, 0.002, 0, 0, -a), C('#f1e7d2'));
+    // Cambered 3-column canvas sheet catching wind & sunlight gracefully.
+    s.surfaceId = SURFACE.canvas;
+    const cloth = new THREE.PlaneGeometry(0.029, 0.106, 2, 4);
+    const cp2 = cloth.getAttribute('position');
+    for (let k = 0; k < cp2.count; k++) {
+      const lx = cp2.getX(k), ly = cp2.getY(k);
+      const u = (lx + 0.0145) / 0.029;
+      const v = (ly + 0.053) / 0.106;
+      const belly = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.0045;
+      cp2.setZ(k, belly - u * 0.004);
+    }
+    cloth.computeVertexNormals();
+    const ox = sa * 0.094 + ca * 0.0175;
+    const oy = ca * 0.094 - sa * 0.0175;
+    const cFront = C('#f4ebd8');
+    s.addGeometry(cloth, compose(ox, oy, 0.0025, 0, 0, -a), cFront);
+    // Reverse face so sails read brightly from both front and behind.
+    const clothBack = cloth.clone();
+    clothBack.rotateY(Math.PI);
+    s.addGeometry(clothBack, compose(ox, oy, 0.002, 0, 0, -a), C('#e4d8be'));
     cloth.dispose();
-    for (let k = 1; k <= 4; k++) {
-      const rung = new THREE.BoxGeometry(0.032, 0.003, 0.003);
-      const d = 0.035 + k * 0.022;
-      s.addGeometry(rung, compose(Math.sin(a) * d + Math.cos(a) * 0.017, Math.cos(a) * d - Math.sin(a) * 0.017, 0.004, 0, 0, -a), timber);
+    clothBack.dispose();
+    s.surfaceId = SURFACE.timber;
+    for (let k = 1; k <= 5; k++) {
+      const rung = new THREE.BoxGeometry(0.032, 0.0026, 0.003);
+      const d = 0.036 + k * 0.02;
+      s.addGeometry(rung, compose(sa * d + ca * 0.0175, ca * d - sa * 0.0175, 0.0038, 0, 0, -a), timberLight);
       rung.dispose();
     }
   }
@@ -105,16 +209,29 @@ function makeWindmill(): { tower: THREE.BufferGeometry; sails: THREE.BufferGeome
 
 function makeStook(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const straw = C('#d6ac52');
-  const dark = C('#a8823a');
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2;
-    const g = new THREE.ConeGeometry(0.012, 0.075, 6, 1, true);
-    b.addGeometry(g, compose(Math.cos(a) * 0.012, 0.035, Math.sin(a) * 0.012, Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25), (_x, y, _z, o) => o.copy(dark).lerp(straw, Math.min(1, y / 0.06)));
-    g.dispose();
+  const straw = C('#deb65a');
+  const tip = C('#f0cf7b');
+  const dark = C('#a37d35');
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    // Hourglass cinched sheaf: wider butt at bottom, pinched waist at tie, fanned ears above.
+    const sheaf = new THREE.CylinderGeometry(0.011, 0.013, 0.078, 6, 3, true);
+    const sp = sheaf.getAttribute('position');
+    for (let k = 0; k < sp.count; k++) {
+      const y = sp.getY(k);
+      const pinch = 1 - Math.exp(-Math.pow((y - 0.004) / 0.016, 2)) * 0.42;
+      sp.setX(k, sp.getX(k) * pinch);
+      sp.setZ(k, sp.getZ(k) * pinch);
+    }
+    sheaf.computeVertexNormals();
+    b.addGeometry(sheaf, compose(Math.cos(a) * 0.011, 0.036, Math.sin(a) * 0.011, Math.sin(a) * 0.24, 0, -Math.cos(a) * 0.24), (_x, y, _z, o) => {
+      const u = Math.min(1, Math.max(0, y / 0.072));
+      return u < 0.65 ? o.copy(dark).lerp(straw, u / 0.65) : o.copy(straw).lerp(tip, (u - 0.65) / 0.35);
+    });
+    sheaf.dispose();
   }
-  const tie = new THREE.TorusGeometry(0.016, 0.003, 4, 12);
-  b.addGeometry(tie, compose(0, 0.04, 0, Math.PI / 2, 0, 0), C('#8a6a2a'));
+  const tie = new THREE.TorusGeometry(0.0155, 0.0028, 5, 12);
+  b.addGeometry(tie, compose(0, 0.041, 0, Math.PI / 2, 0, 0), C('#8c6828'));
   tie.dispose();
   return b.build(false);
 }
@@ -194,7 +311,7 @@ export class FieldsLife implements LifeModule {
       tower.rotation.y = yaw;
       tower.scale.setScalar(1.6);
       tower.castShadow = tower.receiveShadow = true;
-      const sails = props.mesh(mill.sails, mat);
+      const sails = props.mesh(mill.sails, towerMat);
       sails.position.set(0, 0.2, 0.066);
       sails.castShadow = true;
       tower.add(sails);

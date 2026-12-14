@@ -43,26 +43,72 @@ function makeHeron(): THREE.BufferGeometry {
   return b.build(false);
 }
 
-/** The heron's neck, head and bill, from its base on the shoulders (strikes by turning about z). */
+/** The heron's graceful curved S-neck, ruffled breast hackles, twin crown plumes, dagger bill & bright eye. */
 function makeHeronNeck(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const white = C('#e4e6e2'), black = C('#25272a'), bill = C('#d9a23a');
-  // An S-curve of short segments.
-  const pts = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.008, 0.012, 0), new THREE.Vector3(0.004, 0.024, 0), new THREE.Vector3(0.01, 0.034, 0)];
-  for (let i = 0; i + 1 < pts.length; i++) rod(b, pts[i], pts[i + 1], 0.0042 - i * 0.0007, white);
-  const head = smoothSphere(0.0052, 1);
-  head.scale(1.3, 1, 0.9);
-  b.addGeometry(head, compose(0.012, 0.036, 0), white);
+  const white = C('#e8eae6'), slate = C('#7f868e'), black = C('#222428'), bill = C('#e2aa3b'), eyeRing = C('#f4d24e');
+  // Smooth 6-ring S-curved neck.
+  const pts: [number, number, number][] = [
+    [0.0, 0.0, 0.0046],
+    [0.006, 0.007, 0.0041],
+    [0.0085, 0.015, 0.0036],
+    [0.005, 0.023, 0.0033],
+    [0.0065, 0.03, 0.003],
+    [0.011, 0.0355, 0.0028],
+  ];
+  const segs = 7;
+  const rows: number[][] = [];
+  for (let j = 0; j < pts.length; j++) {
+    const [cx, cy, rad] = pts[j];
+    const prev = pts[Math.max(0, j - 1)], next = pts[Math.min(pts.length - 1, j + 1)];
+    let tx = next[0] - prev[0], ty = next[1] - prev[1];
+    const tl = Math.hypot(tx, ty) || 1;
+    tx /= tl;
+    ty /= tl;
+    const nx = -ty, ny = tx;
+    const row: number[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      row.push(b.vertex(cx + nx * ca * rad, cy + ny * ca * rad, sa * rad, ca < -0.4 && j < 3 ? slate : white, nx * ca, ny * ca, sa));
+    }
+    rows.push(row);
+  }
+  for (let j = 0; j < rows.length - 1; j++)
+    for (let i = 0; i < segs; i++) {
+      const i1 = (i + 1) % segs;
+      b.quad(rows[j][i], rows[j + 1][i], rows[j + 1][i1], rows[j][i1]);
+    }
+  // Ruffled breast plumes cascading down the front chest.
+  for (const s of [-1, 0, 1]) {
+    const plume = new THREE.ConeGeometry(0.0022, 0.013, 4);
+    b.addGeometry(plume, compose(0.009, 0.003, s * 0.0026, 0, 0, Math.PI + 0.35), white);
+    plume.dispose();
+  }
+  const head = smoothSphere(0.0054, 1);
+  head.scale(1.32, 0.98, 0.88);
+  b.addGeometry(head, compose(0.0125, 0.0365, 0), white);
   head.dispose();
-  const crest = new THREE.ConeGeometry(0.0015, 0.014, 4);
-  b.addGeometry(crest, compose(0.004, 0.038, 0, 0, 0, 1.75), black);
-  crest.dispose();
-  const beak = new THREE.ConeGeometry(0.0022, 0.024, 5);
-  b.addGeometry(beak, compose(0.028, 0.035, 0, 0, 0, -Math.PI / 2 - 0.08), bill);
+  // Twin trailing black nape crest plumes.
+  for (const [dy, tilt, len] of [
+    [0.039, 1.72, 0.016],
+    [0.0375, 1.92, 0.013],
+  ] as const) {
+    const crest = new THREE.ConeGeometry(0.0014, len, 4);
+    b.addGeometry(crest, compose(0.0035, dy, 0, 0, 0, tilt), black);
+    crest.dispose();
+  }
+  const beak = new THREE.ConeGeometry(0.0023, 0.025, 5);
+  b.addGeometry(beak, compose(0.029, 0.0355, 0, 0, 0, -Math.PI / 2 - 0.08), bill);
   beak.dispose();
-  const eye = smoothSphere(0.001, 0);
-  for (const s of [-1, 1]) b.addGeometry(eye, compose(0.015, 0.0375, s * 0.004), black);
-  eye.dispose();
+  for (const s of [-1, 1]) {
+    const iris = smoothSphere(0.0015, 0);
+    b.addGeometry(iris, compose(0.0155, 0.0376, s * 0.004), eyeRing);
+    iris.dispose();
+    const pupil = smoothSphere(0.001, 0);
+    b.addGeometry(pupil, compose(0.016, 0.0376, s * 0.0047), black);
+    pupil.dispose();
+  }
   return b.build(false);
 }
 

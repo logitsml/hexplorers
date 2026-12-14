@@ -32,9 +32,9 @@ function makeRaven(): THREE.BufferGeometry {
   const beak = new THREE.ConeGeometry(0.0012, 0.005, 4);
   b.addGeometry(beak, compose(0.0155, 0.0005, 0, 0, 0, -Math.PI / 2), C('#1a1a1e'));
   beak.dispose();
-  // Broad wings, their tips fingered, and a wedge of a tail; both faces.
+  // Broad cambered wings with 3 splayed finger primaries and a fanned wedge tail; both faces.
   for (const s of [-1, 1]) {
-    const pts = [[0.005, 0.004], [-0.004, 0.004], [-0.008, 0.016], [-0.004, 0.026], [0.0, 0.024], [0.004, 0.012]];
+    const pts = [[0.0055, 0.004], [-0.0045, 0.004], [-0.008, 0.016], [-0.002, 0.021], [0.004, 0.013]];
     const ring = pts.map(([x, z]) => b.vertex(x, 0.001 + Math.abs(z) * 0.08, s * z, sheen));
     const ring2 = pts.map(([x, z]) => b.vertex(x, 0.0008 + Math.abs(z) * 0.08, s * z, black, 0, -1, 0));
     for (let i = 1; i + 1 < pts.length; i++) {
@@ -45,6 +45,17 @@ function makeRaven(): THREE.BufferGeometry {
         b.tri(ring[0], ring[i + 1], ring[i]);
         b.tri(ring2[0], ring2[i], ring2[i + 1]);
       }
+    }
+    for (const [x0, x1, zTip, yTip] of [
+      [0.001, -0.002, 0.029, 0.0034],
+      [-0.0025, -0.0055, 0.03, 0.0029],
+      [-0.0055, -0.008, 0.0265, 0.0024],
+    ] as const) {
+      const a = b.vertex(x0, 0.0025, s * 0.019, sheen);
+      const c = b.vertex(x1, 0.0023, s * 0.019, black);
+      const tip = b.vertex((x0 + x1) * 0.5 - 0.0015, yTip, s * zTip, black);
+      b.tri(a, tip, c);
+      b.tri(a, c, tip);
     }
   }
   const t0 = b.vertex(-0.008, 0.0005, 0.002, black), t1 = b.vertex(-0.017, 0.0005, 0.0045, black), t2 = b.vertex(-0.017, 0.0005, -0.0045, black), t3 = b.vertex(-0.008, 0.0005, -0.002, black);

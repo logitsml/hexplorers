@@ -136,38 +136,54 @@ function makeShip(): { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry; 
   return { hull: hullGeo, sails: s.build(true), stern };
 }
 
-/** Sculpted breaching whale (nose toward +x): sleek slate back, pale belly, flippers and forked flukes. */
+/** Sculpted breaching humpback whale (nose toward +x): ventral throat pleats, scalloped flippers & notched flukes. */
 function makeWhale(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const back = C('#27333f'), flank = C('#3a4856'), belly = C('#687784');
+  const back = C('#24313e'), flank = C('#3a4a59'), belly = C('#7c8c99'), barnacle = C('#b8b6aa');
   const body = smoothSphere(1, 3);
   const bp = body.getAttribute('position');
   for (let i = 0; i < bp.count; i++) {
     const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
-    // Fuller head forward, tapering smoothly into a slender tail peduncle behind.
-    const taper = x < 0 ? 1 - (-x) * 0.68 : 1 - x * 0.22;
-    const arch = Math.sin(((x + 1) * 0.5) * Math.PI) * 0.14;
-    bp.setXYZ(i, x * 2.35, y * 0.58 * taper + arch, z * 0.82 * taper);
+    // Fuller rostrum forward with subtle head tubercles, tapering gracefully into a sleek tail peduncle.
+    const taper = x < 0 ? 1 - (-x) * 0.7 : 1 - x * 0.2;
+    const arch = Math.sin(((x + 1) * 0.5) * Math.PI) * 0.15;
+    // Longitudinal ventral throat pleats under the lower jaw & chest.
+    const pleat = y < -0.15 && x > -0.1 ? Math.sin(z * 26) * 0.025 * Math.min(1, (-y - 0.15) * 2.5) : 0;
+    bp.setXYZ(i, x * 2.4, (y * 0.6 + pleat) * taper + arch, z * 0.84 * taper);
   }
   body.computeVertexNormals();
-  b.addGeometry(body, new THREE.Matrix4(), (_x, y, _z, o) => o.copy(y > 0.12 ? back : y > -0.15 ? flank : belly));
+  b.addGeometry(body, new THREE.Matrix4(), (x, y, z, o) => {
+    o.copy(y > 0.14 ? back : y > -0.14 ? flank : belly);
+    if (y < -0.14 && x > -0.15 && Math.sin(z * 26) > 0.5) o.multiplyScalar(0.84);
+    if (x > 1.75 && y > 0.05 && Math.sin(z * 18 + x * 9) > 0.78) o.lerp(barnacle, 0.4);
+  });
   body.dispose();
-  // Small curved dorsal fin.
-  const dorsal = new THREE.ConeGeometry(0.14, 0.34, 6);
-  dorsal.scale(1.6, 1, 0.32);
-  b.addGeometry(dorsal, compose(-0.55, 0.44, 0, 0, 0, 0.42), back);
+  // Small hooked humpback dorsal ridge fin.
+  const dorsal = new THREE.ConeGeometry(0.16, 0.34, 6);
+  dorsal.scale(1.8, 1, 0.3);
+  b.addGeometry(dorsal, compose(-0.62, 0.46, 0, 0, 0, 0.5), back);
   dorsal.dispose();
-  // Pectoral flippers swept gently back.
+  // Long scalloped pectoral flippers & deeply notched twin tail flukes.
   for (const s of [-1, 1]) {
-    const fin = smoothSphere(0.32, 1);
-    fin.scale(1.5, 0.14, 0.65);
-    b.addGeometry(fin, compose(0.55, -0.1, s * 0.82, s * 0.28, -s * 0.45, -0.18), back);
+    const fin = smoothSphere(0.35, 2);
+    const fp = fin.getAttribute('position');
+    for (let i = 0; i < fp.count; i++) {
+      const fx = fp.getX(i), fy = fp.getY(i), fz = fp.getZ(i);
+      const scallop = fx > 0 ? Math.sin(fz * 18) * 0.035 : 0;
+      fp.setXYZ(i, fx * 1.45 + scallop, fy * 0.14, fz * 0.85);
+    }
+    fin.computeVertexNormals();
+    b.addGeometry(fin, compose(0.55, -0.1, s * 0.92, s * 0.28, -s * 0.48, -0.18), (_x, y, _z, o) => o.copy(y < -0.12 ? belly : back));
     fin.dispose();
-    // Forked tail flukes sweeping back and outward at the peduncle tip.
-    const fluke = smoothSphere(0.45, 2);
-    fluke.scale(0.85, 0.1, 1.45);
-    b.addGeometry(fluke, compose(-2.55, 0.04, s * 0.48, 0, s * 0.48, 0.08), back);
+    // Heart-notched sweeping tail flukes with pale mottled underside.
+    const fluke = smoothSphere(0.46, 2);
+    fluke.scale(0.88, 0.1, 1.52);
+    b.addGeometry(fluke, compose(-2.58, 0.05, s * 0.52, 0, s * 0.54, 0.08), (_x, y, _z, o) => o.copy(y < 0.03 ? belly : back));
     fluke.dispose();
+    // Glossy dark whale eye set just behind the corner of the mouth.
+    const eye = smoothSphere(0.055, 1);
+    b.addGeometry(eye, compose(1.38, 0.06, s * 0.62), C('#0f1419'));
+    eye.dispose();
   }
   return b.build(false);
 }

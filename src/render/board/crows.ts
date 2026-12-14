@@ -12,32 +12,57 @@ import { WIND, windStrength } from '../env/wind';
 const COUNT = 5;
 const C = (h: string) => new THREE.Color(h);
 
-/** A crow's body, head, beak and tail, facing +x, about 0.07 long. */
+/** A crow's body, head, beak and fanned wedge tail, facing +x, about 0.07 long. */
 function makeBody(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const black = C('#1c1c22'), beak = C('#2e2a26');
+  const black = C('#1e1f26'), sheen = C('#2c303e'), beak = C('#342f2a');
   const add = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color) => {
     b.addGeometry(g, m, c);
     g.dispose();
   };
   add(smoothSphere(0.012, 1), compose(0, 0, 0, 0, 0, 0, 2.0, 0.85, 0.85), black);
-  add(smoothSphere(0.0085, 1), compose(0.024, 0.004, 0), black);
-  add(new THREE.ConeGeometry(0.0034, 0.012, 5), compose(0.035, 0.003, 0, 0, 0, -Math.PI / 2), beak);
-  // A wedge of tail feathers.
-  add(new THREE.BoxGeometry(0.022, 0.0015, 0.016), compose(-0.028, -0.001, 0, 0, 0, 0.08), black);
+  add(smoothSphere(0.0085, 1), compose(0.024, 0.004, 0), sheen);
+  add(new THREE.ConeGeometry(0.0034, 0.013, 5), compose(0.0355, 0.003, 0, 0, 0, -Math.PI / 2), beak);
+  // Fanned wedge of tail feathers (narrow root widening to a rounded dark fan).
+  const t0 = b.vertex(-0.016, 0, 0.005, black), t1 = b.vertex(-0.041, -0.001, 0.013, sheen);
+  const t2 = b.vertex(-0.044, -0.001, 0, sheen), t3 = b.vertex(-0.041, -0.001, -0.013, sheen);
+  const t4 = b.vertex(-0.016, 0, -0.005, black);
+  b.tri(t0, t1, t2);
+  b.tri(t0, t2, t4);
+  b.tri(t4, t2, t3);
+  b.tri(t0, t2, t1);
+  b.tri(t0, t4, t2);
+  b.tri(t4, t3, t2);
   return b.build(false);
 }
 
-/** One wing, hinged at the origin and reaching out along +z, its tip swept back. */
+/** One cambered crow wing with three slotted outer primary finger feathers along +z. */
 function makeWing(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const c = C('#18181e');
-  const add = (g: THREE.BufferGeometry, m: THREE.Matrix4) => {
-    b.addGeometry(g, m, c);
-    g.dispose();
-  };
-  add(new THREE.BoxGeometry(0.024, 0.0016, 0.03), compose(0, 0, 0.015));
-  add(new THREE.BoxGeometry(0.018, 0.0014, 0.028), compose(-0.006, 0, 0.042, 0, 0.35, 0));
+  const dark = C('#181920'), sheen = C('#272b3a');
+  // Cambered inner arm + hand panel.
+  const rows: [number, number, number, number][] = [
+    [0.013, -0.013, 0.0, 0.0],
+    [0.012, -0.014, 0.024, 0.0022],
+    [0.005, -0.013, 0.044, 0.0015],
+  ];
+  const vs = rows.map(([le, te, z, y]) => [b.vertex(le, y, z, sheen), b.vertex(te, y - 0.001, z, dark)]);
+  for (let i = 0; i < vs.length - 1; i++) {
+    b.quad(vs[i][0], vs[i + 1][0], vs[i + 1][1], vs[i][1]);
+    b.quad(vs[i][0], vs[i][1], vs[i + 1][1], vs[i + 1][0]);
+  }
+  // Three splayed primary finger feathers at the wingtip for an unmistakable corvid silhouette.
+  for (const [le, te, zTip, yTip] of [
+    [0.005, 0.0, 0.062, 0.004],
+    [-0.001, -0.006, 0.064, 0.0032],
+    [-0.007, -0.012, 0.058, 0.0022],
+  ] as const) {
+    const a = b.vertex(le, 0.0014, 0.042, sheen);
+    const c = b.vertex(te, 0.0008, 0.042, dark);
+    const tip = b.vertex((le + te) * 0.5 - 0.003, yTip, zTip, dark);
+    b.tri(a, tip, c);
+    b.tri(a, c, tip);
+  }
   return b.build(false);
 }
 

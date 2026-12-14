@@ -138,6 +138,7 @@ export class Decor {
     const rockBare = rockMaterial(effects, false);
     const rockShore = rockMaterial(effects, false, true);
     const prop = propMaterial(effects, { instanced: true });
+    const propSurf = propMaterial(effects, { instanced: true, surfaces: true });
 
     const B = this.batches;
     for (let i = 0; i < 4; i++) B.define(`pine${i}`, makePine(101 + i * 17, noise), treeMat, { name: 'pine' });
@@ -150,22 +151,22 @@ export class Decor {
     B.define('grassDry', makeGrassTuft(977, { blades: 8, height: 0.055, dry: true }), grassMat, { castShadow: false, detail: true });
     B.define('flowers', makeFlowerClump(13), flowerMat, { castShadow: false, detail: true });
     for (let i = 0; i < 3; i++) B.define(`wheat${i}`, makeWheatClump(700 + i), wheatMat, { castShadow: i === 0 });
-    for (let i = 0; i < 3; i++) B.define(`rock${i}`, makeRock(60 + i, noise), rockMossy, { name: 'rock' });
-    for (let i = 0; i < 2; i++) B.define(`peakRock${i}`, makeRock(80 + i, noise, { jagged: 1.4, color: '#928b84' }), rockBare);
-    for (let i = 0; i < 3; i++) B.define(`shoreRock${i}`, makeRock(120 + i, noise, { jagged: 1.6, color: '#867666' }), rockShore, { name: 'shore' });
+    for (let i = 0; i < 3; i++) B.define(`rock${i}`, makeRock(60 + i, noise, { detail: 3 }), rockMossy, { name: 'rock' });
+    for (let i = 0; i < 2; i++) B.define(`peakRock${i}`, makeRock(80 + i, noise, { jagged: 1.4, color: '#928b84', detail: 3 }), rockBare);
+    for (let i = 0; i < 3; i++) B.define(`shoreRock${i}`, makeRock(120 + i, noise, { jagged: 1.6, color: '#867666', detail: 3 }), rockShore, { name: 'shore' });
     for (let i = 0; i < 3; i++) B.define(`cactus${i}`, makeCactus(400 + i * 7, i as 0 | 1 | 2), prop, { name: 'cactus' });
-    B.define('sandstone', makeRock(91, noise, { flat: 0.7, color: '#d6a46a', jagged: 0.8 }), rockBare);
-    B.define('clayRock', makeRock(95, noise, { flat: 0.8, color: '#b0683f' }), rockBare);
+    B.define('sandstone', makeRock(91, noise, { flat: 0.7, color: '#d6a46a', jagged: 0.8, detail: 2 }), rockBare);
+    B.define('clayRock', makeRock(95, noise, { flat: 0.8, color: '#b0683f', detail: 2 }), rockBare);
     B.define('mushrooms', makeMushrooms(3), prop, { castShadow: false, detail: true });
-    B.define('logpile', makeLogPile(5), prop);
-    B.define('stump', makeStump(9), prop);
+    B.define('logpile', makeLogPile(5), propSurf);
+    B.define('stump', makeStump(9), propSurf);
     // The expansions' looks. (Defined for every board, built only where something was placed. Few
     // kinds, each varied by its placing: every batch is a shader of its own, its count written in.)
     for (let i = 0; i < 2; i++) B.define(`palm${i}`, makePalm(611 + i * 13, noise), treeMat, { name: 'palm' });
     B.define('willow', makeWillow(701, noise), treeMat, { name: 'willow' });
     B.define('reeds0', makeReeds(801), wheatMat);
     B.define('lily0', makeLilyPads(881), prop, { castShadow: false, detail: true });
-    B.define('snag0', makeSnag(901, noise), prop, { name: 'snag' });
+    B.define('snag0', makeSnag(901, noise), propSurf, { name: 'snag' });
 
     for (const t of tiles.tiles) {
       const rnd = new Rand(t.shape.seed * 31 + 7);

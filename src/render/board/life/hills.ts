@@ -24,41 +24,68 @@ const KILN_SCALE = 1.65;
 
 function makeKiln(): { body: THREE.BufferGeometry; fire: THREE.BufferGeometry } {
   const b = new MeshBuilder();
-  const brick = C('#a4522f');
-  const brickDark = C('#7d3b22');
-  // Brick dome, ring and chimney: mottled and sooted in the shader (true-size brick courses
-  // would be a pixel tall at play distance).
+  const brick = C('#ac5833');
+  const brickDark = C('#844026');
+  const stone = C('#8c867e');
+  const iron = C('#45413f');
+  // Beehive brick dome, plinth ring & chimney with polar running-bond brick PBR + soot plume.
   b.surfaceId = SURFACE.kiln;
   const dome = new THREE.SphereGeometry(0.07, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
-  b.addGeometry(dome, compose(0, 0.012, 0), (_x, y, _z, o) => o.copy(brick).lerp(brickDark, 0.18 + (y < 0.025 ? 0.2 : 0)));
+  b.addGeometry(dome, compose(0, 0.012, 0), (_x, y, _z, o) => o.copy(brick).lerp(brickDark, 0.16 + (y < 0.025 ? 0.2 : 0)));
   dome.dispose();
-  const ring = new THREE.CylinderGeometry(0.074, 0.078, 0.014, 24);
-  b.addGeometry(ring, compose(0, 0.007, 0), brickDark);
+  const ring = new THREE.CylinderGeometry(0.075, 0.08, 0.015, 24);
+  b.addGeometry(ring, compose(0, 0.0075, 0), brickDark);
   ring.dispose();
-  // Fire mouth arch (dark recess).
+  // Two dark forged-iron tension hoops holding the beehive brick dome against firing heat.
+  b.surfaceId = SURFACE.metal;
+  for (const [ry, rr] of [
+    [0.022, 0.071],
+    [0.046, 0.0625],
+  ] as const) {
+    const hoop = new THREE.TorusGeometry(rr, 0.0022, 6, 24);
+    b.addGeometry(hoop, compose(0, ry, 0, Math.PI / 2, 0, 0), iron);
+    hoop.dispose();
+  }
+  // Projecting stone-arched firebox collar with dark recessed firebox cavity.
+  b.surfaceId = SURFACE.stone;
+  const arch = new THREE.TorusGeometry(0.024, 0.0055, 6, 12, Math.PI);
+  b.addGeometry(arch, compose(0, 0.012, 0.071), stone);
+  arch.dispose();
+  const hearth = new THREE.BoxGeometry(0.056, 0.006, 0.022);
+  b.addGeometry(hearth, compose(0, 0.003, 0.073), stone);
+  hearth.dispose();
   b.surfaceId = SURFACE.plain;
-  const mouth = new THREE.CylinderGeometry(0.022, 0.022, 0.02, 12, 1, false, 0, Math.PI);
-  b.addGeometry(mouth, compose(0, 0.018, 0.062, Math.PI / 2, 0, Math.PI / 2), C('#2a160d'));
+  const mouth = new THREE.CylinderGeometry(0.021, 0.021, 0.022, 12, 1, false, 0, Math.PI);
+  b.addGeometry(mouth, compose(0, 0.014, 0.062, Math.PI / 2, 0, Math.PI / 2), C('#24120a'));
   mouth.dispose();
-  // Chimney.
+  // Stepped brick chimney stack with forged-iron tie collar and corbelled lip.
   b.surfaceId = SURFACE.kiln;
-  const ch = new THREE.CylinderGeometry(0.014, 0.017, 0.07, 10);
+  const ch = new THREE.CylinderGeometry(0.014, 0.0185, 0.074, 12);
   b.addGeometry(ch, compose(0.025, 0.1, -0.015), brick);
   ch.dispose();
-  const lip = new THREE.CylinderGeometry(0.019, 0.019, 0.008, 10);
-  b.addGeometry(lip, compose(0.025, 0.136, -0.015), brickDark);
-  lip.dispose();
-  b.surfaceId = SURFACE.plain;
-  // Firewood stack beside the kiln.
-  for (let i = 0; i < 5; i++) {
-    const log = new THREE.CylinderGeometry(0.006, 0.006, 0.05, 6);
-    b.addGeometry(log, compose(-0.075, 0.006 + Math.floor(i / 3) * 0.011, -0.02 + (i % 3) * 0.013 + Math.floor(i / 3) * 0.006, Math.PI / 2, 0.2, 0), C(i % 2 ? '#6b4a2c' : '#7c573a'));
+  const lip1 = new THREE.CylinderGeometry(0.0195, 0.017, 0.007, 12);
+  b.addGeometry(lip1, compose(0.025, 0.135, -0.015), brickDark);
+  lip1.dispose();
+  const lip2 = new THREE.CylinderGeometry(0.021, 0.0195, 0.005, 12);
+  b.addGeometry(lip2, compose(0.025, 0.141, -0.015), brickDark);
+  lip2.dispose();
+  b.surfaceId = SURFACE.metal;
+  const collar = new THREE.TorusGeometry(0.0156, 0.0018, 5, 12);
+  b.addGeometry(collar, compose(0.025, 0.12, -0.015, Math.PI / 2, 0, 0), iron);
+  collar.dispose();
+  // Stacked cleft timber firewood logs beside the kiln.
+  b.surfaceId = SURFACE.timber;
+  for (let i = 0; i < 6; i++) {
+    const row = Math.floor(i / 3);
+    const colIdx = i % 3;
+    const log = new THREE.CylinderGeometry(0.0058, 0.0062, 0.052, 6);
+    b.addGeometry(log, compose(-0.078, 0.006 + row * 0.011, -0.02 + colIdx * 0.013 + row * 0.006, Math.PI / 2, 0.18, 0), C(i % 2 ? '#805b3b' : '#966d48'));
     log.dispose();
   }
   const body = b.build(false);
   const f = new MeshBuilder();
   const glow = new THREE.CircleGeometry(0.019, 16, 0, Math.PI);
-  f.addGeometry(glow, compose(0, 0.009, 0.0725), C('#ffffff'));
+  f.addGeometry(glow, compose(0, 0.009, 0.0728), C('#ffffff'));
   glow.dispose();
   return { body, fire: f.build(false) };
 }
@@ -66,15 +93,17 @@ function makeKiln(): { body: THREE.BufferGeometry; fire: THREE.BufferGeometry } 
 function makeBrickStack(seed: number, layers = 4): THREE.BufferGeometry {
   const r = new Rand(seed);
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
   const pallet = new THREE.BoxGeometry(0.075, 0.008, 0.05);
-  b.addGeometry(pallet, compose(0, 0.004, 0), C('#7a5636'));
+  b.addGeometry(pallet, compose(0, 0.004, 0), C('#8f6944'));
   pallet.dispose();
+  b.surfaceId = SURFACE.brick;
   for (let l = 0; l < layers; l++) {
     for (let i = 0; i < 3; i++) {
       const g = new THREE.BoxGeometry(l % 2 ? 0.068 : 0.022, 0.011, l % 2 ? 0.015 : 0.046);
       const x = l % 2 ? 0 : (i - 1) * 0.024;
       const z = l % 2 ? (i - 1) * 0.016 : 0;
-      b.addGeometry(g, compose(x + r.range(-0.001, 0.001), 0.014 + l * 0.012, z, 0, r.range(-0.03, 0.03), 0), C('#b45a34').offsetHSL(0, 0, r.range(-0.06, 0.04)));
+      b.addGeometry(g, compose(x + r.range(-0.001, 0.001), 0.014 + l * 0.012, z, 0, r.range(-0.03, 0.03), 0), C('#b85e38').offsetHSL(0, 0, r.range(-0.06, 0.04)));
       g.dispose();
     }
   }
@@ -85,37 +114,52 @@ function makeBrickStack(seed: number, layers = 4): THREE.BufferGeometry {
 function makeBrickYard(seed: number): THREE.BufferGeometry {
   const r = new Rand(seed);
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.brick;
   for (let row = 0; row < 4; row++)
     for (let i = 0; i < 7; i++) {
       const g = new THREE.BoxGeometry(0.012, 0.006, 0.02);
       const wet = row < 2;
-      b.addGeometry(g, compose(-0.045 + i * 0.015, 0.003, -0.036 + row * 0.024, 0, r.range(-0.08, 0.08), 0), C(wet ? '#a8653e' : '#c99a6c').offsetHSL(0, 0, r.range(-0.04, 0.04)));
+      b.addGeometry(g, compose(-0.045 + i * 0.015, 0.003, -0.036 + row * 0.024, 0, r.range(-0.08, 0.08), 0), C(wet ? '#aa6740' : '#cd9e70').offsetHSL(0, 0, r.range(-0.04, 0.04)));
       g.dispose();
     }
   return b.build(false);
 }
 
-/** A labourer (body only; the shovel is separate so it can dig). */
+/** A labourer (body only; the shovel is separate so it can dig), matching the cute diorama folk style. */
 function makeDigger(): { body: THREE.BufferGeometry; tool: THREE.BufferGeometry } {
   const b = new MeshBuilder();
-  const legs = new THREE.CylinderGeometry(0.0035, 0.004, 0.012, 6);
-  b.addGeometry(legs, compose(0, 0.006, 0), C('#5a4636'));
-  legs.dispose();
-  const body = new THREE.CylinderGeometry(0.0045, 0.0055, 0.013, 8);
-  b.addGeometry(body, compose(0, 0.018, 0), C('#d8c7a0'));
+  for (const s of [-1, 1]) {
+    const leg = new THREE.CylinderGeometry(0.0018, 0.002, 0.011, 6);
+    b.addGeometry(leg, compose(0, 0.006, s * 0.0022), C('#5e4939'));
+    leg.dispose();
+    const boot = new THREE.BoxGeometry(0.0036, 0.0024, 0.0024);
+    b.addGeometry(boot, compose(0.0008, 0.0012, s * 0.0022), C('#3f3126'));
+    boot.dispose();
+  }
+  const body = new THREE.CylinderGeometry(0.0044, 0.0056, 0.0135, 8);
+  b.addGeometry(body, compose(0, 0.018, 0), C('#dccaa4'));
   body.dispose();
-  const head = new THREE.SphereGeometry(0.0042, 8, 6);
-  b.addGeometry(head, compose(0, 0.029, 0), C('#e2b48c'));
+  const belt = new THREE.CylinderGeometry(0.0053, 0.0053, 0.0022, 8);
+  b.addGeometry(belt, compose(0, 0.013, 0), C('#4d3826'));
+  belt.dispose();
+  const head = new THREE.SphereGeometry(0.0044, 8, 6);
+  b.addGeometry(head, compose(0, 0.029, 0), C('#e4b890'));
   head.dispose();
-  const hat = new THREE.CylinderGeometry(0.003, 0.0075, 0.003, 10);
-  b.addGeometry(hat, compose(0, 0.033, 0), C('#c9a75d'));
-  hat.dispose();
+  const nose = new THREE.SphereGeometry(0.001, 5, 4);
+  b.addGeometry(nose, compose(0.0043, 0.0285, 0), C('#dca980'));
+  nose.dispose();
+  const brim = new THREE.CylinderGeometry(0.0085, 0.0088, 0.0014, 12);
+  b.addGeometry(brim, compose(0, 0.0322, 0), C('#d2b064'));
+  brim.dispose();
+  const crown = new THREE.CylinderGeometry(0.0036, 0.0046, 0.0038, 10);
+  b.addGeometry(crown, compose(0, 0.0345, 0), C('#c4a054'));
+  crown.dispose();
   const t = new MeshBuilder();
   const handle = new THREE.BoxGeometry(0.0016, 0.0016, 0.02);
-  t.addGeometry(handle, compose(0, 0, 0.01), C('#7c5a3a'));
+  t.addGeometry(handle, compose(0, 0, 0.01), C('#8a6542'));
   handle.dispose();
-  const blade = new THREE.BoxGeometry(0.006, 0.001, 0.007);
-  t.addGeometry(blade, compose(0, 0, 0.022), C('#6a6560'));
+  const blade = new THREE.BoxGeometry(0.0062, 0.0012, 0.0072);
+  t.addGeometry(blade, compose(0, 0, 0.022), C('#6e6964'));
   blade.dispose();
   return { body: b.build(false), tool: t.build(false) };
 }
@@ -123,20 +167,34 @@ function makeDigger(): { body: THREE.BufferGeometry; tool: THREE.BufferGeometry 
 function makeDryingRack(seed: number): THREE.BufferGeometry {
   const r = new Rand(seed);
   const b = new MeshBuilder();
-  const wood = C('#6e4e31');
+  b.surfaceId = SURFACE.timber;
+  const wood = C('#84603e');
+  const woodDark = C('#6a4b2f');
   for (const x of [-0.05, 0.05])
-    for (const z of [-0.018, 0.018]) {
-      const post = new THREE.BoxGeometry(0.005, 0.03, 0.005);
-      b.addGeometry(post, compose(x, 0.015, z), wood);
+    for (const z of [-0.019, 0.019]) {
+      const post = new THREE.BoxGeometry(0.005, 0.048, 0.005);
+      b.addGeometry(post, compose(x, 0.024, z), woodDark);
       post.dispose();
     }
-  const shelf = new THREE.BoxGeometry(0.11, 0.004, 0.04);
-  b.addGeometry(shelf, compose(0, 0.026, 0), wood);
-  shelf.dispose();
-  for (let i = 0; i < 6; i++) {
-    const g = new THREE.BoxGeometry(0.014, 0.008, 0.026);
-    b.addGeometry(g, compose(-0.04 + i * 0.016, 0.032, r.range(-0.004, 0.004)), C('#c9a374'));
-    g.dispose();
+  // Two slatted drying tiers under a pitched shingle rain-shelter roof.
+  for (const sy of [0.015, 0.032]) {
+    const shelf = new THREE.BoxGeometry(0.11, 0.0038, 0.042);
+    b.addGeometry(shelf, compose(0, sy, 0), wood);
+    shelf.dispose();
+  }
+  b.surfaceId = SURFACE.roof;
+  for (const sd of [-1, 1]) {
+    const eaves = new THREE.BoxGeometry(0.124, 0.004, 0.031);
+    b.addGeometry(eaves, compose(0, 0.053, sd * 0.0125, sd * 0.48, 0, 0), C('#854c2e'));
+    eaves.dispose();
+  }
+  b.surfaceId = SURFACE.brick;
+  for (const sy of [0.021, 0.038]) {
+    for (let i = 0; i < 6; i++) {
+      const g = new THREE.BoxGeometry(0.0135, 0.0075, 0.025);
+      b.addGeometry(g, compose(-0.04 + i * 0.016, sy, r.range(-0.004, 0.004)), C(sy < 0.03 ? '#bc8456' : '#cfa678'));
+      g.dispose();
+    }
   }
   return b.build(false);
 }
@@ -247,7 +305,7 @@ export class HillsLife implements LifeModule {
       group.add(root);
       const stacks: THREE.Object3D[] = [];
       sp.stacks.forEach((s, i) => {
-        const m = props.mesh(stackGeos[i % 3], mat);
+        const m = props.mesh(stackGeos[i % 3], kilnMat);
         m.position.set(t.hex.x + s.x, t.shape.height(s.x, s.z) - 0.003, t.hex.z + s.z);
         m.rotation.y = s.x * 9 + s.z * 4;
         m.scale.setScalar(1.7);
@@ -256,7 +314,7 @@ export class HillsLife implements LifeModule {
         stacks.push(m);
       });
       if (sp.rack) {
-        const m = props.mesh(rackGeo, mat);
+        const m = props.mesh(rackGeo, kilnMat);
         m.position.set(t.hex.x + sp.rack.x, t.shape.height(sp.rack.x, sp.rack.z) - 0.003, t.hex.z + sp.rack.z);
         m.rotation.y = sp.rack.x * 7;
         m.scale.setScalar(1.35);
@@ -264,7 +322,7 @@ export class HillsLife implements LifeModule {
         group.add(m);
       }
       if (sp.yard) {
-        const m = props.mesh(yardGeo, mat);
+        const m = props.mesh(yardGeo, kilnMat);
         m.position.set(t.hex.x + sp.yard.x, t.shape.height(sp.yard.x, sp.yard.z) - 0.001, t.hex.z + sp.yard.z);
         m.rotation.y = Math.atan2(sp.yard.x, sp.yard.z);
         m.scale.setScalar(1.6);

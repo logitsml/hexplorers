@@ -69,37 +69,51 @@ function makeBeach(ax: number, az: number, bx: number, bz: number, rnd: Rand): T
 
 function makeSeal(): { body: THREE.BufferGeometry; head: THREE.BufferGeometry } {
   const b = new MeshBuilder();
-  const grey = C('#6e6862'), belly = C('#a59c8f');
+  // Lifted dappled harbour-seal palette for vertexAlbedo()'s squaring so seals read warm and cute.
+  const grey = C('#847c74'), spot = C('#635c56'), belly = C('#c0b6a6'), flipper = C('#68615b');
   const body = smoothSphere(0.03, 2);
-  body.scale(2.1, 0.75, 0.95);
-  b.addGeometry(body, compose(0, 0.02, 0), (_x, y, _z, o) => o.copy(y < 0.014 ? belly : grey).lerp(C('#57514c'), Math.max(0, Math.sin(_x * 300) * 0.15)));
+  body.scale(2.1, 0.78, 0.98);
+  b.addGeometry(body, compose(0, 0.02, 0), (x, y, z, o) => {
+    o.copy(y < 0.015 ? belly : grey);
+    const dapple = Math.sin(x * 360) * Math.cos(z * 410 + y * 280);
+    if (y >= 0.014 && dapple > 0.35) o.lerp(spot, 0.55);
+  });
   body.dispose();
-  // Tail flippers fanned at the back, fore flippers at the sides.
+  // Swept hind tail flippers & curved fore flippers resting on the sand.
   for (const s of [-1, 1]) {
-    const tf = smoothSphere(0.012, 1);
-    tf.scale(1.6, 0.25, 0.9);
-    b.addGeometry(tf, compose(-0.07, 0.008, s * 0.012, 0, s * 0.5, 0), C('#4f4a45'));
+    const tf = smoothSphere(0.0125, 1);
+    tf.scale(1.75, 0.24, 0.95);
+    b.addGeometry(tf, compose(-0.072, 0.008, s * 0.013, 0, s * 0.45, 0.08), flipper);
     tf.dispose();
-    const ff = smoothSphere(0.01, 1);
-    ff.scale(1.7, 0.3, 0.8);
-    b.addGeometry(ff, compose(0.02, 0.006, s * 0.03, 0, s * -0.7, 0), C('#5a544e'));
+    const ff = smoothSphere(0.0105, 1);
+    ff.scale(1.8, 0.28, 0.85);
+    b.addGeometry(ff, compose(0.022, 0.0065, s * 0.031, 0, s * -0.68, -0.06), flipper);
     ff.dispose();
   }
   const h = new MeshBuilder();
-  const head = smoothSphere(0.019, 2);
-  head.scale(1.2, 1, 1);
-  h.addGeometry(head, compose(0.012, 0, 0), grey);
+  const head = smoothSphere(0.02, 2);
+  head.scale(1.16, 1.02, 1.02);
+  h.addGeometry(head, compose(0.012, 0.001, 0), grey);
   head.dispose();
-  const snout = smoothSphere(0.01, 1);
-  h.addGeometry(snout, compose(0.03, -0.004, 0), C('#7b746c'));
-  snout.dispose();
-  const nose = smoothSphere(0.0035, 1);
-  h.addGeometry(nose, compose(0.039, -0.002, 0), C('#1b1715'));
-  nose.dispose();
+  // Chubby puppy-like whisker pads flanking a glossy button nose.
   for (const s of [-1, 1]) {
-    const eye = smoothSphere(0.0032, 1);
-    h.addGeometry(eye, compose(0.022, 0.006, s * 0.011), C('#0d0a09'));
+    const pad = smoothSphere(0.0068, 1);
+    pad.scale(1.15, 0.85, 0.92);
+    h.addGeometry(pad, compose(0.03, -0.0045, s * 0.0052), C('#a49a8e'));
+    pad.dispose();
+  }
+  const nose = smoothSphere(0.004, 1);
+  nose.scale(0.85, 0.72, 1.25);
+  h.addGeometry(nose, compose(0.037, -0.0015, 0), C('#2d2522'));
+  nose.dispose();
+  // Big expressive dark puppy eyes with cream catchlight sparkle beads.
+  for (const s of [-1, 1]) {
+    const eye = smoothSphere(0.0042, 1);
+    h.addGeometry(eye, compose(0.0235, 0.0065, s * 0.0122), C('#181210'));
     eye.dispose();
+    const glint = smoothSphere(0.0014, 0);
+    h.addGeometry(glint, compose(0.0262, 0.0082, s * 0.0145), C('#fffdf7'));
+    glint.dispose();
   }
   return { body: b.build(false), head: h.build(false) };
 }

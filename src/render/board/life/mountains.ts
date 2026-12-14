@@ -26,51 +26,72 @@ const RAIL_LEN = 0.09;
 
 function makeMineEntrance(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const timber = C('#5d4129');
-  const timberLight = C('#7c5a3a');
-  // Dark tunnel mouth (a recessed half-cylinder).
+  const timber = C('#745337');
+  const timberLight = C('#936c48');
+  const stone = C('#847f79');
+  const iron = C('#4c4846');
+  // Dark tunnel mouth (recessed half-cylinder).
   const hole = new THREE.CylinderGeometry(0.034, 0.034, 0.06, 16, 1, false, 0, Math.PI);
   b.addGeometry(hole, compose(0, 0.0, -0.01, Math.PI / 2, 0, Math.PI / 2), C('#0d0a08'));
   hole.dispose();
   const back = new THREE.BoxGeometry(0.068, 0.036, 0.004);
   b.addGeometry(back, compose(0, 0.018, -0.03), C('#0d0a08'));
   back.dispose();
-  // Timber frame: posts, lintel, braces.
+  // Battered stone wing-walls anchoring the timber mine portal solidly into the cliffside.
+  b.surfaceId = SURFACE.stone;
+  for (const s of [-1, 1]) {
+    const wing = new THREE.BoxGeometry(0.016, 0.044, 0.026);
+    b.addGeometry(wing, compose(s * 0.048, 0.02, 0.004, 0, s * -0.22, s * 0.14), stone);
+    wing.dispose();
+  }
+  // Heavy timber portal posts, lintel beam & diagonal knee braces.
   b.surfaceId = SURFACE.timber;
   for (const x of [-0.036, 0.036]) {
-    const post = new THREE.BoxGeometry(0.009, 0.06, 0.009);
-    b.addGeometry(post, compose(x, 0.03, 0.012), timber);
+    const post = new THREE.BoxGeometry(0.01, 0.062, 0.01);
+    b.addGeometry(post, compose(x, 0.031, 0.012), timber);
     post.dispose();
   }
-  const lintel = new THREE.BoxGeometry(0.09, 0.011, 0.011);
-  b.addGeometry(lintel, compose(0, 0.062, 0.012), timberLight);
+  const lintel = new THREE.BoxGeometry(0.094, 0.012, 0.013);
+  b.addGeometry(lintel, compose(0, 0.063, 0.012), timberLight);
   lintel.dispose();
   for (const s of [-1, 1]) {
-    const brace = new THREE.BoxGeometry(0.006, 0.03, 0.006);
+    const brace = new THREE.BoxGeometry(0.0065, 0.03, 0.0065);
     b.addGeometry(brace, compose(s * 0.026, 0.05, 0.014, 0, 0, s * 0.8), timber);
     brace.dispose();
   }
-  // Forged steel rail stub on timber sleepers.
+  // Forged iron tie-plates bolting the lintel to the posts.
   b.surfaceId = SURFACE.metal;
+  for (const x of [-0.036, 0.036]) {
+    const plate = new THREE.BoxGeometry(0.011, 0.01, 0.014);
+    b.addGeometry(plate, compose(x, 0.061, 0.012), iron);
+    plate.dispose();
+  }
+  // Forged steel rail stub on timber sleepers.
   for (const z of [-0.012, 0.012]) {
-    const rail = new THREE.BoxGeometry(0.004, 0.004, RAIL_LEN + 0.04);
-    b.addGeometry(rail, compose(z, 0.004, RAIL_LEN / 2 - 0.02), C('#55504c'));
+    const rail = new THREE.BoxGeometry(0.004, 0.0042, RAIL_LEN + 0.04);
+    b.addGeometry(rail, compose(z, 0.0042, RAIL_LEN / 2 - 0.02), C('#5e5955'));
     rail.dispose();
   }
   b.surfaceId = SURFACE.timber;
   for (let i = 0; i < 7; i++) {
-    const tie = new THREE.BoxGeometry(0.04, 0.004, 0.008);
+    const tie = new THREE.BoxGeometry(0.042, 0.004, 0.008);
     b.addGeometry(tie, compose(0, 0.001, -0.01 + i * 0.028), timber);
     tie.dispose();
   }
-  // Lantern post.
-  const lp = new THREE.BoxGeometry(0.004, 0.05, 0.004);
-  b.addGeometry(lp, compose(0.05, 0.025, 0.03), timber);
+  // Lantern post with forged iron arm and hanging lantern hood/cage around the glowing bulb.
+  const lp = new THREE.BoxGeometry(0.0045, 0.054, 0.0045);
+  b.addGeometry(lp, compose(0.05, 0.027, 0.03), timber);
   lp.dispose();
   b.surfaceId = SURFACE.metal;
-  const arm = new THREE.BoxGeometry(0.018, 0.003, 0.003);
-  b.addGeometry(arm, compose(0.044, 0.05, 0.03), timber);
+  const arm = new THREE.BoxGeometry(0.02, 0.003, 0.003);
+  b.addGeometry(arm, compose(0.043, 0.053, 0.03), iron);
   arm.dispose();
+  const hood = new THREE.ConeGeometry(0.0075, 0.005, 6);
+  b.addGeometry(hood, compose(0.036, 0.051, 0.03), iron);
+  hood.dispose();
+  const basePlate = new THREE.CylinderGeometry(0.006, 0.0055, 0.0022, 6);
+  b.addGeometry(basePlate, compose(0.036, 0.0375, 0.03), iron);
+  basePlate.dispose();
   return b.build(false);
 }
 
@@ -118,41 +139,69 @@ function makeWheel(): THREE.BufferGeometry {
   return b.build(false);
 }
 
-/** A little ore shed with a plank roof. */
+/** A little timber ore shed with a shingled gable roof and iron-strapped door. */
 function makeShed(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   b.surfaceId = SURFACE.timber;
   const wall = new THREE.BoxGeometry(0.05, 0.034, 0.038);
-  b.addGeometry(wall, compose(0, 0.017, 0), C('#8a6a48'));
+  b.addGeometry(wall, compose(0, 0.017, 0), C('#9a7652'));
   wall.dispose();
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      const post = new THREE.BoxGeometry(0.005, 0.035, 0.005);
+      b.addGeometry(post, compose(sx * 0.024, 0.0175, sz * 0.018), C('#6d4e33'));
+      post.dispose();
+    }
+  b.surfaceId = SURFACE.roof;
   for (const s of [-1, 1]) {
-    const roof = new THREE.BoxGeometry(0.058, 0.004, 0.028);
-    b.addGeometry(roof, compose(0, 0.042, s * 0.011, s * 0.6, 0, 0), C('#5b4a3c'));
+    const roof = new THREE.BoxGeometry(0.06, 0.0045, 0.029);
+    b.addGeometry(roof, compose(0, 0.042, s * 0.011, s * 0.6, 0, 0), C('#6d5949'));
     roof.dispose();
   }
-  const door = new THREE.BoxGeometry(0.012, 0.022, 0.002);
-  b.addGeometry(door, compose(0.008, 0.011, 0.02), C('#3d2a1a'));
+  b.surfaceId = SURFACE.timber;
+  const door = new THREE.BoxGeometry(0.013, 0.023, 0.003);
+  b.addGeometry(door, compose(0.008, 0.0115, 0.02), C('#553a25'));
   door.dispose();
+  b.surfaceId = SURFACE.metal;
+  for (const hy of [0.007, 0.017]) {
+    const strap = new THREE.BoxGeometry(0.009, 0.0018, 0.0015);
+    b.addGeometry(strap, compose(0.006, hy, 0.0218), C('#484442'));
+    strap.dispose();
+  }
   return b.build(false);
 }
 
-/** A miner: body and head (the pick arm is a separate mesh so it can swing). */
+/** A miner: unified cute diorama folk silhouette (the pick arm is a separate mesh so it can swing). */
 function makeMiner(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const legs = new THREE.CylinderGeometry(0.0035, 0.004, 0.012, 6);
-  b.addGeometry(legs, compose(0, 0.006, 0), C('#3e3a44'));
-  legs.dispose();
-  const body = new THREE.CylinderGeometry(0.0045, 0.0055, 0.013, 8);
-  b.addGeometry(body, compose(0, 0.018, 0), C('#8b5a3c'));
+  for (const s of [-1, 1]) {
+    const leg = new THREE.CylinderGeometry(0.0018, 0.002, 0.011, 6);
+    b.addGeometry(leg, compose(0, 0.006, s * 0.0022), C('#45404d'));
+    leg.dispose();
+    const boot = new THREE.BoxGeometry(0.0036, 0.0024, 0.0024);
+    b.addGeometry(boot, compose(0.0008, 0.0012, s * 0.0022), C('#312824'));
+    boot.dispose();
+  }
+  const body = new THREE.CylinderGeometry(0.0044, 0.0056, 0.0135, 8);
+  b.addGeometry(body, compose(0, 0.018, 0), C('#966343'));
   body.dispose();
-  const head = smoothSphere(0.0042, 1);
-  b.addGeometry(head, compose(0, 0.029, 0), C('#e2b48c'));
+  const belt = new THREE.CylinderGeometry(0.0053, 0.0053, 0.0022, 8);
+  b.addGeometry(belt, compose(0, 0.013, 0), C('#463528'));
+  belt.dispose();
+  const head = smoothSphere(0.0044, 1);
+  b.addGeometry(head, compose(0, 0.029, 0), C('#e4b890'));
   head.dispose();
-  const hat = new THREE.CylinderGeometry(0.0046, 0.0052, 0.003, 8);
-  b.addGeometry(hat, compose(0, 0.0325, 0), C('#3a342e'));
+  const nose = smoothSphere(0.001, 0);
+  b.addGeometry(nose, compose(0.0043, 0.0285, 0), C('#dca980'));
+  nose.dispose();
+  const brim = new THREE.CylinderGeometry(0.0062, 0.0064, 0.0012, 8);
+  b.addGeometry(brim, compose(0.001, 0.0315, 0), C('#463f38'));
+  brim.dispose();
+  const hat = new THREE.CylinderGeometry(0.0044, 0.0052, 0.0034, 8);
+  b.addGeometry(hat, compose(0, 0.0332, 0), C('#3e3832'));
   hat.dispose();
-  const lamp = smoothSphere(0.0013, 1);
-  b.addGeometry(lamp, compose(0, 0.032, 0.0045), C('#ffd27a'));
+  const lamp = smoothSphere(0.0015, 1);
+  b.addGeometry(lamp, compose(0.0045, 0.0325, 0), C('#ffd67e'));
   lamp.dispose();
   return b.build(false);
 }
@@ -161,49 +210,75 @@ function makePick(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   b.surfaceId = SURFACE.timber;
   const handle = new THREE.BoxGeometry(0.0016, 0.0016, 0.016);
-  b.addGeometry(handle, compose(0, 0, 0.008), C('#7c5a3a'));
+  b.addGeometry(handle, compose(0, 0, 0.008), C('#8c6744'));
   handle.dispose();
   b.surfaceId = SURFACE.metal;
-  const head = new THREE.BoxGeometry(0.0016, 0.011, 0.002);
-  b.addGeometry(head, compose(0, 0, 0.016), C('#55504c'));
+  const head = new THREE.BoxGeometry(0.0016, 0.0115, 0.0022);
+  b.addGeometry(head, compose(0, 0, 0.016), C('#5c5753'));
   head.dispose();
   return b.build(false);
 }
 
-/** A mountain goat: stocky cream-and-tan body, dark legs, beard and swept-back horns. */
+/** A cute shaggy mountain goat: layered cream-and-tan coat, sideways ears, curved horns & catchlight eyes. */
 function makeGoat(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const coat = C('#e8dfcc'), tan = C('#b89a72'), dark = C('#3d3530');
-  const body = smoothSphere(0.016, 2);
-  body.scale(1.6, 1, 0.9);
-  b.addGeometry(body, compose(0, 0.03, 0), (_x, y, _z, o) => o.copy(y > 0.034 ? coat : tan));
+  const coat = C('#f0e7d6'), tan = C('#c2a57c'), dark = C('#564b44'), hornCol = C('#6a5848');
+  const body = smoothSphere(0.0165, 2);
+  body.scale(1.58, 1.02, 0.92);
+  displace(body, (x, y, z) => Math.sin(x * 380 + y * 320) * Math.cos(z * 380) * 0.0014);
+  b.addGeometry(body, compose(0, 0.03, 0), (_x, y, _z, o) => o.copy(y > 0.032 ? coat : tan));
   body.dispose();
-  for (const lx of [-0.016, 0.016])
+  // Shaggy chest ruff.
+  const ruff = smoothSphere(0.011, 1);
+  ruff.scale(0.95, 1.15, 0.95);
+  b.addGeometry(ruff, compose(0.016, 0.032, 0), coat);
+  ruff.dispose();
+  for (const lx of [-0.0155, 0.0155])
     for (const lz of [-0.008, 0.008]) {
-      const leg = new THREE.CylinderGeometry(0.0026, 0.0022, 0.022, 5);
-      b.addGeometry(leg, compose(lx, 0.011, lz), dark);
+      const leg = new THREE.CylinderGeometry(0.0028, 0.0022, 0.021, 6);
+      b.addGeometry(leg, compose(lx, 0.0115, lz), dark);
       leg.dispose();
+      const hoof = new THREE.CylinderGeometry(0.0023, 0.0028, 0.0032, 6);
+      b.addGeometry(hoof, compose(lx + 0.0004, 0.0016, lz), C('#38302c'));
+      hoof.dispose();
     }
-  const neck = new THREE.CylinderGeometry(0.0055, 0.007, 0.016, 6);
-  b.addGeometry(neck, compose(0.022, 0.042, 0, 0, 0, -0.6), coat);
+  const neck = new THREE.CylinderGeometry(0.0058, 0.0078, 0.017, 7);
+  b.addGeometry(neck, compose(0.022, 0.042, 0, 0, 0, -0.58), coat);
   neck.dispose();
-  const head = smoothSphere(0.0075, 1);
-  head.scale(1.5, 1, 0.9);
-  b.addGeometry(head, compose(0.032, 0.05, 0, 0, 0, -0.35), coat);
+  const head = smoothSphere(0.008, 1);
+  head.scale(1.48, 1.02, 0.94);
+  b.addGeometry(head, compose(0.032, 0.05, 0, 0, 0, -0.32), coat);
   head.dispose();
-  const beard = new THREE.ConeGeometry(0.0025, 0.008, 5);
-  b.addGeometry(beard, compose(0.036, 0.042, 0, Math.PI, 0, 0), C('#d8cdb6'));
+  const muzzle = smoothSphere(0.0044, 1);
+  b.addGeometry(muzzle, compose(0.041, 0.0475, 0), C('#cbb79e'));
+  muzzle.dispose();
+  const beard = new THREE.ConeGeometry(0.0028, 0.009, 5);
+  b.addGeometry(beard, compose(0.037, 0.0415, 0, Math.PI, 0, -0.15), C('#dfd5c0'));
   beard.dispose();
   for (const s of [-1, 1]) {
-    const horn = new THREE.ConeGeometry(0.0022, 0.016, 5);
-    b.addGeometry(horn, compose(0.027, 0.06, s * 0.0035, s * 0.2, 0, 0.9), C('#5a4a3c'));
-    horn.dispose();
-    const eye = smoothSphere(0.0013, 0);
-    b.addGeometry(eye, compose(0.036, 0.053, s * 0.0055), C('#1a120c'));
+    // Cute sideways cupped ears.
+    const ear = smoothSphere(0.004, 1);
+    ear.scale(0.65, 0.35, 1.85);
+    b.addGeometry(ear, compose(0.0275, 0.0525, s * 0.0095, s * 0.25, -s * 0.2, 0), tan);
+    ear.dispose();
+    // 2-segment curved swept-back ibex horns.
+    const h1 = new THREE.CylinderGeometry(0.0018, 0.0025, 0.011, 5);
+    b.addGeometry(h1, compose(0.029, 0.059, s * 0.0032, s * 0.16, 0, 0.65), hornCol);
+    h1.dispose();
+    const h2 = new THREE.ConeGeometry(0.0018, 0.011, 5);
+    b.addGeometry(h2, compose(0.022, 0.0645, s * 0.0045, s * 0.22, 0, 1.25), hornCol);
+    h2.dispose();
+    // Bright dark eye with tiny cream catchlight sparkle.
+    const eye = smoothSphere(0.0019, 1);
+    b.addGeometry(eye, compose(0.0355, 0.0528, s * 0.0058), C('#1c1410'));
     eye.dispose();
+    const glint = smoothSphere(0.00065, 0);
+    b.addGeometry(glint, compose(0.0368, 0.0536, s * 0.0068), C('#fffdf7'));
+    glint.dispose();
   }
-  const tail = smoothSphere(0.004, 1);
-  b.addGeometry(tail, compose(-0.026, 0.038, 0), coat);
+  const tail = smoothSphere(0.0045, 1);
+  tail.scale(1.1, 1.4, 0.85);
+  b.addGeometry(tail, compose(-0.026, 0.039, 0, 0, 0, 0.35), coat);
   tail.dispose();
   return b.build(false);
 }
@@ -225,28 +300,61 @@ interface Goat {
 function makeCart(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const iron = C('#4c4744');
-  const wood = C('#6f4d31');
+  const wood = C('#845d3c');
+  const woodRim = C('#9c714b');
   b.surfaceId = SURFACE.timber;
-  const tub = new THREE.BoxGeometry(0.036, 0.022, 0.05);
-  b.addGeometry(tub, compose(0, 0.02, 0), wood);
+  // Flared trapezoidal planked mine-cart tub (wider at the rim than at the chassis).
+  const tub = new THREE.BoxGeometry(0.038, 0.022, 0.052, 2, 2, 2);
+  const tp = tub.getAttribute('position');
+  for (let i = 0; i < tp.count; i++) {
+    const y = tp.getY(i);
+    const flare = 0.84 + ((y + 0.011) / 0.022) * 0.26;
+    tp.setX(i, tp.getX(i) * flare);
+    tp.setZ(i, tp.getZ(i) * (0.9 + ((y + 0.011) / 0.022) * 0.16));
+  }
+  tub.computeVertexNormals();
+  b.addGeometry(tub, compose(0, 0.02, 0), (_x, y, _z, o) => o.copy(y > 0.028 ? woodRim : wood));
   tub.dispose();
   b.surfaceId = SURFACE.metal;
-  for (const y of [0.012, 0.028]) {
-    const band = new THREE.BoxGeometry(0.038, 0.003, 0.052);
+  for (const [y, s] of [
+    [0.012, 0.9],
+    [0.029, 1.1],
+  ] as const) {
+    const band = new THREE.BoxGeometry(0.039 * s, 0.0028, 0.054 * (0.94 + s * 0.08));
     b.addGeometry(band, compose(0, y, 0), iron);
     band.dispose();
   }
-  for (const x of [-0.019, 0.019])
-    for (const z of [-0.016, 0.016]) {
-      const w = new THREE.CylinderGeometry(0.008, 0.008, 0.004, 10);
+  // Vertical corner binding straps & flanged cast-iron wheels with axles.
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      const strap = new THREE.BoxGeometry(0.003, 0.023, 0.003);
+      b.addGeometry(strap, compose(sx * 0.0185, 0.02, sz * 0.025, sz * -0.08, 0, sx * -0.15), iron);
+      strap.dispose();
+    }
+  for (const z of [-0.016, 0.016]) {
+    const axle = new THREE.CylinderGeometry(0.002, 0.002, 0.042, 6);
+    b.addGeometry(axle, compose(0, 0.008, z, 0, 0, Math.PI / 2), iron);
+    axle.dispose();
+    for (const x of [-0.019, 0.019]) {
+      const w = new THREE.CylinderGeometry(0.0082, 0.0082, 0.004, 10);
       b.addGeometry(w, compose(x, 0.008, z, 0, 0, Math.PI / 2), iron);
       w.dispose();
+      const hub = new THREE.CylinderGeometry(0.0032, 0.0032, 0.0055, 6);
+      b.addGeometry(hub, compose(x, 0.008, z, 0, 0, Math.PI / 2), C('#68635e'));
+      hub.dispose();
     }
-  b.surfaceId = SURFACE.plain;
-  // Heap of ore.
-  for (let i = 0; i < 6; i++) {
-    const o = smoothSphere(0.009, 1);
-    b.addGeometry(o, compose((i % 3 - 1) * 0.011, 0.034 + (i > 2 ? 0.006 : 0), (Math.floor(i / 3) - 0.5) * 0.016), C(i % 2 ? '#3f4652' : '#555b66'));
+  }
+  // Faceted metallic iron-ore and glinting quartz chunks heaped inside the flared tub.
+  b.surfaceId = SURFACE.stone;
+  for (let i = 0; i < 8; i++) {
+    const o = new THREE.DodecahedronGeometry(0.0075 + (i % 3) * 0.0018, 0);
+    o.scale(1.15, 0.85, 0.95);
+    b.surfaceId = i === 3 || i === 6 ? SURFACE.metal : SURFACE.stone;
+    b.addGeometry(
+      o,
+      compose(((i % 3) - 1) * 0.011, 0.032 + (i > 2 ? 0.0055 : 0) + (i > 5 ? 0.004 : 0), (Math.floor(i / 3) - 0.8) * 0.015, i * 0.7, i * 1.1, 0),
+      C(i === 3 || i === 6 ? '#8f98a6' : i % 2 ? '#4a515d' : '#636a76'),
+    );
     o.dispose();
   }
   return b.build(false);

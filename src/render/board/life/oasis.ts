@@ -67,31 +67,94 @@ function makeCamel(coat: string, standing: boolean): THREE.BufferGeometry {
   const tail = new THREE.CylinderGeometry(0.0016, 0.001, 0.018, 4);
   b.addGeometry(tail, compose(-0.037, y0 - 0.006, 0, 0, 0, -0.3), dark);
   tail.dispose();
-  // A saddle blanket over the hump.
-  const blanket = new THREE.BoxGeometry(0.026, 0.003, 0.04);
-  b.addGeometry(blanket, compose(-0.002, y0 + 0.018, 0), (_x, _y, z, out) => out.set(Math.abs(z) > 0.014 ? '#8a2e26' : '#c99a3a'));
-  blanket.dispose();
+  // Draped Berber-striped saddle blanket conforming over the hump with hanging corner tassels.
+  const blank = new THREE.PlaneGeometry(0.032, 0.048, 4, 6);
+  const bp = blank.getAttribute('position');
+  for (let i = 0; i < bp.count; i++) {
+    const lx = bp.getX(i), lz = bp.getY(i);
+    const drape = Math.abs(lz) / 0.024;
+    const archY = Math.cos(drape * Math.PI * 0.52) * 0.014 - drape * drape * 0.007;
+    bp.setXYZ(i, lx, archY, lz);
+  }
+  blank.computeVertexNormals();
+  b.surfaceId = SURFACE.canvas;
+  const blankCol = (_x: number, _y: number, z: number, out: THREE.Color) => {
+    const az = Math.abs(z);
+    out.set(az > 0.017 ? '#a3362a' : az > 0.011 ? '#deb048' : az > 0.005 ? '#355c72' : '#d6a43e');
+  };
+  b.addGeometry(blank, compose(-0.003, y0 + 0.015, 0), blankCol);
+  const blankBack = blank.clone();
+  blankBack.rotateX(Math.PI);
+  b.addGeometry(blankBack, compose(-0.003, y0 + 0.014, 0, Math.PI, 0, 0), blankCol);
+  blank.dispose();
+  blankBack.dispose();
+  b.surfaceId = 0;
+  for (const sx of [-0.014, 0.014])
+    for (const sz of [-0.023, 0.023]) {
+      const tassel = smoothSphere(0.0026, 0);
+      tassel.scale(0.8, 1.5, 0.8);
+      b.addGeometry(tassel, compose(-0.003 + sx, y0 + 0.006, sz), C('#d64534'));
+      tassel.dispose();
+    }
   return b.build(false);
 }
 
-/** A camel's long neck, dipping forward and rising to the head, from its base (turns and nods about it). */
+/** A camel's smooth 7-ring S-curved neck and expressive cute head with rounded muzzle & catchlight eyes. */
 function makeCamelHead(coat: string): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const c = C(coat);
-  rod(b, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.019, 0.006, 0), 0.0068, c);
-  rod(b, new THREE.Vector3(0.019, 0.006, 0), new THREE.Vector3(0.03, 0.026, 0), 0.0058, c);
-  rod(b, new THREE.Vector3(0.03, 0.026, 0), new THREE.Vector3(0.032, 0.044, 0), 0.0052, c);
-  const head = smoothSphere(0.0068, 1);
-  head.scale(1.8, 0.9, 0.8);
-  b.addGeometry(head, compose(0.04, 0.047, 0, 0, 0, -0.25), c);
+  const c = C(coat), mane = c.clone().multiplyScalar(0.82);
+  // Smooth continuous 7-ring S-curve neck (eliminates disjointed rod elbow seams).
+  const curve: [number, number, number][] = [
+    [0.0, 0.0, 0.0074],
+    [0.009, -0.001, 0.007],
+    [0.019, 0.004, 0.0064],
+    [0.027, 0.014, 0.0058],
+    [0.031, 0.026, 0.0054],
+    [0.032, 0.037, 0.0051],
+    [0.034, 0.045, 0.0048],
+  ];
+  const segs = 8;
+  const rows: number[][] = [];
+  for (let j = 0; j < curve.length; j++) {
+    const [cx, cy, rad] = curve[j];
+    const prev = curve[Math.max(0, j - 1)], next = curve[Math.min(curve.length - 1, j + 1)];
+    let tx = next[0] - prev[0], ty = next[1] - prev[1];
+    const tl = Math.hypot(tx, ty) || 1;
+    tx /= tl;
+    ty /= tl;
+    const nx = -ty, ny = tx;
+    const row: number[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      row.push(b.vertex(cx + nx * ca * rad, cy + ny * ca * rad, sa * rad * 0.9, ca < -0.2 ? mane : c, nx * ca, ny * ca, sa));
+    }
+    rows.push(row);
+  }
+  for (let j = 0; j < rows.length - 1; j++)
+    for (let i = 0; i < segs; i++) {
+      const i1 = (i + 1) % segs;
+      b.quad(rows[j][i], rows[j + 1][i], rows[j + 1][i1], rows[j][i1]);
+    }
+  const head = smoothSphere(0.0072, 1);
+  head.scale(1.65, 0.95, 0.85);
+  b.addGeometry(head, compose(0.0405, 0.0475, 0, 0, 0, -0.22), c);
   head.dispose();
+  const muzzle = smoothSphere(0.0046, 1);
+  muzzle.scale(1.15, 0.88, 0.95);
+  b.addGeometry(muzzle, compose(0.0505, 0.0452, 0), c.clone().lerp(C('#efe3ce'), 0.35));
+  muzzle.dispose();
   for (const sd of [-1, 1]) {
-    const ear = new THREE.ConeGeometry(0.0016, 0.005, 4);
-    b.addGeometry(ear, compose(0.033, 0.053, sd * 0.0035, sd * 0.3, 0, 0.2), c);
+    const ear = smoothSphere(0.0028, 1);
+    ear.scale(0.8, 1.3, 0.55);
+    b.addGeometry(ear, compose(0.0335, 0.0535, sd * 0.0048, sd * 0.45, 0, 0.15), c);
     ear.dispose();
-    const eye = smoothSphere(0.001, 0);
-    b.addGeometry(eye, compose(0.041, 0.0495, sd * 0.0042), C('#1a120c'));
+    const eye = smoothSphere(0.0017, 1);
+    b.addGeometry(eye, compose(0.042, 0.0502, sd * 0.0048), C('#1a120c'));
     eye.dispose();
+    const glint = smoothSphere(0.00055, 0);
+    b.addGeometry(glint, compose(0.0432, 0.051, sd * 0.0056), C('#fffdf7'));
+    glint.dispose();
   }
   return b.build(false);
 }
