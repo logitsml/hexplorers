@@ -15,6 +15,7 @@ import { Lightning } from './lightning';
 /** The haze lit by lightning: a cold blue-white. */
 const FLASH = new THREE.Color('#d8e2ff');
 const FLASH_NIGHT = new THREE.Color('#5a6688');
+const FLASH_HEMI = new THREE.Color('#bcd4ff');
 
 /** Shadow tint under cloud: a soft grey (#8f9aa3) at unit luminance. */
 const OVERCAST_SHADE = (() => {
@@ -355,9 +356,14 @@ export class Weather {
       // (The overcast grey in the light there is: a storm closes in darker slate-blue, night-dimmed.)
       this.greyNow.copy(this.grey).lerp(this.stormGrey, s).multiplyScalar(1 - 0.88 * night);
       st.scene.fog.color.lerp(this.greyNow, Math.min(0.85, 0.55 * o + 0.22 * s));
+      // Damp directional solar haze under heavy cloud so storms don't leave a phantom yellow patch.
+      st.fogSun.value.lerp(st.scene.fog.color, Math.min(1, 0.85 * o + 0.15 * s));
       st.scene.fog.near = 38 - 24 * this.rain.value - 4 * s;
       st.scene.fog.far = 210 - 90 * this.rain.value - 18 * s;
     }
+    // Rain and coastal humidity broaden lamp and highlight halation softly.
+    const humidity = Math.min(1, this.rain.value * 0.75 + this.wet.value * 0.35 + s * 0.25);
+    st.boostBloomHumidity(humidity, night);
     // Storm: now and then lightning, mostly a bolt down to the sea, sometimes the clouds lit
     // from within; the whole scene flashes with each stroke, and the thunder follows.
     if (this.storm > 0.6) {
@@ -368,13 +374,17 @@ export class Weather {
       }
     }
     const raw = this.lightning(dt);
-    this.flashLevel += (raw - this.flashLevel) * (1 - Math.exp(-dt / (raw > this.flashLevel ? 0.14 : 0.5)));
+    const gentleFlash = this.strike?.gentle ?? this.gentle();
+    const atk = gentleFlash ? 0.14 : 0.025;
+    const dec = gentleFlash ? 0.5 : 0.22;
+    this.flashLevel += (raw - this.flashLevel) * (1 - Math.exp(-dt / (raw > this.flashLevel ? atk : dec)));
     const f = this.flashLevel < 0.002 ? 0 : this.flashLevel;
     // The flash lights the clouds from within, and illuminates falling rain sheets.
     st.sky.flash.value = f;
     this.flashU.value = f;
     if (f > 0) {
       st.hemi.intensity *= 1 + 1.6 * f;
+      st.hemi.color.lerp(FLASH_HEMI, Math.min(0.65, 0.65 * f));
       st.renderer.toneMappingExposure *= 1 + 0.1 * f;
       // (At night the flash lights the haze a cold blue-grey, not white.)
       if (st.scene.fog instanceof THREE.Fog) st.scene.fog.color.lerp(this.greyNow.copy(FLASH).lerp(FLASH_NIGHT, night), Math.min(0.3, 0.3 * f));

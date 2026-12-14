@@ -289,9 +289,10 @@ export class TimeOfDay {
     if (az < -180) az += 360;
     const elev = L(a.elev, b.elev);
     const azimuth = a.az + az * u;
-    // The moon arcs gently across the south-west night sky (205° -> 248°, peaking at 42°), so
-    // moonlight and the moon's reflection path glide slowly across the sea through the night.
-    const nightArc = THREE.MathUtils.clamp((p - 0.55) / 0.4, 0, 1);
+    // The moon arcs gently across the south-west night sky (208° -> 248°, peaking at 42°) and stays
+    // continuous across midnight/dawn (p = 0.55..1.03) instead of snapping backward at p = 0.
+    const np = p < 0.25 ? p + 1 : p;
+    const nightArc = THREE.MathUtils.clamp((np - 0.55) / 0.48, 0, 1);
     const moonEl = 29 + Math.sin(nightArc * Math.PI) * 13;
     const moonAz = 208 + nightArc * 40;
     const mElR = THREE.MathUtils.degToRad(moonEl), mAzR = THREE.MathUtils.degToRad(moonAz);
@@ -300,7 +301,10 @@ export class TimeOfDay {
     const sunUp = THREE.MathUtils.smoothstep(elev, -4, 6);
     const lightEl = Math.max(elev, 0) * sunUp + moonEl * (1 - sunUp);
     const lightAz = sunUp > 0.5 ? azimuth : moonAz;
-    st.setSun(lightEl, sunUp > 0.02 && sunUp < 0.98 ? azimuth * sunUp + moonAz * (1 - sunUp) : lightAz, elev, azimuth);
+    let dAz = azimuth - moonAz;
+    if (dAz > 180) dAz -= 360;
+    if (dAz < -180) dAz += 360;
+    st.setSun(lightEl, sunUp > 0.02 && sunUp < 0.98 ? moonAz + dAz * sunUp : lightAz, elev, azimuth);
     lerpColor(a.sun, b.sun, u, st.sun.color);
     // Deepen the directional trough right at the sun/moon crossover while lifting hemisphere fill
     // softly so shadows dissolve cleanly into twilight and re-emerge under moonlight without sweeping.

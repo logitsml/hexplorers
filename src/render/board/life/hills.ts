@@ -296,7 +296,7 @@ export class HillsLife implements LifeModule {
       }
       const smokeAt = new THREE.Vector3(0.025, 0.142, -0.015).multiplyScalar(KILN_SCALE).applyAxisAngle(new THREE.Vector3(0, 1, 0), root.rotation.y).add(root.position);
       // The fire lights the yard in front of the kiln mouth (it burns by day too, unseen in the sun).
-      const glow = this.ctx.lamps.add(root, { x: 0, y: 0.025, z: 0.1 }, { color: FIRE, distance: 0.75, strength: 0.9, day: 0.6, flicker: 0 });
+      const glow = this.ctx.lamps.add(root, { x: 0, y: 0.025, z: 0.1 }, { color: FIRE, distance: 0.75, strength: 0.9, day: 0.6, flicker: 0, pool: 0.52 });
       this.kilns.push({ tile: t, root, fire, setFire, smokeAt, smokeTimer: Math.random(), flare: 0, stacks, shovel, shovelPos, digPhase: (t.hex.id * 0.31) % 1, glow });
     }
   }

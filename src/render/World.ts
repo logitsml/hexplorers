@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu';
 import { isLand, type Board, type GameState, type Terrain } from '../engine';
 import { Stage, type Quality } from './core/stage';
+import { frameState } from './util/frame';
 import { CameraRig } from './core/cameraRig';
 import { Animator } from './util/tween';
 import { Noise } from './util/noise';
@@ -974,6 +975,13 @@ export class World {
     const sunEl = this.stage.sky.sunPosition.value.y / 400;
     const twiMist = Math.max(0, 1 - Math.abs(sunEl - 0.05) / 0.25) * 0.22;
     this.stage.seaMist.value = Math.min(0.45, twiMist + this.weather.rain.value * 0.26 + this.weather.wet.value * 0.1);
+    // Volumetric crepuscular sunbeams catch coastal mist and cloud breaks at golden hour, dawn,
+    // and clearing showers (zeroed at clear high noon and midnight so the pass skips completely).
+    const lowSun = THREE.MathUtils.smoothstep(sunEl, 0.01, 0.12) * (1 - THREE.MathUtils.smoothstep(sunEl, 0.44, 0.72));
+    const beamAtmo = Math.min(1, 0.36 + 0.64 * this.weather.overcast * (1 - 0.68 * this.weather.storm) + this.stage.seaMist.value * 1.35);
+    const beamCam = 1 - THREE.MathUtils.smoothstep(this.stage.fogLift, 4, 18);
+    this.stage.shaftStrength.value = lowSun * beamAtmo * beamCam * (1 - night * 0.95) * 0.46;
+    this.stage.shaftColor.value.copy(this.stage.sun.color);
     if (this.ocean && this.tiles) {
       // Surf rings the coast only once every tile is up: until then the final coastline would
       // draw a line of foam across open water in front of the tiles still rising.
@@ -1126,7 +1134,7 @@ export class World {
     if (rain < 0.45 || !this.tiles) return;
     this.rainMistTimer -= dt;
     if (this.rainMistTimer > 0) return;
-    this.rainMistTimer = 0.38 / rain;
+    this.rainMistTimer = (frameState.ultra ? 0.24 : 0.34) / rain;
     const a = Math.random() * Math.PI * 2;
     const r = this.islandRadius * (0.35 + Math.random() * 0.72);
     const x = this.islandCentre.x + Math.cos(a) * r;

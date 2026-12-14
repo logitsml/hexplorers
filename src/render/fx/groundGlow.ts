@@ -6,12 +6,12 @@
 // real light is off and only after dusk. One instanced mesh draws them all.
 
 import * as THREE from 'three/webgpu';
-import { float, smoothstep, uv, vec3 } from 'three/tsl';
+import { float, pow, smoothstep, uv, vec3 } from 'three/tsl';
 import { DETAIL_LAYER } from '../board/layout';
 import { instancedMesh } from '../board/instancing';
 
-/** The most pools at once (a late game's camps, resting wardens, foundries and gins, with room). */
-const POOLS = 64;
+/** The most pools at once (settlements, cities, harbours, kilns, mines, camps, foundries and gins). */
+const POOLS = 128;
 
 export class GroundGlow {
   readonly mesh: THREE.InstancedMesh;
@@ -34,7 +34,7 @@ export class GroundGlow {
     const d = uv().sub(0.5).length().mul(2);
     const fall = smoothstep(float(1), float(0), d);
     material.colorNode = vec3(1, 1, 1);
-    material.opacityNode = fall.mul(fall);
+    material.opacityNode = pow(fall, 1.65);
     const quad = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
     this.mesh = instancedMesh(quad, material, POOLS);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

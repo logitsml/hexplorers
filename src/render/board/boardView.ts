@@ -406,7 +406,7 @@ export class BoardView {
       this.still.add(this.grounds.group);
     }
 
-    this.harbours = new Harbours(this.board, (v) => this.headlandSpec(v));
+    this.harbours = new Harbours(this.board, (v) => this.headlandSpec(v), world.lamps);
     this.harbours.camera = world.stage.camera;
     // (Its boats are batched, out of the bundle that holds the harbours: see Harbours.attach.)
     this.harbours.attach(this.group, world.stage, !!(world.stage.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend);
@@ -589,11 +589,11 @@ export class BoardView {
     // Light spilling from the door lanterns and windows onto the walls and ground in front;
     // a city's tower windows light its yard too.
     const lamps = this.world.lamps;
-    const spill = { color: WINDOW, distance: kind === 'city' ? 0.65 : 0.55, strength: 0.95 };
+    const spill = { color: WINDOW, distance: kind === 'city' ? 0.65 : 0.55, strength: 0.95, pool: kind === 'city' ? 0.44 : 0.34 };
     if (kind === 'settlement') lamps.add(mesh, { x: 0.01, y: 0.06, z: 0.095 }, spill);
     else {
       lamps.add(mesh, { x: -0.015, y: 0.065, z: 0.105 }, spill);
-      lamps.add(mesh, { x: 0.065, y: 0.1, z: 0.035 }, { ...spill, strength: 0.4 });
+      lamps.add(mesh, { x: 0.065, y: 0.1, z: 0.035 }, { ...spill, strength: 0.4, pool: 0 });
     }
     if (kind === 'city') {
       const flag = new THREE.Mesh(this.flagGeo(color), this.parts.flagMat);

@@ -27,6 +27,7 @@ import {
 } from 'three/tsl';
 import { bumpedNormal } from '../board/materials';
 import { SEA_LEVEL } from '../board/layout';
+import { cloudShadeHere } from './clouds';
 
 /**
  * Procedural land surface. `scale` is the size of a typical feature in world units (larger for
@@ -41,9 +42,11 @@ interface LandLook {
   /** Steepest ground (normal.y) that still grows turf and forest; mountainsides are forested
    * on far steeper slopes than a cliff-top meadow. */
   turfSlope?: number;
+  /** Apply drifting cloud shadows in albedo (for outer islands beyond the sun shadow frustum). */
+  cloudShadow?: boolean;
 }
 
-export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6 }: LandLook): THREE.MeshStandardNodeMaterial {
+export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6, cloudShadow = false }: LandLook): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
   const f = 1 / scale;
   const p = positionWorld;
@@ -109,6 +112,7 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6 }: La
     c.assign(mix(c, color('#cdbc8e'), beach));
     c.assign(c.mul(wet.mul(0.4).oneMinus()));
     c.assign(mix(c, color('#eef2f6'), snow));
+    if (cloudShadow) c.assign(c.mul(mix(float(1.0), cloudShadeHere, 0.54)));
     return vec4(c, 1);
   })();
   m.roughnessNode = mix(mix(float(0.95), float(0.58), wet), float(0.6), snow);

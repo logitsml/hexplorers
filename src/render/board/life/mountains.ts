@@ -367,7 +367,7 @@ export class MountainsLife implements LifeModule {
       }
       lantern.position.set(0.036, 0.044, 0.03);
       root.add(lantern);
-      const glow = this.ctx.lamps.add(root, { x: 0.036, y: 0.046, z: 0.04 }, { color: LANTERN, distance: 0.45, strength: 0.35 });
+      const glow = this.ctx.lamps.add(root, { x: 0.036, y: 0.046, z: 0.04 }, { color: LANTERN, distance: 0.45, strength: 0.35, pool: 0.32 });
       const heap = props.mesh(heapGeo, mat);
       heap.position.set(-0.045, 0, RAIL_LEN - 0.005);
       heap.castShadow = heap.receiveShadow = true;

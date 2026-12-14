@@ -10,7 +10,8 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, If, float, uniform, renderGroup, vec3, vec4, smoothstep, mx_fractal_noise_float, positionWorld, texture, uv, max, abs, length } from 'three/tsl';
+import { Fn, If, float, uniform, renderGroup, vec3, vec4, smoothstep, mx_fractal_noise_float, positionWorld, cameraPosition, screenUV, texture, uv, max, abs, length } from 'three/tsl';
+import { SEA_LEVEL } from '../board/layout';
 import { frameState } from '../util/frame';
 
 // (All the same for every object in a frame, and the drift changes every frame: three's render group,
@@ -85,12 +86,14 @@ class CloudField {
    */
   init(renderer: THREE.Renderer) {
     renderer.initRenderTarget(this.target);
+    renderer.initRenderTarget(contactShadowTarget);
   }
 
   /** The noise (0..1) at a cloud layer point; past the field's edge it fades to clear sky. */
   sample(q: Node<'vec2'>) {
     const f = q.sub(this.origin).div(SPAN);
-    const n = texture(this.target.texture, f).r;
+    // Explicit mip 0 (target has no mipmaps) so cloudShade is safe inside per-pixel loops (god rays).
+    const n = texture(this.target.texture, f).level(float(0)).r;
     const edge = smoothstep(0.5, 0.43, max(abs(f.x.sub(0.5)), abs(f.y.sub(0.5))));
     return n.mul(edge);
   }
@@ -140,6 +143,7 @@ class CloudField {
   dispose() {
     this.target.dispose();
     this.material.dispose();
+    contactShadowTarget.dispose();
   }
 }
 
@@ -160,13 +164,40 @@ export const cloudShade = Fn(([p]: [Node<'vec3'>]) => {
  */
 export const cloudShadeHere = cloudShade(positionWorld);
 
-/** Hook for a material's received shadow: the sun's own shadow times the cloud shade. */
+/**
+ * Screen-space micro contact shadow target (High/Ultra), rendered by Stage right after the opaque
+ * depth prepass. Kept as a single persistent RenderTarget (initialised before materials compile)
+ * so switching presets never triggers a shader rebuild.
+ */
+export const contactShadowTarget = new THREE.RenderTarget(2, 2, {
+  format: THREE.RedFormat,
+  type: THREE.UnsignedByteType,
+  depthBuffer: false,
+  generateMipmaps: false,
+});
+contactShadowTarget.texture.minFilter = contactShadowTarget.texture.magFilter = THREE.LinearFilter;
+contactShadowTarget.texture.wrapS = contactShadowTarget.texture.wrapT = THREE.ClampToEdgeWrapping;
+export const contactShadowOn = uniform(0).setGroup(renderGroup);
+const contactShadowTex = texture(contactShadowTarget.texture, screenUV);
+
+/** Hook for a material's received shadow: the sun's shadow times cloud shade (and micro contact shadows on opaque High/Ultra surfaces). */
 export function withCloudShadows(m: THREE.Material) {
-  const nm = m as THREE.NodeMaterial & { userData: { clouds?: boolean } };
+  const nm = m as THREE.NodeMaterial & { userData: { clouds?: boolean; noContactShadow?: boolean } };
   if (!nm.isNodeMaterial || nm.userData.clouds || nm.receivedShadowNode) return;
   nm.userData.clouds = true;
+  // Transparent materials (notably the ocean, which is near WebGPU's 16-sampler ceiling and absent
+  // from the opaque depth prepass) keep cloud shadows alone.
+  const useContact = !nm.transparent && !nm.userData.noContactShadow;
   // (three calls this with the shadow value; its typings declare it argument-less.)
-  nm.receivedShadowNode = Fn(([shadow]: [Node<'float'>]) => shadow.mul(cloudShadeHere)) as unknown as typeof nm.receivedShadowNode;
+  nm.receivedShadowNode = Fn(([shadow]: [Node<'float'>]) => {
+    const s = shadow.mul(cloudShadeHere).toVar();
+    if (useContact) {
+      If(contactShadowOn.greaterThan(0.5).and(cameraPosition.y.greaterThan(SEA_LEVEL)), () => {
+        s.mulAssign(contactShadowTex.level(float(0)).r);
+      });
+    }
+    return s;
+  }) as unknown as typeof nm.receivedShadowNode;
   nm.needsUpdate = true;
 }
 

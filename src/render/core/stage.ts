@@ -39,9 +39,13 @@ import {
   normalize,
   positionWorld,
   cameraPosition,
-  rangeFogFactor,
   fog,
   exp,
+  abs,
+  fract,
+  getViewPosition,
+  getScreenPositionFromClip,
+  textureSize,
   sample,
   screenUV,
   packNormalToRGB,
@@ -68,7 +72,7 @@ import { setMrtRenderer } from '../util/mrt';
 import { frameState, ultraTier } from '../util/frame';
 import { IslandLighting } from '../fx/lampLights';
 import { IslandSky } from '../env/sky';
-import { cloudField } from '../env/clouds';
+import { cloudField, cloudShade, contactShadowTarget, contactShadowOn } from '../env/clouds';
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 
@@ -236,7 +240,19 @@ export class Stage {
   fogMoonStrength = uniform(0);
   /** Low-lying coastal sea mist (dawn/dusk/rain), faded away when looking from high overhead. */
   seaMist = uniform(0);
+  /** 3D volumetric crepuscular sunbeams strength (0 at high noon / night -> pass completely skipped). */
+  shaftStrength = uniform(0);
+  shaftColor = uniform(new THREE.Color(1, 0.85, 0.6));
   private fogLiftU = uniform(0);
+  private contactSunView = uniform(new THREE.Vector3(0, 1, 0));
+  private contactJitter = uniform(0);
+  private camWorldU = uniform(new THREE.Matrix4());
+  private camPosU = uniform(new THREE.Vector3());
+  private camProjU = uniform(new THREE.Matrix4());
+  private camProjInvU = uniform(new THREE.Matrix4());
+  private shaftSunDirU = uniform(new THREE.Vector3(0, 1, 0));
+  private contactMat: THREE.NodeMaterial | null = null;
+  private contactQuad: THREE.QuadMesh | null = null;
   /** 0 by day, 1 at night: opens shadow detail gently under moonlight. */
   nightToe = uniform(0);
   /**
@@ -305,15 +321,26 @@ export class Stage {
     this.camera.lookAt(0, 0, 0);
 
     // The keyed fog (colour and range) lives on scene.fog, which time of day and weather
-    // adjust; the fog actually drawn combines range haze with low coastal sea mist in the distance.
+    // adjust; the fog combines smooth Beer-Lambert distance transmittance with ray-integrated
+    // exponential coastal mist so mountain peaks float crisply above hazy shorelines.
     this.scene.fog = new THREE.Fog(0xbcd6e6, 38, 210);
     const fogFactor = Fn(() => {
-      const range = rangeFogFactor(this.fogNear, this.fogFar).toVar();
+      const dist = length(positionWorld.sub(cameraPosition));
+      const nearStart = this.fogNear.mul(0.5);
+      const dEff = max(dist.sub(nearStart), 0);
+      const span = max(this.fogFar.sub(nearStart), 12);
+      const t = dEff.div(span);
+      const range = float(1).sub(exp(t.mul(t).mul(-2.4).div(t.add(0.35)))).toVar();
       If(this.seaMist.greaterThan(0.002), () => {
-        const dist = length(positionWorld.sub(cameraPosition));
-        const hAboveSea = max(positionWorld.y.sub(SEA_LEVEL), 0);
+        const b = float(0.42);
+        const camH = max(cameraPosition.y.sub(SEA_LEVEL), 0.02);
+        const fragH = max(positionWorld.y.sub(SEA_LEVEL), 0.0);
+        const rb = fragH.sub(camH).div(dist.max(0.001)).mul(b);
+        const eCam = exp(camH.negate().mul(b));
+        const eFrag = exp(fragH.negate().mul(b));
+        const optDepth = abs(rb).greaterThan(1e-3).select(eCam.sub(eFrag).div(rb).max(0), eCam.mul(dist));
         const liftFade = float(1).sub(smoothstep(0, 18, this.fogLiftU));
-        const mist = exp(hAboveSea.negate().mul(0.32)).mul(this.seaMist).mul(smoothstep(14, 72, dist)).mul(liftFade);
+        const mist = float(1).sub(exp(optDepth.negate().mul(this.seaMist).mul(0.068))).mul(smoothstep(10, 48, dist)).mul(liftFade).clamp(0, 0.85);
         range.assign(clamp(range.add(mist.mul(float(1).sub(range))), 0, 1));
       });
       return range;
@@ -502,6 +529,9 @@ export class Stage {
     sky.overcast.value = this.sky.overcast.value;
     sky.storm.value = this.sky.storm.value;
     sky.horizonColor.value.copy(this.sky.horizonColor.value);
+    sky.horizonSun.value.copy(this.sky.horizonSun.value);
+    sky.horizonSunDir.value.copy(this.sky.horizonSunDir.value);
+    sky.horizonMoonStrength.value = this.sky.horizonMoonStrength.value;
     sky.moonDirection.value.copy(this.sky.moonDirection.value);
     sky.moonLight.value = this.sky.moonLight.value;
     sky.sunPosition.value.copy(this.sky.sunPosition.value);
@@ -594,6 +624,14 @@ export class Stage {
       const wb = 1 - 0.24 * warm * w + 0.06 * night * w;
       tints[i].set(wr, wg, wb);
     }
+  }
+
+  /** Broaden bloom halation gently in rain and mist so wet night lanterns glow authentically. */
+  boostBloomHumidity(humidity: number, night: number) {
+    const b = this.bloomNode;
+    if (!b) return;
+    b.radius.value = Math.min(0.85, this.bloomMood.radius + 0.15 * humidity);
+    b.strength.value = this.bloomMood.strength + 0.045 * night * humidity;
   }
   /** 1 while the camera's motion blur is on (Settings), 0 off: it switches without a rebuild. */
   private blurOn = uniform(1);
@@ -690,8 +728,68 @@ export class Stage {
       this.prePass.setResolutionScale(aoScale);
       if (!this.ambient) {
         const preNormal = this.prePass.getTextureNode('output');
-        const aoPass = ao(this.prePass.getTextureNode('depth'), sample((uv) => unpackRGBToNormal(preNormal.sample(uv).rgb)), this.camera);
+        const preDepth = this.prePass.getTextureNode('depth');
+        const aoPass = ao(preDepth, sample((uv) => unpackRGBToNormal(preNormal.sample(uv).rgb)), this.camera);
         tuneAO(aoPass, q.aa === 'taa');
+        // Screen-space micro contact shadows (4 taps High / 6 taps Ultra at aoScale) reconnect fine
+        // shadows detached by shadow-map normalBias around building eaves, bollards, sheep, and trees.
+        const contactMat = new THREE.NodeMaterial();
+        contactMat.depthTest = contactMat.depthWrite = false;
+        contactMat.colorNode = Fn(() => {
+          const u = uv();
+          const d0 = preDepth.sample(u).level(float(0)).r;
+          const vis = float(1.0).toVar();
+          If(d0.lessThan(0.9995), () => {
+            const vPos = getViewPosition(u, d0, this.camProjInvU);
+            const dist = vPos.z.negate();
+            const distFade = smoothstep(26.0, 14.0, dist);
+            If(distFade.greaterThan(0.01), () => {
+              const rayLen = clamp(dist.mul(0.018), 0.08, 0.28);
+              const steps = ultraTier.greaterThan(0.5).select(int(6), int(4));
+              const fSteps = ultraTier.greaterThan(0.5).select(float(6.0), float(4.0));
+              const jit = fract(interleavedGradientNoise(screenCoordinate.xy).add(this.contactJitter));
+              const thickness = rayLen.mul(0.52);
+              const bias = float(0.009).add(dist.mul(0.0008));
+              const occ = float(0.0).toVar();
+              Loop({ start: int(0), end: steps, type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
+                const frac = float(i).add(jit.mul(0.75).add(0.25)).div(fSteps);
+                const sampleV = vPos.add(this.contactSunView.mul(rayLen.mul(frac)));
+                const clip = this.camProjU.mul(vec4(sampleV, 1.0));
+                const suv = getScreenPositionFromClip(clip);
+                If(suv.x.greaterThan(0.002).and(suv.x.lessThan(0.998)).and(suv.y.greaterThan(0.002)).and(suv.y.lessThan(0.998)), () => {
+                  const sd = preDepth.sample(suv).level(float(0)).r;
+                  const hitV = getViewPosition(suv, sd, this.camProjInvU);
+                  const delta = hitV.z.sub(sampleV.z);
+                  const hit = smoothstep(bias, bias.mul(2.4), delta).mul(smoothstep(thickness, thickness.mul(0.45), delta));
+                  const endFade = float(1.0).sub(frac.mul(0.55));
+                  occ.assign(max(occ, hit.mul(endFade)));
+                });
+              });
+              vis.assign(float(1.0).sub(occ.mul(distFade).mul(0.56)));
+            });
+          });
+          return vec4(vis, 0, 0, 1);
+        })();
+        this.contactMat = contactMat;
+        this.contactQuad = new THREE.QuadMesh(contactMat);
+        const origAoUpdate = aoPass.updateBefore.bind(aoPass);
+        const contactSize = new THREE.Vector2();
+        aoPass.updateBefore = (frame: THREE.NodeFrame) => {
+          origAoUpdate(frame);
+          if (!this.contactQuad) return;
+          const r = frame.renderer as THREE.WebGPURenderer;
+          r.getDrawingBufferSize(contactSize);
+          const cw = Math.max(2, Math.round(contactSize.width * aoPass.resolutionScale));
+          const ch = Math.max(2, Math.round(contactSize.height * aoPass.resolutionScale));
+          if (contactShadowTarget.width !== cw || contactShadowTarget.height !== ch) contactShadowTarget.setSize(cw, ch);
+          const prevTarget = r.getRenderTarget();
+          const prevMrt = r.getMRT();
+          r.setMRT(null);
+          r.setRenderTarget(contactShadowTarget);
+          this.contactQuad.render(r);
+          r.setRenderTarget(prevTarget);
+          r.setMRT(prevMrt);
+        };
         // The sea's mirror is rendered from a camera below the water, inside this pass, and so
         // inherits its context; the AO texture belongs to the main view (in the mirror it painted
         // bands into the reflection), so only views from above the sea are occluded. Also fade AO
@@ -710,8 +808,16 @@ export class Stage {
         this.ambient = { ao: aoPass, context: builtinAOContext(mix(float(1), max(aoPass.getTextureNode().sample(screenUV).r, farAO), fromAbove)) };
       }
       tuneAO(this.ambient.ao, q.aa === 'taa');
+      contactShadowOn.value = 1;
+      const drawSz = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      if (drawSz.width >= 2 && drawSz.height >= 2) {
+        const cw = Math.max(2, Math.round(drawSz.width * aoScale));
+        const ch = Math.max(2, Math.round(drawSz.height * aoScale));
+        if (contactShadowTarget.width !== cw || contactShadowTarget.height !== ch) contactShadowTarget.setSize(cw, ch);
+      }
       context = this.ambient.context;
     } else {
+      contactShadowOn.value = 0;
       // The prepass and the AO give back their screen-sized buffers while unused (keep the cached
       // GTAONode's noise texture & material alive so switching back to High/Ultra works cleanly).
       this.prePass?.renderTarget.dispose();
@@ -909,6 +1015,73 @@ export class Stage {
       this.setBloomMood(this.bloomMood.strength, this.bloomMood.radius, this.bloomMood.threshold, this.bloomMood.warm, this.bloomMood.night);
       out = vec4(out.rgb.add(b.rgb), 1);
       if (q.aa === 'taa') frostLit = vec4(frostLit.rgb.add(b.rgb), 1);
+    }
+    if (q.aa === 'taa' && q.bloom) {
+      // Quarter-res single-channel 3D volumetric crepuscular sunbeams marching the baked cloud field
+      // (6 steps High, 8 Ultra; completely skipped at clear high noon and midnight for 0 ms cost).
+      const shaftExpr = Fn(() => {
+        const u = uv();
+        const d = depth.sample(u).level(float(0)).r;
+        const dUse = min(d, float(0.999));
+        const vPos = getViewPosition(u, dUse, this.camProjInvU);
+        const wPos = this.camWorldU.mul(vec4(vPos, 1.0)).xyz;
+        const rayVec = wPos.sub(this.camPosU);
+        const rayDist = length(rayVec);
+        const rayDir = rayVec.div(rayDist.max(0.001));
+        const marchDist = d.greaterThanEqual(0.9995).select(float(58.0), min(rayDist, float(58.0)));
+        const cosT = dot(rayDir, this.shaftSunDirU);
+        const g = float(0.64);
+        const g2 = g.mul(g);
+        const phase = float(1.0).sub(g2).div(pow(max(float(1.0).add(g2).sub(cosT.mul(g.mul(2.0))), 0.05), 1.5).mul(12.566)).clamp(0.04, 2.5);
+        const steps = ultraTier.greaterThan(0.5).select(int(8), int(6));
+        const fSteps = ultraTier.greaterThan(0.5).select(float(8.0), float(6.0));
+        const jit = interleavedGradientNoise(screenCoordinate.xy);
+        const t0 = float(2.0);
+        const span = max(marchDist.sub(t0), 0.0);
+        const acc = float(0.0).toVar();
+        If(span.greaterThan(0.5), () => {
+          Loop({ start: int(0), end: steps, type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
+            const frac = float(i).add(jit).div(fSteps);
+            const t = t0.add(span.mul(frac));
+            const p = this.camPosU.add(rayDir.mul(t));
+            const h = max(p.y.sub(SEA_LEVEL), 0.0);
+            const aboveSea = smoothstep(-0.35, 0.15, p.y.sub(SEA_LEVEL));
+            const airDens = exp(h.negate().mul(0.24)).mul(0.8).add(0.2);
+            const sunVis = smoothstep(0.32, 0.96, cloudShade(p));
+            acc.addAssign(sunVis.mul(airDens).mul(aboveSea));
+          });
+        });
+        const distWeight = smoothstep(6.0, 34.0, marchDist);
+        const raw = acc.div(fSteps).mul(phase).mul(distWeight);
+        const soft = raw.div(raw.mul(0.55).add(1.0)).clamp(0.0, 1.0);
+        return vec4(soft, 0, 0, 1);
+      })();
+      const shaftTex = this.own(convertToTexture(shaftExpr, null, null, { format: THREE.RedFormat, type: THREE.UnsignedByteType } as never)) as unknown as THREE.TextureNode & { setResolutionScale(k: number): void };
+      shaftTex.setResolutionScale(0.25);
+      const shaftCtrl = shaftTex as unknown as { updateBefore?(frame: THREE.NodeFrame): boolean | undefined };
+      if (typeof shaftCtrl.updateBefore === 'function') {
+        const runShaft = shaftCtrl.updateBefore.bind(shaftCtrl);
+        shaftCtrl.updateBefore = (frame: THREE.NodeFrame) => {
+          if (this.shaftStrength.value < 0.005 && !frameState.dry) return undefined;
+          return runShaft(frame);
+        };
+      }
+      const prevOut = out;
+      out = Fn(() => {
+        const c = prevOut.rgb.toVar();
+        If(this.shaftStrength.greaterThan(0.005), () => {
+          const u = uv();
+          const tx = vec2(1.0).div(vec2(textureSize(shaftTex, int(0)) as unknown as Node<'ivec2'>).max(vec2(1.0)));
+          const s0 = shaftTex.sample(u).level(float(0)).r.mul(0.4);
+          const s1 = shaftTex.sample(u.add(vec2(tx.x, tx.y))).level(float(0)).r;
+          const s2 = shaftTex.sample(u.add(vec2(tx.x.negate(), tx.y))).level(float(0)).r;
+          const s3 = shaftTex.sample(u.add(vec2(tx.x, tx.y.negate()))).level(float(0)).r;
+          const s4 = shaftTex.sample(u.add(vec2(tx.x.negate(), tx.y.negate()))).level(float(0)).r;
+          const s = s0.add(s1.add(s2).add(s3).add(s4).mul(0.15));
+          c.addAssign(this.shaftColor.mul(s.mul(this.shaftStrength).mul(0.72)));
+        });
+        return vec4(c, 1);
+      })() as unknown as Node<'vec4'>;
     }
 
     // Grading keyed to the time of day: white balance, selective vibrance (lifting muted sky and
@@ -1180,6 +1353,12 @@ export class Stage {
     this.renderer.setPixelRatio(pr);
     this.frost.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
+    if (this.quality.ao && this.quality.aoPrepass) {
+      const aoScale = this.quality.pixelRatio > 1.5 ? 0.36 : this.quality.pixelRatio > 1.25 ? 0.5 : 0.75;
+      const cw = Math.max(2, Math.round(w * pr * aoScale));
+      const ch = Math.max(2, Math.round(h * pr * aoScale));
+      if (contactShadowTarget.width !== cw || contactShadowTarget.height !== ch) contactShadowTarget.setSize(cw, ch);
+    }
     // The ambient occlusion's texture is made again at the new size, and a bundle recorded with
     // the old one would draw from a destroyed texture: every frame it was in would fail to submit
     // (on High's title, after its one-pixel nudge in refreshSurface, until the turning camera
@@ -1571,12 +1750,22 @@ export class Stage {
       this.fogFar.value = f.far + this.fogLift;
       this.fogReach.value = f.far;
     }
+    this.sky.horizonSun.value.copy(this.fogSun.value);
+    this.sky.horizonSunDir.value.copy(this.fogSunDir.value);
+    this.sky.horizonMoonStrength.value = this.fogMoonStrength.value;
     this.fogLiftU.value = this.fogLift;
     // Every pass of the frame (shadow map, AO prepass, sea mirror, main) sees the same
     // transforms, so they're brought up to date once here rather than at each render call.
     this.scene.updateMatrixWorld();
     for (const f of this.beforeDraw) f();
     this.camera.updateMatrixWorld();
+    this.camWorldU.value.copy(this.camera.matrixWorld);
+    this.camPosU.value.copy(this.camera.position);
+    this.camProjU.value.copy(this.camera.projectionMatrix);
+    this.camProjInvU.value.copy(this.camera.projectionMatrixInverse);
+    this.contactSunView.value.copy(this.sunDir).transformDirection(this.camera.matrixWorldInverse).normalize();
+    this.contactJitter.value = (frameState.frame * 0.6180339887) % 1;
+    this.shaftSunDirU.value.copy(this.sky.sunPosition.value).normalize();
     if (!dry) {
       let moved = false;
       const cw = this.camera.matrixWorld.elements, lw = this.lastCamWorld.elements;
@@ -1622,6 +1811,9 @@ export class Stage {
     this.postNodes = [];
     this.ambient?.ao.dispose();
     this.ambient = null;
+    this.contactMat?.dispose();
+    this.contactMat = null;
+    this.contactQuad = null;
     for (const p of this.scenePasses.values()) p.dispose();
     this.scenePasses.clear();
     this.prePass?.dispose();

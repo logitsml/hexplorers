@@ -189,6 +189,9 @@ export class DistantScenery {
   onWhaleSlap: ((x: number, z: number) => void) | null = null;
   private disposables: { dispose(): void }[] = [];
   lighthousePos = new THREE.Vector3(-17, SEA_LEVEL + 0.05, -13);
+  /** Horizontal unit direction of the sweeping lighthouse beam and its current visibility (0..1). */
+  readonly lighthouseBeamDir = new THREE.Vector3(1, 0, 0);
+  lighthouseBeamOn = 0;
   /** The land and the ships, filled in once their shapes are built (see fill). */
   /** The far islands themselves (still: drawn as a render bundle, see World). */
   readonly land = new THREE.Group();
@@ -213,7 +216,7 @@ export class DistantScenery {
     this.nearLand = landMaterial({ scale: 1 });
     // (No snow: the far islands are lower than the ranges behind them, which only carry it on
     // their highest summits.)
-    this.farLand = landMaterial({ scale: 4, turfSlope: 0.5 });
+    this.farLand = landMaterial({ scale: 4, turfSlope: 0.5, cloudShadow: true });
     this.treeMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85 });
     // The ranges skip scene fog (it would erase them) and fade into the haze instead, each band
     // further off paler and bluer, like real aerial perspective: the air between them and the
@@ -256,7 +259,7 @@ export class DistantScenery {
     const lamp = new THREE.Mesh(lh.lamp, this.lampMat);
     lighthouse.add(body, lamp);
     // Its lamp lights the tower top, the rocks below and the water round them at night.
-    lamps.add(lighthouse, { x: 0, y: 2.13, z: 0 }, { color: LIGHTHOUSE, distance: 4.5, strength: 2.2, flicker: 0 });
+    lamps.add(lighthouse, { x: 0, y: 2.13, z: 0 }, { color: LIGHTHOUSE, distance: 4.5, strength: 2.2, flicker: 0, pool: 1.8 });
     lighthouse.position.copy(this.lighthousePos);
     lighthouse.scale.setScalar(0.5);
     this.group.add(lighthouse);
@@ -394,9 +397,12 @@ export class DistantScenery {
 
   update(dt: number, t: number, night: number, storm = 0) {
     // Lighthouse: lamp brightness and beam sweep (eased smoothly from 0 at dusk so it never pops).
-    this.beamPivot.rotation.y = t * 0.6;
+    const beamAngle = t * 0.6;
+    this.beamPivot.rotation.y = beamAngle;
+    this.lighthouseBeamDir.set(Math.cos(beamAngle), 0, -Math.sin(beamAngle));
     this.lampMat.color.copy(LIGHTHOUSE).multiplyScalar(lampLevel(night, 0.45));
     const beamOn = THREE.MathUtils.smoothstep(night, 0.05, 0.35);
+    this.lighthouseBeamOn = this.lighthouseClear ? beamOn : 0;
     this.beamStrength.value = beamOn * 0.75;
     this.beam.visible = beamOn > 0.002;
     // Warm aft cabin lanterns on distant tall ships brighten at dusk and night.

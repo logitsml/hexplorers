@@ -120,18 +120,24 @@ export class IslandSky extends THREE.Mesh {
   /** 0..1 overcast and storm intensity (deepens thunderhead underbellies and sky mist). */
   overcast = uniform(0);
   storm = uniform(0);
-  /** Fog horizon colour so the sky melts into the distant sea mist with no seam. */
+  /** Fog horizon colour, solar/lunar scatter, so the sky melts into the distant sea mist with no seam. */
   horizonColor = uniform(new THREE.Color(0xbcd6e6));
-  /** 1 on the visible sky dome, 0 on the fast PMREM environment bake sky. */
+  horizonSun = uniform(new THREE.Color(1, 0.9, 0.75));
+  horizonSunDir = uniform(new THREE.Vector3(0, 1, 0));
+  horizonMoonStrength = uniform(0);
+  /** 1 on full sky dome (Med/High/Ultra), 0.5 on Low (fast cumulus + horizon), 0 on PMREM bake sky. */
   detail = uniform(1);
   readonly isSkyMesh = true;
 
   /** Ray distance from the viewer to a spherical cloud shell of altitude `H` above a planet of radius `R`. */
-  private shellUV(direction: Node<'vec3'>, H: Node<'float'>) {
+  private shellDist(direction: Node<'vec3'>, H: Node<'float'>) {
     const R = float(22.0);
     const y = direction.y.max(0.0);
-    const tShell = sqrt(R.mul(R).mul(y).mul(y).add(R.mul(2.0).mul(H)).add(H.mul(H))).sub(R.mul(y));
-    return direction.xz.mul(tShell).mul(this.cloudScale);
+    return sqrt(R.mul(R).mul(y).mul(y).add(R.mul(2.0).mul(H)).add(H.mul(H))).sub(R.mul(y));
+  }
+
+  private shellUV(direction: Node<'vec3'>, H: Node<'float'>) {
+    return direction.xz.mul(this.shellDist(direction, H)).mul(this.cloudScale);
   }
 
   /**
@@ -156,10 +162,11 @@ export class IslandSky extends THREE.Mesh {
    */
   clouds(direction: Node<'vec3'>) {
     const H = mix(float(2.2), float(0.72), this.cloudElevation);
-    const cloudUV = this.shellUV(direction, H).add(cloudTravel).toVar();
+    const tShell = this.shellDist(direction, H);
+    const cloudUV = direction.xz.mul(tShell).mul(this.cloudScale).add(cloudTravel).toVar();
     const base = fbm(cloudUV.mul(1000.0), cloudEvolve).toVar();
     // Ultra adds a crisp billowed cauliflower octave (1 - |noise|) that sculpts cloud silhouettes.
-    If(ultraTier.greaterThan(0.5).and(this.detail.greaterThan(0.5)), () => {
+    If(ultraTier.greaterThan(0.5).and(this.detail.greaterThan(0.75)), () => {
       const p5 = cloudUV.mul(16000.0).add(cloudEvolve.mul(4.0));
       const billow5 = float(1.0).sub(abs(noise(p5))).sub(0.55);
       base.addAssign(billow5.mul(0.13));
@@ -173,7 +180,7 @@ export class IslandSky extends THREE.Mesh {
     cloudMask.mulAssign(horizonFade);
     const depth = max(0.0, cloudNoise.sub(threshold)).toVar();
     const alpha = sub(1.0, exp(depth.mul(this.cloudDensity).mul(-12.5))).mul(horizonFade).toVar();
-    return { cloudUV, cloudNoise, threshold, cloudMask, horizonFade, depth, alpha };
+    return { cloudUV, cloudNoise, threshold, cloudMask, horizonFade, depth, alpha, tShell };
   }
 
   constructor() {
@@ -226,7 +233,9 @@ export class IslandSky extends THREE.Mesh {
         const inverse = float(1.0).div(cos(zenithAngle).add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(180.0).div(pi)), -1.253))));
         const sR = rayleighZenithLength.mul(inverse);
         const sM = mieZenithLength.mul(inverse);
-        const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).negate());
+        // Analytical Chappuis ozone band absorbs muddy yellow-green near twilight horizons and deepens zenith cobalt.
+        const betaO3 = vec3(0.65e-6, 1.88e-6, 0.085e-6);
+        const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).add(mul(betaO3, sR.mul(1.15))).negate());
         const cosTheta = dot(direction, vSunDirection);
         const c = cosTheta.mul(0.5).add(0.5);
         const rPhase = THREE_OVER_SIXTEENPI.mul(float(1.0).add(pow(c, 2.0)));
@@ -307,8 +316,8 @@ export class IslandSky extends THREE.Mesh {
             .add(vec3(0.0, 0.0003, 0.00075)),
         );
 
-        // ---- Milky Way band (night only, main sky dome only: 0ms by day) ----
-        If(vSunDirection.y.lessThan(0.02).and(direction.y.greaterThan(0.01)).and(this.detail.greaterThan(0.5)), () => {
+        // ---- Milky Way band (night only, full sky dome only: 0ms by day and on Low/PMREM) ----
+        If(vSunDirection.y.lessThan(0.02).and(direction.y.greaterThan(0.01)).and(this.detail.greaterThan(0.75)), () => {
           const mwVis = smoothstep(0.01, -0.14, vSunDirection.y).mul(this.overcast.mul(0.85).oneMinus());
           // Tilted galactic frame sweeping obliquely across the island's night sky.
           const galY = dot(direction, normalize(vec3(0.52, 0.62, -0.58)));
@@ -325,8 +334,8 @@ export class IslandSky extends THREE.Mesh {
           texColor.addAssign(mwCol.mul(band).mul(starCloud.mul(0.75).add(0.25)).mul(dust).mul(horExt).mul(moonWash).mul(mwVis).mul(0.055));
         });
 
-        // ---- High-altitude wispy cirrus layer (main sky dome, catches alpenglow down to -7°) ----
-        If(direction.y.greaterThan(0.015).and(this.detail.greaterThan(0.5)), () => {
+        // ---- High-altitude wispy cirrus layer (full sky dome, catches alpenglow down to -7°) ----
+        If(direction.y.greaterThan(0.015).and(this.detail.greaterThan(0.75)), () => {
           const cirrusUV = this.shellUV(direction, float(4.2)).add(cloudTravel.mul(0.42));
           // Stretch 3.2:1 along the wind vector and gently domain-warp for feathery streaks.
           const along = dot(cirrusUV, windDir);
@@ -345,9 +354,9 @@ export class IslandSky extends THREE.Mesh {
           texColor.assign(mix(texColor, cirrusCol, cirrusAlpha));
         });
 
-        // ---- Volumetric-feel cumulus layer with directional sun-shadow marching & alpenglow ----
+        // ---- Volumetric-feel cumulus layer with 3D parallax crown relief, sun-shadow march & multi-scattering ----
         If(direction.y.greaterThan(0.0).and(this.cloudCoverage.greaterThan(0.0)), () => {
-          const { cloudUV, cloudMask, threshold, depth, alpha } = this.clouds(direction);
+          const { cloudUV, cloudMask, threshold, depth, alpha, tShell } = this.clouds(direction);
           // Allow sunlit cloud flanks & undersides to blaze into twilight (-5°) before cooling to night.
           const sunElev = vSunDirection.y;
           const dayFactor = smoothstep(-0.10, 0.22, sunElev);
@@ -355,9 +364,10 @@ export class IslandSky extends THREE.Mesh {
           const sunColor = vSunE.mul(Fex).mul(0.22).mul(0.04).add(vec3(0.68, 0.24, 0.10).mul(twilightWarm).mul(this.overcast.mul(0.55).oneMinus())).toVar();
           const skyAmbient = Lin.mul(0.04).add(nightDome.mul(0.65)).add(vec3(0.0, 0.0003, 0.00075)).toVar();
 
-          // Directional sun-shadow march toward the sun along the spherical shell (2 steps High, 3 steps Ultra).
+          // Directional sun-shadow march + parallax upper-crown thickness on Med/High/Ultra.
           const sunOpt = depth.mul(1.2).toVar();
-          If(this.detail.greaterThan(0.5).and(alpha.greaterThan(0.005)), () => {
+          const crownBoost = float(0.0).toVar();
+          If(this.detail.greaterThan(0.75).and(alpha.greaterThan(0.005)), () => {
             const sunStep = vSunDirection.xz.div(max(sunElev.abs(), 0.24)).mul(this.cloudScale);
             const march2 = (dist: number, weight: number) => {
               const sampleUV = cloudUV.add(sunStep.mul(dist));
@@ -365,6 +375,11 @@ export class IslandSky extends THREE.Mesh {
               return max(0.0, sn.sub(threshold)).mul(weight);
             };
             sunOpt.assign(march2(0.15, 0.85).add(march2(0.42, 1.15)));
+            // Subtle 3D view-parallax top extrusion reveals bright cumulus crowns above shaded flat bases.
+            const topUV = cloudUV.add(direction.xz.mul(this.cloudScale.mul(0.26)));
+            const topN = fbm2(topUV.mul(1000.0), cloudEvolve.mul(1.04)).mul(0.68).add(0.5).clamp(0.0, 1.0);
+            const topDepth = max(0.0, topN.sub(threshold));
+            crownBoost.assign(smoothstep(-0.08, 0.22, depth.sub(topDepth)).mul(0.24));
             If(ultraTier.greaterThan(0.5), () => {
               const farUV = cloudUV.add(sunStep.mul(1.05));
               const farN = noise(farUV.mul(1000.0).add(cloudEvolve)).mul(0.68).add(0.5).clamp(0.0, 1.0);
@@ -374,15 +389,18 @@ export class IslandSky extends THREE.Mesh {
           });
 
           const beer = exp(depth.mul(-4.2)).toVar();
-          const sunTrans = exp(sunOpt.mul(this.cloudDensity.mul(3.6).add(1.8)).negate());
+          // Schneider two-octave multi-scattering keeps thick cumulus interiors luminous and velvety.
+          const opt = sunOpt.mul(this.cloudDensity.mul(3.4).add(1.6));
+          const sunTrans = max(exp(opt.negate()), exp(opt.mul(-0.26)).mul(0.36));
           const powder = sub(1.0, exp(depth.mul(-8.5)));
-          const directLit = mix(float(0.28), float(1.08), sunTrans.mul(mix(float(0.65), float(1.35), powder)).clamp(0.0, 1.0));
+          const directLit = mix(float(0.28), float(1.08), sunTrans.mul(mix(float(0.65), float(1.32), powder)).add(crownBoost).clamp(0.0, 1.0));
           const phase = cloudPhase(cosTheta);
           const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0);
           const thinRim = exp(depth.mul(-3.2)).mul(edge.add(0.22));
 
-          // Base shading + silver lining; deepen thick thunderhead bellies in storms.
-          const cloudColor = skyAmbient.mul(mix(float(1.0), float(0.62), this.storm)).add(sunColor.mul(directLit)).toVar();
+          // Base shading + silver lining + warm sea/horizon bounce on cloud undersides.
+          const underBounce = mix(this.horizonColor.mul(0.28), vec3(0.48, 0.22, 0.14), twilightWarm).mul(float(1.0).sub(beer)).mul(0.22);
+          const cloudColor = skyAmbient.mul(mix(float(1.0), float(0.62), this.storm)).add(sunColor.mul(directLit)).add(underBounce).toVar();
           cloudColor.addAssign(sunColor.mul(phase).mul(thinRim).mul(0.32));
           // Twilight underlighting catches golden-rose on cloud bottoms while tops stay deep violet-blue.
           cloudColor.addAssign(vec3(0.55, 0.18, 0.12).mul(twilightWarm).mul(powder).mul(dirY.mul(3.5).clamp(0.0, 1.0).oneMinus().mul(0.55).add(0.35)).mul(this.overcast.mul(0.65).oneMinus()).mul(0.32));
@@ -396,7 +414,10 @@ export class IslandSky extends THREE.Mesh {
           cloudColor.assign(mix(cloudColor, stormBelly, this.storm.mul(float(1.0).sub(beer)).mul(0.68)));
 
           texColor.subAssign(L0.mul(0.04).add(sundiscColor).add(moonColor).mul(alpha));
-          const cloudAerial = mix(texColor, cloudColor, Fex);
+          // Distance-bounded cloud aerial transmittance (rather than full-atmosphere space Fex) keeps
+          // distant golden-hour clouds creamy and luminous as they soften into horizon haze.
+          const cloudHaze = exp(tShell.negate().mul(mix(float(0.065), float(0.14), this.overcast)));
+          const cloudAerial = mix(texColor, cloudColor, cloudHaze);
           texColor.assign(mix(texColor, cloudAerial, alpha));
 
           // Nocturnal moonlight silvering + thin-cloud lunar corona boost + internal crevice sheet lightning.
@@ -411,13 +432,29 @@ export class IslandSky extends THREE.Mesh {
           texColor.addAssign(moonlit.add(flashLit).mul(alpha).mul(low));
         });
 
-        // ---- Horizon aerial mist unification (melts the sky base seamlessly into the fog colour) ----
-        If(this.detail.greaterThan(0.5), () => {
-          const mistBand = exp(dirY.negate().mul(mix(float(26.0), float(9.5), this.overcast))).mul(0.86);
+        // ---- Unified directional horizon mist (exact match with stage.fogColorAt across all visible tiers) ----
+        If(this.detail.greaterThan(0.25), () => {
+          const hs = max(dot(direction, this.horizonSunDir), 0.0);
+          const hGlow = pow(hs, 32.0).mul(0.42).add(pow(hs, 8.0).mul(0.52)).add(pow(hs, 2.0).mul(0.16)).clamp(0.0, 1.0);
+          const horCol = mix(this.horizonColor, this.horizonSun, hGlow).toVar();
+          If(this.horizonMoonStrength.greaterThan(0.005), () => {
+            const hm = max(dot(direction, this.moonDirection), 0.0);
+            const moonHaze = pow(hm, 6.0).mul(0.24).mul(this.horizonMoonStrength);
+            horCol.assign(mix(horCol, vec3(0.32, 0.42, 0.68), moonHaze));
+          });
+          const mistBand = exp(dirY.negate().mul(mix(float(26.0), float(9.5), this.overcast))).mul(0.92);
           const belowHor = smoothstep(0.015, -0.02, direction.y);
-          const horizonBlend = max(mistBand, belowHor);
-          texColor.assign(mix(texColor, this.horizonColor, horizonBlend));
+          texColor.assign(mix(texColor, horCol, max(mistBand, belowHor)));
         });
+      });
+
+      // On the PMREM environment bake sky (detail < 0.25), darken the lower hemisphere into a
+      // realistic ocean/ground bounce so ambient IBL never washes out underside shadows.
+      If(this.detail.lessThan(0.25), () => {
+        const lowerK = smoothstep(0.02, -0.38, direction.y);
+        const nightK = smoothstep(0.06, -0.18, vSunDirection.y);
+        const seaBounce = mix(vec3(this.horizonColor.r, this.horizonColor.g, this.horizonColor.b).mul(vec3(0.24, 0.32, 0.40)), vec3(0.012, 0.018, 0.032), nightK);
+        texColor.assign(mix(texColor, seaBounce, lowerK));
       });
 
       return vec4(texColor, 1.0);

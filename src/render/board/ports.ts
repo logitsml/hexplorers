@@ -23,6 +23,10 @@ import { cloudShadeHere } from '../env/clouds';
 import { WIND, windStrength, windTravel } from '../env/wind';
 import { instancedMesh } from './instancing';
 import { writeMatrix } from '../util/matrices';
+import { lampColor, lampLevelNode, WINDOW_LIGHT } from '../fx/lamps';
+import type { Lamp, LampLights } from '../fx/lampLights';
+
+const HARBOUR_LANTERN = lampColor(WINDOW_LIGHT[0], WINDOW_LIGHT[1], WINDOW_LIGHT[2]);
 
 const C = (h: string) => new THREE.Color(h);
 const PIER_Y = SEA_LEVEL + 0.2;
@@ -276,12 +280,23 @@ function makePier(length: number, rnd: Rand): THREE.BufferGeometry {
       p.dispose();
     }
   }
-  // Mooring bollards at the end.
+  // Mooring bollards at the end, plus a wrought-iron lantern post guarding the pier head.
   for (const side of [-1, 1]) {
     const bo = new THREE.CylinderGeometry(0.008, 0.01, 0.03, 8);
     b.addGeometry(bo, compose(length - 0.02, deckY + 0.02, side * 0.05), post);
     bo.dispose();
   }
+  const iron = C('#27292e');
+  const lpX = length - 0.03, lpZ = width / 2 - 0.014;
+  const mast = new THREE.CylinderGeometry(0.0042, 0.0058, 0.14, 6);
+  b.addGeometry(mast, compose(lpX, deckY + 0.072, lpZ), iron);
+  mast.dispose();
+  const arm = new THREE.BoxGeometry(0.006, 0.006, 0.034);
+  b.addGeometry(arm, compose(lpX, deckY + 0.138, lpZ - 0.014), iron);
+  arm.dispose();
+  const hood = new THREE.ConeGeometry(0.015, 0.016, 6);
+  b.addGeometry(hood, compose(lpX, deckY + 0.128, lpZ - 0.026), iron);
+  hood.dispose();
   return b.build(false);
 }
 
@@ -561,6 +576,8 @@ interface HarbourParts {
   woodMat: THREE.MeshStandardNodeMaterial;
   sailMat: THREE.MeshStandardNodeMaterial;
   dockMat: THREE.MeshStandardNodeMaterial;
+  lanternMat: THREE.MeshBasicNodeMaterial;
+  lanternNight: ReturnType<typeof uniform<'float'>>;
   /** Per harbour 0..1.2: how much of its stairs and pier is built (see construct()). */
   buildValues: number[];
   /** Per flight of stairs: 1 while a headland stands at its top (its short flight shows), else 0. */
@@ -683,15 +700,21 @@ function harbourParts(): HarbourParts {
     return vec4(mix(c, vec3(0.03, 0.05, 0.015), weed.mul(0.65)), 1);
   })();
   dockMat.roughnessNode = mix(float(0.85), float(0.22), wetBand);
-  dockMat.positionNode = Fn(() => {
+  const dockBuildPos = Fn(() => {
     const progress = build.element(int(attribute<'float'>('aPort', 'float'))) as unknown as Node<'float'>;
     const placed = clamp(progress.sub(attribute<'float'>('aAlong', 'float')).div(0.09), 0, 1);
     const left = float(1).sub(placed);
     // Of a corner's two flights of stairs, the one for the ground there now (see setStairs).
     const wanted = (short.element(int(attribute<'float'>('aStair', 'float'))) as unknown as Node<'float'>).sub(attribute<'float'>('aShort', 'float')).abs().lessThan(0.5);
     return positionLocal.add(vec3(0, placed.greaterThan(0).and(wanted).select(left.mul(left).mul(-0.5), float(-8)), 0));
-  })();
-  return (shared = { badge: badgeGeometry(), badgeMat, dim, woodMat, sailMat, dockMat, buildValues, shortValues, boatValues });
+  });
+  dockMat.positionNode = dockBuildPos();
+  // Warm harbour pier-head lantern glass: wakes softly at dusk, catches bloom and reflects in the sea mirror.
+  const lanternNight = uniform(0);
+  const lanternMat = new THREE.MeshBasicNodeMaterial();
+  lanternMat.colorNode = vec4(vec3(HARBOUR_LANTERN.r, HARBOUR_LANTERN.g, HARBOUR_LANTERN.b).mul(lampLevelNode(lanternNight, 0.14)), 1);
+  lanternMat.positionNode = dockBuildPos();
+  return (shared = { badge: badgeGeometry(), badgeMat, dim, woodMat, sailMat, dockMat, lanternMat, lanternNight, buildValues, shortValues, boatValues });
 }
 
 /**
@@ -776,6 +799,7 @@ export class Harbours {
   onSailWake: ((x: number, z: number) => void) | null = null;
   /** Each port intersection's flight of stairs (its slot in the shared stair state). */
   private stairOf = new Map<number, number>();
+  private pierLamps: { port: number; lamp: Lamp }[] = [];
   private night = 0;
   private disposables: { dispose(): void }[] = [];
 
@@ -950,11 +974,12 @@ export class Harbours {
    * `headland`: the headland a building at an intersection would raise (if it would), so the
    * stairs from it can have a second, shorter flight from the headland's edge.
    */
-  constructor(board: Board, headland: (v: number) => HeadlandSpec | null = () => null) {
-    const { dockMat } = this.parts;
+  constructor(board: Board, headland: (v: number) => HeadlandSpec | null = () => null, lamps?: LampLights) {
+    const { dockMat, lanternMat } = this.parts;
     this.parts.shortValues.fill(0);
     const rnd = new Rand(4242);
     const staticParts: THREE.BufferGeometry[] = [];
+    const lanternParts: THREE.BufferGeometry[] = [];
     const reach = pierReach(board);
     for (const [n, port] of board.ports.entries()) {
       const f = edgeFrame(board, port.edge);
@@ -969,8 +994,20 @@ export class Harbours {
       const pier = tagBuild(makePier(pierLen, rnd), pi, (x) => STAIRS + (1 - STAIRS) * Math.min(1, Math.floor(Math.max(0, x) / 0.04) * 0.04 / pierLen));
       this.heads.push({ x: f.x + out.x * pierLen, z: f.z + out.y * pierLen, len: pierLen });
       // Piers and stairs never move: they are merged into one mesh for all ports.
-      pier.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(f.x + out.x * 0.02, PIER_Y, f.z + out.y * 0.02), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(1, 1, 1)));
+      const pierM = new THREE.Matrix4().compose(new THREE.Vector3(f.x + out.x * 0.02, PIER_Y, f.z + out.y * 0.02), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(1, 1, 1));
+      pier.applyMatrix4(pierM);
       staticParts.push(pier);
+      // Warm hanging glass lantern at the pier head (rises with the end plank, throws harbour glow after dusk).
+      const glassLocal = new THREE.Vector3(pierLen - 0.03, 0.114, 0.07);
+      const glassGeo = new THREE.CylinderGeometry(0.0085, 0.007, 0.018, 6);
+      glassGeo.translate(glassLocal.x, glassLocal.y, glassLocal.z);
+      const glass = tagBuild(glassGeo, pi, () => 0.98);
+      glass.applyMatrix4(pierM);
+      lanternParts.push(glass);
+      if (lamps) {
+        const lampPos = glassLocal.clone().applyMatrix4(pierM);
+        this.pierLamps.push({ port: pi, lamp: lamps.add(this.group, lampPos, { color: HARBOUR_LANTERN, distance: 0.72, strength: 0.85, flicker: 0.05, pool: 0.36 }) });
+      }
       // Stairs from each port intersection down to the pier head: treads on two stringers,
       // newel posts at the top and a rope handrail on the seaward side.
       for (const vid of port.vertices) {
@@ -1056,12 +1093,22 @@ export class Harbours {
     dock.castShadow = dock.receiveShadow = true;
     this.group.add(dock);
     this.disposables.push(merged);
+    if (lanternParts.length) {
+      const mergedLanterns = mergeGeometries(lanternParts);
+      lanternParts.forEach((g) => g.dispose());
+      const lanternMesh = new THREE.Mesh(mergedLanterns, lanternMat);
+      lanternMesh.castShadow = lanternMesh.receiveShadow = false;
+      this.group.add(lanternMesh);
+      this.disposables.push(mergedLanterns);
+    }
   }
 
   update(dt: number, t: number) {
     // (Read as a game piece is: with "Bright pieces" a badge keeps most of its daylight after dark.)
     const dim = 1 - 0.62 * this.night * (1 - 0.7 * piecesBright.value);
     this.parts.dim.value = dim;
+    this.parts.lanternNight.value = this.night;
+    for (const pl of this.pierLamps) pl.lamp.gain = THREE.MathUtils.smoothstep(this.buildValues[pl.port], 0.92, 1.08);
     const mesh = this.badgeMesh;
     this.badges.forEach((b, i) => {
       // Facing the camera, bobbing gently and rocking a little, like a float. Sized for the
@@ -1230,6 +1277,8 @@ export class Harbours {
 
   dispose() {
     this.stage?.beforeDraw.delete(this.synced);
+    for (const pl of this.pierLamps) pl.lamp.light.removeFromParent();
+    this.pierLamps = [];
     for (const b of [this.hulls, this.sails]) {
       b.mesh?.removeFromParent();
       // (Its buffers and textures are its own: see release.ts.)
