@@ -260,7 +260,7 @@ export class Weather {
     } else if (wasRaining && HELD[mode].rain === 0 && night < 0.2 && this.stage.sunDir.y > 0.05) {
       // Rain stopping in daylight leaves a rainbow, as it does when a shower passes.
       this.rainbowHold = 32;
-      this.bowPlaced = false;
+      if (this.rainbow.value < 0.02) this.bowPlaced = false;
     }
   }
 
@@ -293,7 +293,7 @@ export class Weather {
           // A rainbow needs the sun out. (Artistic licence: it is placed where the camera can
           // see it, in the sky behind the island, rather than exactly opposite the sun.)
           this.rainbowHold = night < 0.2 && this.stage.sunDir.y > 0.05 ? 32 : 0;
-          this.bowPlaced = false;
+          if (this.rainbow.value < 0.02) this.bowPlaced = false;
         }
         break;
       case 'clearing':
@@ -381,14 +381,14 @@ export class Weather {
     if (this.bow.visible && !this.bowPlaced) this.placeRainbow();
   }
 
-  /** Centre the rain on the point of the sea the camera looks at (or below it, looking up). */
+  /** Centre the rain continuously along the camera view ray (clamped so horizon tilts never snap 40u). */
   private followCamera() {
     const cam = this.stage.camera;
     this.ray.origin.copy(cam.position);
     cam.getWorldDirection(this.ray.direction);
     const hit = this.ray.intersectPlane(this.seaPlane, this.look);
-    const p = hit && hit.distanceTo(cam.position) < 40 ? hit : this.look.copy(cam.position);
-    // (No easing needed: the drops stay put in the world, this only picks which of them show.)
+    const dist = hit ? Math.min(hit.distanceTo(cam.position), 34) : 14;
+    const p = this.look.copy(cam.position).addScaledVector(this.ray.direction, dist);
     this.rainCentre.value.set(p.x, p.z);
   }
 

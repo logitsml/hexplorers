@@ -186,6 +186,7 @@ export class World {
       this.stage.scene.add(p.mesh);
     }
     this.distant = new DistantScenery(this.particles.spray, this.particles.mist, this.stage.fogColorAt(normalize(positionWorld.sub(cameraPosition))), this.lamps, this.stage.fogReach);
+    this.distant.onRipple = (x, z, r, life) => this.wildlife?.addRipple(x, z, r, life);
     this.stage.scene.add(this.distant.group);
     // (The far islands only change with the weather and the hour: see render/core/bundles.ts. Not
     // the lighthouse, whose beam is drawn see-through after dark, nor the ships coming and going.)
@@ -933,7 +934,7 @@ export class World {
     }
     if (this.ocean) {
       this.ocean.rain.value = this.weather.rain.value;
-      this.ocean.chop.value = 1 + 0.35 * this.weather.overcast;
+      this.ocean.chop.value = 1 + 0.35 * this.weather.overcast + 0.45 * this.weather.storm;
     }
     this.effects.sunDir.value.copy(this.stage.sunDir);
     this.effects.sunTint.value.copy(this.stage.sun.color).multiplyScalar((this.stage.sun.intensity / 3.3) * (1 - night));
@@ -967,8 +968,9 @@ export class World {
     // Skip purely visual 3D simulations (scenery, flocks, particles, lamps, grass trails) when
     // the 3D scene isn't being drawn (2D map editor resting or skipped coarse frames on the flat map).
     if (draw) {
+      this.time.weatherRushing = this.weather.pace > 1.2;
       this.boardView?.setNight(night);
-      this.distant.update(dt, t, night);
+      this.distant.update(dt, t, night, this.weather.storm);
       // An island under the sea (the title's, or one just left) rests: no flocks, mills or trails.
       if (this.boardGroup.visible) {
         for (const m of this.life) m.update(dt, t);

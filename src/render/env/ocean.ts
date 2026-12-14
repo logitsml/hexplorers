@@ -471,7 +471,8 @@ export class Ocean {
           for (let i = 0; i < WAKE_SLOTS; i++) {
             const w = seaWakes.element(i) as unknown as Node<'vec4'>, shape = seaWakeShape.element(i) as unknown as Node<'vec4'>;
             const d = positionWorld.xz.sub(w.xy);
-            If(shape.x.greaterThan(0.005).and(dot(d, d).lessThan(float(8.5))), () => {
+            const reach = max(float(8.5), shape.y.mul(6.2).mul(shape.y.mul(6.2)));
+            If(shape.x.greaterThan(0.005).and(dot(d, d).lessThan(reach)), () => {
               const half = shape.y, beam = shape.z;
               const fwd = vec2(w.z, w.w);
               const right = vec2(w.w.negate(), w.z);

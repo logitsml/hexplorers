@@ -539,6 +539,10 @@ interface Badge {
   phase: number;
   /** 0..1 rising out of the water during construction. */
   rise: number;
+  /** True while submerging so the dive uses smooth gravity instead of outBack bounce. */
+  sinking: boolean;
+  /** Smoothed 0..1 hover preview weight so harbour badges ease cleanly on pointer enter/leave. */
+  hover: number;
   /** Claimed, but showing walnut until its building is on show (a resumed game: see unveil). */
   veiled: boolean;
 }
@@ -725,7 +729,18 @@ function pierReach(board: Board) {
     piers.forEach((q, j) => j !== i && (m = Math.min(m, segDist(x, z, q.x, q.z, head(q).x, head(q).z))));
     return m;
   };
-  return { lengths: piers.map((p) => p.len), room };
+  // Open water straight ahead of a moored boat so trade excursions never clip across narrow straits.
+  const ahead = (x: number, z: number, ox: number, oz: number, own: number) => {
+    let best = 1.6;
+    for (let s = 0.4; s <= 1.6; s += 0.2) {
+      if (toLand(x + ox * s, z + oz * s, own) < 0.28) {
+        best = Math.max(0.45, s - 0.3);
+        break;
+      }
+    }
+    return best;
+  };
+  return { lengths: piers.map((p) => p.len), room, ahead };
 }
 
 export class Harbours {
@@ -740,7 +755,7 @@ export class Harbours {
   private sails: BoatBatch = { parts: [], mesh: null };
   private stage: { beforeDraw: Set<() => void> } | null = null;
   private readonly synced = () => this.syncBoats();
-  private boats: { obj: THREE.Object3D; baseY: number; phase: number; yaw: number; x: number; z: number; ox: number; oz: number; arrive: number; trip: number }[] = [];
+  private boats: { obj: THREE.Object3D; baseY: number; phase: number; yaw: number; x: number; z: number; ox: number; oz: number; arrive: number; arriving: boolean; trip: number; tripReach: number }[] = [];
   private parts = harbourParts();
   /** Per harbour 0..1: how much of the stairs and pier has been built (see construct()). Shared by every board's harbours. */
   private buildValues = this.parts.buildValues;
@@ -772,8 +787,14 @@ export class Harbours {
   setBuilt(built: boolean) {
     const v = built ? 1 : 0;
     this.buildValues.fill(built ? 1.2 : 0);
-    for (const b of this.boats) b.arrive = v;
-    for (const b of this.badges) b.rise = v;
+    for (const b of this.boats) {
+      b.arrive = v;
+      b.arriving = !built;
+    }
+    for (const b of this.badges) {
+      b.rise = v;
+      b.sinking = false;
+    }
   }
 
   /**
@@ -799,13 +820,22 @@ export class Harbours {
           }
         },
       });
+      this.boats[i].arriving = true;
       anim.tween({ delay: d, duration: 2.4, easing: ease.linear, update: (t) => (this.boats[i].arrive = Math.max(0.001, t)) });
+      let badgeSplashed = false;
+      this.badges[i].sinking = false;
       last = anim.tween({
         delay: d + 0.95,
         duration: 0.75,
         easing: ease.linear,
-        update: (t) => (this.badges[i].rise = t),
-        done: () => splash(this.badges[i].obj.position.x, this.badges[i].obj.position.z, true),
+        update: (t) => {
+          this.badges[i].rise = t;
+          // Emit splash right as the medallion breaches SEA_LEVEL rather than high in mid-air.
+          if (!badgeSplashed && t >= 0.32) {
+            badgeSplashed = true;
+            splash(this.badges[i].obj.position.x, this.badges[i].obj.position.z, true);
+          }
+        },
       }).promise;
     });
     return last;
@@ -822,16 +852,24 @@ export class Harbours {
     this.badges.forEach((b, i) => {
       const d = gentle ? 0 : i * 0.1;
       const rise = b.rise;
+      let splashed = false;
+      b.sinking = true;
       last = anim.tween({
         delay: d,
         duration: gentle ? 0.35 : 0.75,
         easing: ease.linear,
-        update: (t) => (b.rise = rise * (1 - t)),
-        done: () => !gentle && splash(b.obj.position.x, b.obj.position.z),
+        update: (t) => {
+          b.rise = rise * (1 - t);
+          if (!gentle && !splashed && t >= 0.62) {
+            splashed = true;
+            splash(b.obj.position.x, b.obj.position.z);
+          }
+        },
       }).promise;
     });
     this.boats.forEach((b, i) => {
       const arrive = b.arrive;
+      b.arriving = false;
       anim.tween({ delay: gentle ? 0 : i * 0.1, duration: gentle ? 0.5 : 2.2, easing: ease.linear, update: (t) => (b.arrive = arrive * (1 - t)) });
     });
     this.heads.forEach((_, i) => {
@@ -974,7 +1012,8 @@ export class Harbours {
       boat.rotation.y = yaw + rnd.range(-0.1, 0.1);
       boat.scale.setScalar(1.6);
       this.group.add(boat);
-      this.boats.push({ obj: boat, baseY: SEA_LEVEL - 0.02, phase: rnd.range(0, 6.28), yaw: boat.rotation.y, x: px, z: pz, ox: out.x, oz: out.y, arrive: 1, trip: 0 });
+      const tripReach = reach.ahead(px, pz, out.x, out.y, port.hex);
+      this.boats.push({ obj: boat, baseY: SEA_LEVEL - 0.02, phase: rnd.range(0, 6.28), yaw: boat.rotation.y, x: px, z: pz, ox: out.x, oz: out.y, arrive: 1, arriving: false, trip: 0, tripReach });
       this.disposables.push(hull, sail);
       // Badge: a medallion floating above the pier head. It is solid geometry, so it sorts,
       // occludes and blurs (depth of field) like everything else, casting no shadow (a disc's
@@ -982,7 +1021,7 @@ export class Harbours {
       const obj = new THREE.Object3D();
       obj.position.set(f.x + out.x * (pierLen * 0.6), BADGE_Y, f.z + out.y * (pierLen * 0.6));
       const type = Math.max(0, PORT_TYPES.indexOf(port.type));
-      this.badges.push({ obj, type, any: port.type === 'any', rimColor: RIM_FREE.clone(), from: RIM_FREE.clone(), rim: RIM_FREE.clone(), anim: 1, owner: null, vertices: [...port.vertices], phase: rnd.range(0, 6.28), rise: 1, veiled: false });
+      this.badges.push({ obj, type, any: port.type === 'any', rimColor: RIM_FREE.clone(), from: RIM_FREE.clone(), rim: RIM_FREE.clone(), anim: 1, owner: null, vertices: [...port.vertices], phase: rnd.range(0, 6.28), rise: 1, sinking: false, hover: 0, veiled: false });
     }
     this.batchBoats();
     if (this.badges.length) {
@@ -1032,8 +1071,9 @@ export class Harbours {
         size = THREE.MathUtils.clamp(this.camera.position.distanceTo(b.obj.position) / 12, 0.5, 1.35);
       }
       b.obj.rotateZ(Math.sin(t * 0.9 + b.phase) * 0.05);
-      // Rising out of the water during construction (springing past its height, then settling).
-      const up = b.rise >= 1 ? 1 : ease.outBack(b.rise);
+      // Rising out of the water during construction (springing past its height, then settling),
+      // or diving cleanly underwater on submerge without backwards outBack overshoot.
+      const up = b.rise >= 1 ? 1 : b.sinking ? b.rise * b.rise : ease.outBack(b.rise);
       b.obj.position.y = SEA_LEVEL - 0.25 + (BADGE_Y - SEA_LEVEL + 0.25) * up + Math.sin(t * 1.4 + b.phase) * 0.018;
       size *= Math.min(1, b.rise * 1.6);
       const rim = b.veiled ? RIM_FREE : b.rimColor;
@@ -1043,11 +1083,13 @@ export class Harbours {
         b.rim.copy(b.from).lerp(rim, b.anim * b.anim * (3 - 2 * b.anim));
       } else b.rim.copy(rim);
       let pop = 1 + Math.sin(b.anim * Math.PI) * 0.28;
-      if (this.preview?.badge === b) {
-        // A spot that would claim this harbour is hovered: the rim pulses toward the player's colour.
+      const isHovered = this.preview?.badge === b;
+      b.hover += ((isHovered ? 1 : 0) - b.hover) * (1 - Math.exp(-dt * 14));
+      if (b.hover > 0.005) {
+        // A spot that would claim this harbour is hovered: ease smoothly into the player's colour.
         const pulse = 0.5 + 0.5 * Math.sin(t * 6.5);
-        b.rim.lerp(this.preview.color, 0.45 + 0.4 * pulse);
-        pop *= 1.04 + 0.06 * pulse;
+        if (this.preview) b.rim.lerp(this.preview.color, (0.45 + 0.4 * pulse) * b.hover);
+        pop *= 1 + (0.04 + 0.06 * pulse) * b.hover;
       }
       b.rim.multiplyScalar(dim);
       b.obj.scale.setScalar(Math.max(1e-4, size * pop));
@@ -1066,18 +1108,21 @@ export class Harbours {
     if (mesh) mesh.instanceMatrix.needsUpdate = true;
     const gust = 0.78 + 0.45 * windStrength.value;
     for (const [i, b] of this.boats.entries()) {
-      // Sailing in from open water to its mooring during construction.
+      // Sailing in bow-first from open water during construction, swinging smoothly alongside the
+      // pier as it moors; on submerge (`!arriving`) it sails straight out to sea bow-first.
       const away = b.arrive >= 1 ? 0 : 1 - ease.outCubic(b.arrive);
-      // A trade: out to sea and back, turning about at the far end and again at the mooring.
-      const trip = b.trip > 0 ? Math.sin(Math.min(1, b.trip / 0.92) * Math.PI) : 0;
-      const turn = b.trip > 0 ? THREE.MathUtils.smoothstep(b.trip, 0.38, 0.54) * Math.PI - THREE.MathUtils.smoothstep(b.trip, 0.9, 1) * Math.PI : 0;
+      const arriveTurn = b.arriving && b.arrive < 1 ? Math.PI * (1 - THREE.MathUtils.smoothstep(b.arrive, 0.72, 0.98)) : 0;
+      // A trade: zero-velocity departure, smooth turnaround at open-water reach, gentle mooring.
+      const tripU = Math.min(1, b.trip / 0.92);
+      const trip = b.trip > 0 ? 0.5 - 0.5 * Math.cos(tripU * Math.PI * 2) : 0;
+      const turn = b.trip > 0 ? THREE.MathUtils.smoothstep(b.trip, 0.38, 0.54) * Math.PI - THREE.MathUtils.smoothstep(b.trip, 0.88, 1) * Math.PI : 0;
       b.obj.visible = b.arrive > 0;
       this.parts.boatValues[i] = b.arrive >= 1 ? 1 : THREE.MathUtils.smoothstep(b.arrive, 0, 0.3);
-      const bx = b.x + b.ox * (5 * away + 1.6 * trip);
-      const bz = b.z + b.oz * (5 * away + 1.6 * trip);
+      const bx = b.x + b.ox * (5 * away + b.tripReach * trip);
+      const bz = b.z + b.oz * (5 * away + b.tripReach * trip);
       // Coherent harbour swell phase linked to world position along the wind axis.
       const wavePh = t * 1.45 - (bx * WIND.x + bz * WIND.y) * 1.15 + b.phase * 0.25;
-      const yawNow = b.yaw + turn + Math.sin(t * 0.35 + b.phase) * 0.055;
+      const yawNow = b.yaw + arriveTurn + turn + Math.sin(t * 0.35 + b.phase) * 0.055;
       const crossWind = Math.sin(yawNow) * WIND.x + Math.cos(yawNow) * WIND.y;
       const heel = crossWind * 0.06 * windStrength.value * (0.45 + 0.9 * trip);
       b.obj.position.x = bx;
@@ -1086,7 +1131,8 @@ export class Harbours {
       b.obj.rotation.z = Math.cos(wavePh) * 0.048 * gust * (1 + trip * 0.6);
       b.obj.rotation.x = Math.sin(wavePh * 0.8 + b.phase) * 0.04 * gust + heel;
       b.obj.rotation.y = yawNow;
-      if (b.trip > 0.05 && b.trip < 0.92 && this.onSailWake && Math.random() < dt * 7) {
+      const moving = (b.trip > 0.05 && b.trip < 0.9) || (b.arrive > 0.08 && b.arrive < 0.92);
+      if (moving && this.onSailWake && Math.random() < dt * 7) {
         this.onSailWake(bx, bz);
       }
     }

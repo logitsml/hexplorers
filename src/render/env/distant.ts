@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import { keepNormals } from '../util/mrt';
-import { Fn, uniform, vec3, vec4, float, sin, smoothstep, positionLocal, positionWorld, positionGeometry, normalGeometry, attribute, vertexColor, cameraPosition } from 'three/tsl';
+import { Fn, uniform, vec3, vec4, float, sin, abs, max, dot, pow, mix, normalize, smoothstep, positionLocal, positionWorld, positionView, positionGeometry, normalView, normalGeometry, attribute, vertexColor, cameraPosition } from 'three/tsl';
 import { Noise, Rand } from '../util/noise';
 import { MeshBuilder, compose, displace, smoothSphere } from '../board/geom';
 import { SEA_LEVEL } from '../board/layout';
@@ -66,7 +66,7 @@ function makeLighthouse(): { body: THREE.BufferGeometry; lamp: THREE.BufferGeome
   return { body, lamp };
 }
 
-function makeShip(): { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry } {
+function makeShip(): { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry; stern: THREE.BufferGeometry } {
   const b = new MeshBuilder();
   const hull = new THREE.SphereGeometry(0.5, 24, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
   const hp = hull.getAttribute('position');
@@ -97,6 +97,14 @@ function makeShip(): { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry }
     m.dispose();
   }
   const hullGeo = b.build(false);
+  // Warm aft stern-cabin windows (glow softly after dusk so distant tall ships look manned).
+  const sw = new MeshBuilder();
+  for (const z of [-0.14, 0, 0.14]) {
+    const win = new THREE.BoxGeometry(0.03, 0.085, 0.085);
+    sw.addGeometry(win, compose(-1.075, 0.46, z), C('#ffcf78'));
+    win.dispose();
+  }
+  const stern = sw.build(false);
   const s = new MeshBuilder();
   s.surfaceId = SURFACE.canvas;
   const sailSpec: [number, number, number, number][] = [
@@ -121,7 +129,7 @@ function makeShip(): { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry }
     for (let j = 0; j < rows; j++)
       for (let i = 0; i < cols; i++) s.quad(vs[j][i], vs[j][i + 1], vs[j + 1][i + 1], vs[j + 1][i]);
   }
-  return { hull: hullGeo, sails: s.build(true) };
+  return { hull: hullGeo, sails: s.build(true), stern };
 }
 
 /** Sculpted breaching whale (nose toward +x): sleek slate back, pale belly, flippers and forked flukes. */
@@ -170,8 +178,15 @@ export class DistantScenery {
   private beam: THREE.Mesh;
   private beamPivot = new THREE.Object3D();
   private lampMat: THREE.MeshBasicNodeMaterial;
+  private sternMat: THREE.MeshBasicNodeMaterial;
   beamStrength = uniform(0.15);
-  private whale: { obj: THREE.Mesh; t: number; next: number; x: number; z: number; heading: number; blown: boolean; slapped: boolean };
+  private whalePhase = uniform(0);
+  private whale: { obj: THREE.Mesh; t: number; next: number; x: number; z: number; heading: number; breached: boolean; blown: boolean; slapped: boolean; prevNoseY: number; prevTailY: number };
+  private tmpV = new THREE.Vector3();
+  /** Optional callbacks wired by World for expanding ocean rings and spatial whale audio cues. */
+  onRipple: ((x: number, z: number, radius: number, life: number) => void) | null = null;
+  onWhaleBlow: ((x: number, z: number) => void) | null = null;
+  onWhaleSlap: ((x: number, z: number) => void) | null = null;
   private disposables: { dispose(): void }[] = [];
   lighthousePos = new THREE.Vector3(-17, SEA_LEVEL + 0.05, -13);
   /** The land and the ships, filled in once their shapes are built (see fill). */
@@ -182,7 +197,7 @@ export class DistantScenery {
   private farLand: THREE.MeshStandardNodeMaterial;
   private treeMat: THREE.MeshStandardNodeMaterial;
   private rangeMat: THREE.MeshStandardNodeMaterial;
-  private shipParts: { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry; shipMat: THREE.Material; sailMat: THREE.Material };
+  private shipParts: { hull: THREE.BufferGeometry; sails: THREE.BufferGeometry; stern: THREE.BufferGeometry; shipMat: THREE.Material; sailMat: THREE.Material; sternMat: THREE.Material };
 
   constructor(
     private spray: ParticleSystem,
@@ -255,7 +270,9 @@ export class DistantScenery {
     beamMat.colorNode = vec4(vec3(1.0, 0.86, 0.55), float(1));
     beamMat.opacityNode = Fn(() => {
       const along = positionLocal.x.div(16);
-      return smoothstep(1.0, 0.0, along).mul(strength).mul(0.55);
+      // Soft Fresnel edge roll-off gives the sweeping light cone a volumetric feathered silhouette.
+      const edge = pow(abs(dot(normalView.normalize(), normalize(positionView.negate()))), 1.5);
+      return smoothstep(1.0, 0.0, along).mul(edge).mul(strength).mul(0.68);
     })();
     // Additive: both faces in one draw (order doesn't matter), not three's two-pass double side.
     beamMat.forceSinglePass = true;
@@ -270,7 +287,7 @@ export class DistantScenery {
 
     // Ships (set on their courses by fill()).
     const ship = makeShip();
-    this.disposables.push(ship.hull, ship.sails);
+    this.disposables.push(ship.hull, ship.sails, ship.stern);
     // Planking and sail panels at the ships' scale (patterns 2.5× those on the board pieces).
     const shipMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.8 });
     shipMat.colorNode = vec4(vertexColor().rgb.mul(surfaceShade(attribute<'float'>('surface', 'float'), positionGeometry.mul(0.4), normalGeometry, worldScale.div(0.4))), 1);
@@ -285,18 +302,41 @@ export class DistantScenery {
       p.x.addAssign(gust.mul(0.055).mul(windStrength));
       return p;
     })();
-    this.disposables.push(shipMat, sailMat);
-    this.shipParts = { hull: ship.hull, sails: ship.sails, shipMat, sailMat };
+    this.sternMat = new THREE.MeshBasicNodeMaterial({ color: '#403428' });
+    this.disposables.push(shipMat, sailMat, this.sternMat);
+    this.shipParts = { hull: ship.hull, sails: ship.sails, stern: ship.stern, shipMat, sailMat, sternMat: this.sternMat };
     this.group.add(this.fleet);
 
-    // Breaching whale (sculpted sleek back, flippers and forked tail flukes) that surfaces now and then.
+    // Breaching whale (sculpted sleek back, flippers and forked tail flukes) that rises out of
+    // deep water, blows, arches, and sounds back completely underwater before hiding.
     const whaleGeo = makeWhale();
     const whaleMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.24, metalness: 0.04 });
+    const wPhase = this.whalePhase;
+    // Gentle spinal flex & peduncle tailbeat so the body arches and the flukes trail naturally.
+    whaleMat.positionNode = Fn(() => {
+      const p = positionLocal.toVar();
+      const tail = smoothstep(0.5, -2.9, p.x);
+      const beat = sin(wPhase.mul(7.4).add(p.x.mul(0.75))).mul(0.14).mul(tail).mul(tail);
+      const arch = sin(wPhase.mul(Math.PI)).mul(0.12).mul(tail);
+      p.y.addAssign(beat.add(arch));
+      return p;
+    })();
+    // Deep ocean absorption below SEA_LEVEL so the whale emerges organically out of dark water
+    // and vanishes smoothly into the depths rather than snapping in or out.
+    whaleMat.colorNode = Fn(() => {
+      const depth = max(float(0), float(SEA_LEVEL).sub(positionWorld.y));
+      const sub = smoothstep(0.0, 1.35, depth);
+      return vec4(mix(vertexColor().rgb, vec3(0.02, 0.085, 0.135), sub.mul(0.88)), 1);
+    })();
+    whaleMat.roughnessNode = Fn(() => {
+      const above = smoothstep(SEA_LEVEL - 0.15, SEA_LEVEL + 0.18, positionWorld.y);
+      return mix(float(0.32), float(0.14), above);
+    })();
     this.disposables.push(whaleGeo, whaleMat);
     const whale = new THREE.Mesh(whaleGeo, whaleMat);
     whale.visible = false;
     this.group.add(whale);
-    this.whale = { obj: whale, t: -1, next: 14, x: 0, z: 0, heading: 0, blown: false, slapped: false };
+    this.whale = { obj: whale, t: -1, next: 14, x: 0, z: 0, heading: 0, breached: false, blown: false, slapped: false, prevNoseY: -10, prevTailY: -10 };
   }
 
   /** Add the land and set the ships sailing, from the scenery's plan (see loadScenery). */
@@ -311,13 +351,14 @@ export class DistantScenery {
       m.castShadow = m.receiveShadow = shadows;
       this.land.add(m);
     }
-    const { hull: hullGeo, sails: sailGeo, shipMat, sailMat } = this.shipParts;
+    const { hull: hullGeo, sails: sailGeo, stern: sternGeo, shipMat, sailMat, sternMat } = this.shipParts;
     plan.ships.forEach((course, i) => {
       const g = new THREE.Group();
       const hull = new THREE.Mesh(hullGeo, shipMat);
       const sails = new THREE.Mesh(sailGeo, sailMat);
+      const stern = new THREE.Mesh(sternGeo, sternMat);
       hull.castShadow = sails.castShadow = true;
-      g.add(hull, sails);
+      g.add(hull, sails, stern);
       g.scale.setScalar(0.55 + i * 0.1);
       this.fleet.add(g);
       const r = 15 + i * 7;
@@ -351,13 +392,16 @@ export class DistantScenery {
     return false;
   }
 
-  update(dt: number, t: number, night: number) {
-    // Lighthouse: lamp brightness and beam sweep (stronger at dusk and night).
+  update(dt: number, t: number, night: number, storm = 0) {
+    // Lighthouse: lamp brightness and beam sweep (eased smoothly from 0 at dusk so it never pops).
     this.beamPivot.rotation.y = t * 0.6;
-    // A quiet daytime landmark; the lamp and beam only come alive at dusk and night.
     this.lampMat.color.copy(LIGHTHOUSE).multiplyScalar(lampLevel(night, 0.45));
-    this.beamStrength.value = night * 0.75;
-    this.beam.visible = night > 0.05;
+    const beamOn = THREE.MathUtils.smoothstep(night, 0.05, 0.35);
+    this.beamStrength.value = beamOn * 0.75;
+    this.beam.visible = beamOn > 0.002;
+    // Warm aft cabin lanterns on distant tall ships brighten at dusk and night.
+    const sternGlow = lampLevel(night, 0.0);
+    this.sternMat.color.setRGB(0.18 + 1.05 * sternGlow, 0.15 + 0.78 * sternGlow, 0.12 + 0.38 * sternGlow);
     // (Sunk out of sight while the land covers its rock, raised again once it's clear.)
     const lit = this.lighthouseClear ? 0.5 : 0;
     const lh = this.lighthouse;
@@ -367,7 +411,9 @@ export class DistantScenery {
       lh.scale.setScalar(sc);
       lh.visible = sc > 0.005;
     }
-    for (const s of this.ships) {
+    const seaState = 1 + 0.85 * storm;
+    for (let si = 0; si < this.ships.length; si++) {
+      const s = this.ships[si];
       // (Out to a wider course, or back to its own, at an easy pace.)
       s.r += (s.berth - s.r) * Math.min(1, dt * 1.5);
       s.angle += (s.speed * dt * s.base) / s.r;
@@ -377,10 +423,19 @@ export class DistantScenery {
       // Wind heel: tall ships lean gently away from beam winds, stronger in showers and storms.
       const crossWind = -Math.sin(heading) * WIND.x + Math.cos(heading) * WIND.y;
       const heel = crossWind * 0.055 * windStrength.value;
-      s.obj.position.set(x, SEA_LEVEL - 0.08 + Math.sin(t * 0.9 + s.phase) * 0.04, z);
+      const pitch = Math.sin(t * 0.7 + s.phase) * 0.04 * seaState;
+      s.obj.position.set(x, SEA_LEVEL - 0.08 + Math.sin(t * 0.9 + s.phase) * 0.04 * seaState, z);
       s.obj.rotation.y = -heading;
-      s.obj.rotation.z = Math.sin(t * 0.7 + s.phase) * 0.04 + heel;
-      s.obj.rotation.x = Math.sin(t * 0.55 + s.phase * 1.3) * 0.03;
+      s.obj.rotation.z = pitch + heel;
+      s.obj.rotation.x = Math.sin(t * 0.55 + s.phase * 1.3) * 0.03 * seaState;
+      // Occasional bow spray off the nearest tall ship pitching into storm swells.
+      if (si === 0 && storm > 0.45 && pitch < -0.025 && Math.random() < dt * 1.8 * storm) {
+        const sc = s.obj.scale.x;
+        waterBurst(this.spray, this.mist, {
+          x: x + Math.cos(heading) * 1.05 * sc, y: SEA_LEVEL + 0.06, z: z + Math.sin(heading) * 1.05 * sc,
+          count: 8, radius: 0.14, up: [0.45, 0.95], out: [0.18, 0.48], size: 0.05,
+        });
+      }
     }
     const w = this.whale;
     if (w.t < 0 && (w.next -= dt) <= 0) {
@@ -389,33 +444,74 @@ export class DistantScenery {
       w.x = Math.cos(a) * d;
       w.z = Math.sin(a) * d;
       w.heading = a + Math.PI / 2;
-      // (Only in open water, from where it surfaces to where it dives: else it tries again later.)
-      if (this.byLand(w.x, w.z, 2) || this.byLand(w.x + Math.cos(w.heading) * 3, w.z + Math.sin(w.heading) * 3, 2)) w.next = 8;
-      else {
+      const cx = Math.cos(w.heading), sz = Math.sin(w.heading);
+      const nearLighthouse = (px: number, pz: number) => Math.hypot(px - this.lighthousePos.x, pz - this.lighthousePos.z) < 6.5;
+      // Clear of the board's land AND the lighthouse rock along the whole submerged-to-submerged arc.
+      if (
+        this.byLand(w.x, w.z, 3) ||
+        this.byLand(w.x + cx * 2.7, w.z + sz * 2.7, 3) ||
+        this.byLand(w.x + cx * 5.4, w.z + sz * 5.4, 3) ||
+        nearLighthouse(w.x, w.z) ||
+        nearLighthouse(w.x + cx * 5.4, w.z + sz * 5.4)
+      ) {
+        w.next = 8;
+      } else {
         w.t = 0;
+        w.breached = false;
         w.blown = false;
         w.slapped = false;
+        w.prevNoseY = SEA_LEVEL - 2;
+        w.prevTailY = SEA_LEVEL - 2;
       }
     }
-    // (Placed below before it's shown: shown first, it would be drawn for a frame where it last was,
-    // the first time the middle of the island, afloat on the sea.)
+    // Submerged-to-submerged breaching arc: both nose (at u=0) and tail flukes (at u=1) sit ~1u
+    // below SEA_LEVEL in deep absorption so the whale never pops in or vanishes in mid-air.
     if (w.t >= 0) {
-      w.t += dt / 7.5;
-      const u = w.t;
-      const rise = Math.sin(Math.min(1, u) * Math.PI);
+      w.t += dt / 9.6;
+      const u = Math.min(1, w.t);
+      this.whalePhase.value = u;
+      const s = Math.pow(u, 0.92);
+      const arch = Math.sin(s * Math.PI);
+      const pitch = Math.cos(s * Math.PI) * 0.62;
       const cx = Math.cos(w.heading), sz = Math.sin(w.heading);
-      w.obj.position.set(w.x + cx * u * 3.6, SEA_LEVEL - 0.82 + rise * 0.86, w.z + sz * u * 3.6);
-      w.obj.rotation.set(0, -w.heading, Math.cos(Math.min(1, u) * Math.PI) * 0.56, 'YXZ');
+      w.obj.position.set(w.x + cx * u * 5.4, SEA_LEVEL - 2.65 + arch * 2.74, w.z + sz * u * 5.4);
+      w.obj.rotation.set(Math.sin(u * Math.PI * 2) * 0.08, -w.heading, pitch, 'YXZ');
       w.obj.visible = true;
-      if (u > 0.32 && !w.blown) {
+      w.obj.updateMatrixWorld();
+
+      // World-space nose breach splash + concentric rings the exact frame the head breaks surface.
+      this.tmpV.set(2.35, 0.15, 0).applyMatrix4(w.obj.matrixWorld);
+      const noseY = this.tmpV.y;
+      if (!w.breached && w.prevNoseY < SEA_LEVEL - 0.04 && noseY >= SEA_LEVEL - 0.04) {
+        w.breached = true;
+        waterBurst(this.spray, this.mist, { x: this.tmpV.x, y: SEA_LEVEL + 0.06, z: this.tmpV.z, count: 36, radius: 0.3, ring: true, up: [0.85, 1.7], out: [0.35, 0.9], size: 0.075 });
+        this.onRipple?.(this.tmpV.x, this.tmpV.z, 0.9, 2.3);
+        this.onRipple?.(this.tmpV.x, this.tmpV.z, 1.35, 3.1);
+      }
+      w.prevNoseY = noseY;
+
+      // Blowhole spout emitted at actual world blowhole coordinates near crest.
+      if (u >= 0.34 && !w.blown) {
         w.blown = true;
-        waterBurst(this.spray, this.mist, { x: w.obj.position.x + cx * 1.1, y: SEA_LEVEL + 0.36, z: w.obj.position.z + sz * 1.1, count: 60, radius: 0.08, up: [1.8, 3.0], out: [0.05, 0.3], size: 0.09 });
+        this.tmpV.set(1.15, 0.56, 0).applyMatrix4(w.obj.matrixWorld);
+        const by = Math.max(SEA_LEVEL + 0.12, this.tmpV.y);
+        waterBurst(this.spray, this.mist, { x: this.tmpV.x, y: by, z: this.tmpV.z, count: 62, radius: 0.07, up: [2.0, 3.2], out: [0.06, 0.28], size: 0.095 });
+        this.onRipple?.(w.obj.position.x, w.obj.position.z, 1.0, 2.5);
+        this.onWhaleBlow?.(this.tmpV.x, this.tmpV.z);
       }
-      // Secondary fluke-slap spray as the tail lifts and dives back under.
-      if (u > 0.78 && !w.slapped) {
+
+      // Tail-fluke slap emitted as the flukes actually plunge downward through SEA_LEVEL.
+      this.tmpV.set(-2.75, 0.04, 0).applyMatrix4(w.obj.matrixWorld);
+      const tailY = this.tmpV.y;
+      if (u > 0.58 && !w.slapped && ((w.prevTailY > SEA_LEVEL + 0.08 && tailY <= SEA_LEVEL + 0.08) || u > 0.86)) {
         w.slapped = true;
-        waterBurst(this.spray, this.mist, { x: w.obj.position.x - cx * 2.1, y: SEA_LEVEL + 0.14, z: w.obj.position.z - sz * 2.1, count: 44, radius: 0.25, up: [0.9, 1.8], out: [0.3, 0.85], size: 0.085 });
+        waterBurst(this.spray, this.mist, { x: this.tmpV.x, y: SEA_LEVEL + 0.06, z: this.tmpV.z, count: 48, radius: 0.28, ring: true, up: [1.0, 1.95], out: [0.35, 0.95], size: 0.085 });
+        this.onRipple?.(this.tmpV.x, this.tmpV.z, 1.55, 3.4);
+        this.onRipple?.(this.tmpV.x, this.tmpV.z, 0.95, 2.4);
+        this.onWhaleSlap?.(this.tmpV.x, this.tmpV.z);
       }
+      w.prevTailY = tailY;
+
       if (u >= 1) {
         w.t = -1;
         w.obj.visible = false;
@@ -424,21 +520,37 @@ export class DistantScenery {
     }
   }
 
-  /** Fill any spare ocean wake slots with nearby distant tall ships (zero allocations per frame). */
+  /** Fill any spare ocean wake slots with the surfacing whale and nearby distant tall ships. */
   fillSpareWakes(wakes: THREE.Vector4[], shapes: THREE.Vector4[]): boolean {
     let any = false;
     let si = 0;
+    let whaleDone = !(this.whale.t > 0.14 && this.whale.t < 0.88);
     for (let i = 0; i < shapes.length; i++) {
       if (shapes[i].x > 0.005) {
         any = true;
         continue;
       }
-      while (si < this.ships.length && Math.hypot(this.ships[si].obj.position.x, this.ships[si].obj.position.z) > 19) si++;
+      if (!whaleDone) {
+        whaleDone = true;
+        const w = this.whale;
+        const k = Math.sin(((w.t - 0.14) / 0.74) * Math.PI);
+        if (k > 0.02) {
+          wakes[i].set(w.obj.position.x, w.obj.position.z, Math.cos(w.heading), Math.sin(w.heading));
+          shapes[i].set(k * 0.52, 1.6, 0.52, 0);
+          any = true;
+          continue;
+        }
+      }
+      while (si < this.ships.length && Math.hypot(this.ships[si].obj.position.x, this.ships[si].obj.position.z) > 25) si++;
       if (si >= this.ships.length) break;
       const s = this.ships[si++];
+      const dist = Math.hypot(s.obj.position.x, s.obj.position.z);
+      const strength = THREE.MathUtils.smoothstep(dist, 25, 17) * 0.45;
+      if (strength <= 0.005) continue;
+      const sc = s.obj.scale.x;
       const a = -s.obj.rotation.y;
       wakes[i].set(s.obj.position.x, s.obj.position.z, Math.cos(a), Math.sin(a));
-      shapes[i].set(0.45, 0.42, 0.14, 0);
+      shapes[i].set(strength, 0.92 * sc, 0.24 * sc, 0);
       any = true;
     }
     return any;

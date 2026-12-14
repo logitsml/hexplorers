@@ -911,7 +911,7 @@ export class BoardView {
     return this.board.vertices[v].hexes.filter((h) => isLand(this.board.hexes[h].terrain));
   }
 
-  private ensureHeadland(v: number, kind: 'settlement' | 'city'): THREE.Group | null {
+  private ensureHeadland(v: number, kind: 'settlement' | 'city', animate = false): THREE.Group | null {
     const vx = this.board.vertices[v];
     if (this.landAt(v).length >= 3) return null;
     const have = this.headlands.get(v);
@@ -919,7 +919,7 @@ export class BoardView {
       // Hidden until the island rose (beginner set-up): raise it now like a new one.
       if (!have.group.visible) {
         have.group.visible = true;
-        this.harbours.setStairs(v, true);
+        if (!animate) this.harbours.setStairs(v, true);
         return have.group;
       }
       if (kind === 'city') this.growHeadland(have.group, 1.25);
@@ -947,8 +947,8 @@ export class BoardView {
     if (kind === 'city') group.scale.set(1.25, 1, 1.25);
     this.still.add(group);
     this.headlands.set(v, { group, geos: [g.top, cliff] });
-    // (Its harbour's stairs, if any, now start from its edge.)
-    this.harbours.setStairs(v, true);
+    // (When animating, wait until the headland rises to meet the stairs so they don't snap mid-air.)
+    if (!animate) this.harbours.setStairs(v, true);
     return group;
   }
 
@@ -959,7 +959,7 @@ export class BoardView {
 
   /** Land taken back: it sinks into the sea with a splash, and is hidden (to rise again if built on). */
   private sinkHeadland(group: THREE.Group): Promise<void> {
-    sfx.play('splash', { volume: 0.5 });
+    sfx.play('splash', { volume: 0.5, at: { x: group.position.x, z: group.position.z } });
     waterBurst(this.world.particles.spray, this.world.particles.mist, { x: group.position.x, y: SEA_LEVEL + 0.02, z: group.position.z, count: 26, radius: 0.22, up: [0.4, 0.9], out: [0.12, 0.3], size: 0.03 });
     const y0 = group.position.y;
     return this.anim.tween({ duration: 0.7, easing: ease.inCubic, update: (t) => (group.position.y = y0 - 0.55 * t) }).promise.then(() => {
@@ -986,14 +986,26 @@ export class BoardView {
   }
 
   /** The new land pushes up out of the sea with spray, then settles. */
-  private raiseHeadland(group: THREE.Group): Promise<void> {
-    sfx.play('splash', { volume: 0.7 });
+  private raiseHeadland(group: THREE.Group, v?: number): Promise<void> {
+    sfx.play('splash', { volume: 0.7, at: { x: group.position.x, z: group.position.z } });
     waterBurst(this.world.particles.spray, this.world.particles.mist, { x: group.position.x, y: SEA_LEVEL + 0.02, z: group.position.z, count: 40, radius: 0.24, up: [0.5, 1.1], out: [0.15, 0.4], size: 0.035 });
     group.position.y = -0.55;
+    let stairsSwapped = v === undefined;
     return this.anim
-      .tween({ duration: 0.75, easing: ease.outBack, update: (t) => (group.position.y = -0.55 * (1 - t)) })
+      .tween({
+        duration: 0.75,
+        easing: ease.outBack,
+        update: (t) => {
+          group.position.y = -0.55 * (1 - t);
+          if (!stairsSwapped && t >= 0.68) {
+            stairsSwapped = true;
+            this.harbours.setStairs(v!, true);
+          }
+        },
+      })
       .promise.then(() => {
         if (this.cancelled) return;
+        if (!stairsSwapped && v !== undefined) this.harbours.setStairs(v, true);
         this.dustBurst(new THREE.Vector3(group.position.x, this.groundY(group.position.x, group.position.z), group.position.z), 10, 0.12);
       });
   }
@@ -1001,7 +1013,7 @@ export class BoardView {
   setBuilding(v: number, owner: PlayerId, kind: 'settlement' | 'city', animate = true): Promise<void> {
     const prev = this.buildings.get(v);
     const pos = this.vertexPos(v);
-    const fresh = this.ensureHeadland(v, kind);
+    const fresh = this.ensureHeadland(v, kind, animate);
     const obj = this.buildingObject(kind, owner);
     obj.position.copy(pos);
     const decor = this.world.decor;
@@ -1040,7 +1052,7 @@ export class BoardView {
     if (fresh) {
       // Land first, then the house drops onto it.
       obj.scale.setScalar(0.001);
-      return this.raiseHeadland(fresh).then(() => (this.cancelled ? undefined : this.animateDrop(rec, pos, 0.9)));
+      return this.raiseHeadland(fresh, v).then(() => (this.cancelled ? undefined : this.animateDrop(rec, pos, 0.9)));
     }
     return this.animateDrop(rec, pos, 0.9);
   }

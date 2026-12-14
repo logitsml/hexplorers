@@ -46,13 +46,14 @@ export const rainRings = (p: Node<'vec2'>, level: Node<'float'>, density = 9) =>
         const h = fract(sin(dot(cell, vec2(12.9898, 78.233))).mul(43758.5453));
         const h2 = fract(h.mul(7.13));
         const age = fract(time.mul(rate).add(h).add(offset));
-        const off = fract(q).sub(vec2(h, h2).mul(0.56).add(0.22));
+        // Keep each drop centre >= 0.32 inside its cell so the expanding ring (max 0.24 + 0.055) never clips cell walls.
+        const off = fract(q).sub(vec2(h, h2).mul(0.36).add(0.32));
         const dist = off.length();
-        const r = age.mul(0.38);
+        const r = age.mul(0.24);
         // Primary crest + subtle trailing secondary capillary ripple inside it.
-        const c1 = smoothstep(0.075, 0.0, abs(dist.sub(r)));
-        const c2 = smoothstep(0.055, 0.0, abs(dist.sub(r.mul(0.68)))).mul(0.48);
-        const fade = smoothstep(0.0, 0.08, age).mul(age.oneMinus());
+        const c1 = smoothstep(0.055, 0.0, abs(dist.sub(r)));
+        const c2 = smoothstep(0.04, 0.0, abs(dist.sub(r.mul(0.68)))).mul(0.48);
+        const fade = smoothstep(0.0, 0.1, age).mul(smoothstep(1.0, 0.35, age));
         return off.div(dist.max(0.001)).mul(c1.add(c2).mul(fade).mul(amp));
       };
       const r1 = octave(p.mul(density), 0.85, 0, 1.45);
