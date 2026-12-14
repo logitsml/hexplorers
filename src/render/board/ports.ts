@@ -644,7 +644,7 @@ function harbourParts(): HarbourParts {
     const h = float(0).toVar();
     If(hullDetail.greaterThan(0.002), () => {
       const p = positionGeometry;
-      h.assign(mx_noise_float(vec3(p.x.mul(70), p.y.mul(240), p.z.mul(240))).mul(0.0024).mul(hullDetail));
+      h.assign(mx_noise_float(vec3(p.x.mul(70), p.y.mul(240), p.z.mul(240))).mul(0.0008).mul(hullDetail));
     });
     return bumpedNormal(h, 1);
   })();
@@ -668,7 +668,7 @@ function harbourParts(): HarbourParts {
   sailMat.normalNode = Fn(() => {
     const h = float(0).toVar();
     If(sailWeave.greaterThan(0.002), () => {
-      h.assign(mx_noise_float(positionGeometry.mul(260)).mul(0.0018).mul(sailWeave));
+      h.assign(mx_noise_float(positionGeometry.mul(260)).mul(0.0006).mul(sailWeave));
     });
     return bumpedNormal(h, 1);
   })();
@@ -718,7 +718,7 @@ function harbourParts(): HarbourParts {
     const h = float(0).toVar();
     If(dockDetail.greaterThan(0.002), () => {
       const p = positionWorld;
-      h.assign(mx_noise_float(vec3(p.x.mul(85), p.y.mul(160), p.z.mul(85))).mul(0.0028).mul(dockDetail));
+      h.assign(mx_noise_float(vec3(p.x.mul(85), p.y.mul(160), p.z.mul(85))).mul(0.0012).mul(dockDetail));
     });
     return bumpedNormal(h, 1);
   })();

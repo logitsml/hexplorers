@@ -705,7 +705,7 @@ export function flagMaterial(night: FloatUniform): THREE.MeshStandardNodeMateria
   m.normalNode = Fn(() => {
     const h = float(0).toVar();
     If(weaveFade.greaterThan(0.002), () => {
-      h.assign(mx_noise_float(positionGeometry.mul(280)).mul(0.0018).mul(weaveFade));
+      h.assign(mx_noise_float(positionGeometry.mul(280)).mul(0.0006).mul(weaveFade));
     });
     return bumpedNormal(h, 1);
   })();

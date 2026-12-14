@@ -145,9 +145,9 @@ function tokenParts(): TokenParts {
   const faceDetail = detailFade(120).toVar();
   faceMaterial.normalNode = Fn(() => {
     const r = uv().sub(vec2(0.5, 0.5)).length();
-    const lathe = sin(r.mul(180)).mul(0.0005).mul(faceDetail);
+    const lathe = sin(r.mul(140)).mul(0.00004).mul(faceDetail);
     // Physically recessed engraved numerals, pips and inner hairline ring.
-    const engrave = inkMask.negate().mul(0.0038).mul(detailFade(35));
+    const engrave = inkMask.negate().mul(0.0016).mul(detailFade(35));
     return bumpedNormal(engrave.add(lathe), 1);
   })();
   // Satin turned resin-ivory face (0.38) contrasting against matte ink inside the engraved wells (0.78).
@@ -158,19 +158,19 @@ function tokenParts(): TokenParts {
     return vec3(1.0, 0.75, 0.3).mul(highlight.mul(pulse).mul(0.5)).add(tex.rgb.mul(float(0.02))).add(brightLift(tex.rgb));
   })();
   // Turned antique brushed brass bezel & rim.
-  const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#d4b06a', roughness: 0.34, metalness: 0.72 });
-  const rim = new THREE.Color('#d4b06a');
+  const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#cfa85c', roughness: 0.36, metalness: 0.62 });
+  const rim = new THREE.Color('#cfa85c');
   const rimDetail = detailFade(110).toVar();
   rimMaterial.normalNode = Fn(() => {
     const h = float(0).toVar();
     If(rimDetail.greaterThan(0.002), () => {
       const pg = positionGeometry;
-      const brush = sin(pg.y.mul(420)).mul(0.0007).add(mx_noise_float(pg.mul(180)).mul(0.001));
+      const brush = sin(pg.y.mul(360)).mul(0.00018).add(mx_noise_float(pg.mul(120)).mul(0.00015));
       h.assign(brush.mul(rimDetail));
     });
     return bumpedNormal(h, 1);
   })();
-  rimMaterial.roughnessNode = mix(float(0.34), float(0.16), weatherWet);
+  rimMaterial.roughnessNode = mix(float(0.36), float(0.16), weatherWet);
   rimMaterial.emissiveNode = brightLift(vec3(rim.r, rim.g, rim.b));
   shared = {
     geometry: new THREE.LatheGeometry(pts, 64),
