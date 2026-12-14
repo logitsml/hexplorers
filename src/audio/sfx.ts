@@ -83,10 +83,11 @@ import { Music } from './music';
 import { GROUND_DAMP, RECIPES, groundLayer, type Ground } from './sounds';
 
 export type SfxName =
-  | 'dice' | 'cardLand' | 'card' | 'devPlay' | 'build' | 'road' | 'city' | 'robber' | 'robberLaugh'
+  | 'dice' | 'diceThrow' | 'diceClick' | 'diceSplash' | 'cardLand' | 'card' | 'devPlay' | 'build' | 'road' | 'city' | 'robber' | 'robberLaugh'
   | 'steal' | 'trade' | 'offer' | 'award' | 'victory' | 'defeat' | 'yourTurn' | 'error' | 'click' | 'hover'
   | 'step' | 'warden' | 'plop' | 'bell'
-  | 'produce' | 'produceForest' | 'produceFields' | 'producePasture' | 'produceHills' | 'produceMountains'
+  | 'produce' | 'produceForest' | 'produceFields' | 'producePasture' | 'produceHills' | 'produceMountains' | 'produceBounty' | 'produceOil'
+  | 'whaleBlow' | 'whaleSlap'
   | 'splash' | 'whoosh' | 'thunder'
   // The expansions' own voices.
   | 'horn' | 'warDrum' | 'fanfare' | 'launch' | 'creak' | 'battle' | 'hiss' | 'surge' | 'anvil' | 'wagon'
@@ -112,10 +113,13 @@ interface Spec {
 const SPEC: Record<SfxName, Spec> = {
   // Normalized levels <= 1.0 across four consistent loudness tiers (UI/Micro, Gentle, Tactile, Major).
   dice: { level: 0.96, wet: 0.12, cap: 2, gap: 0.12 },
+  diceThrow: { level: 0.95, wet: 0.12, cap: 2, gap: 0.12 },
+  diceClick: { level: 0.92, wet: 0.16, cap: 4, gap: 0.035, prio: 0 },
+  diceSplash: { level: 0.76, wet: 0.3, cap: 4, gap: 0.045, prio: 0 },
   cardLand: { level: 0.92, wet: 0.06, cap: 6, gap: 0.03, queue: 0.2, prio: 0 },
   card: { level: 0.96, wet: 0.1, cap: 3, gap: 0.05, queue: 0.12 },
   devPlay: { level: 0.88, wet: 0.3, cap: 2, gap: 0.1 },
-  build: { level: 0.88, wet: 0.15, cap: 3, gap: 0.05 },
+  build: { level: 0.8, wet: 0.15, cap: 3, gap: 0.05 },
   road: { level: 0.92, wet: 0.12, cap: 3, gap: 0.05 },
   city: { level: 0.82, wet: 0.25, cap: 2, gap: 0.1 },
   robber: { level: 0.42, wet: 0.38, cap: 1, gap: 0.3 },
@@ -124,7 +128,7 @@ const SPEC: Record<SfxName, Spec> = {
   trade: { level: 0.95, wet: 0.25, cap: 2, gap: 0.08 },
   offer: { level: 0.86, wet: 0.35, cap: 2, gap: 0.1 },
   award: { level: 0.96, wet: 0.35, cap: 1, gap: 0.3, prio: 2, duck: [0.35, 1.1, 1.2] },
-  victory: { level: 0.82, wet: 0.35, cap: 1, gap: 1, prio: 2, duck: [0.15, 2.8, 1.6, 0.5] },
+  victory: { level: 0.74, wet: 0.35, cap: 1, gap: 1, prio: 2, duck: [0.15, 2.8, 1.6, 0.5] },
   defeat: { level: 0.88, wet: 0.38, cap: 1, gap: 1, prio: 2, duck: [0.18, 2.2, 1.6, 0.55] },
   yourTurn: { level: 0.78, wet: 0.35, cap: 1, gap: 0.3, prio: 2 },
   error: { level: 0.36, wet: 0.1, cap: 2, gap: 0.08, prio: 0 },
@@ -137,9 +141,13 @@ const SPEC: Record<SfxName, Spec> = {
   produce: { level: 0.92, wet: 0.32, cap: 2, gap: 0.08 },
   produceForest: { level: 0.95, wet: 0.25, cap: 2, gap: 0.08 },
   produceFields: { level: 0.86, wet: 0.3, cap: 2, gap: 0.08 },
-  producePasture: { level: 0.56, wet: 0.2, cap: 2, gap: 0.08 },
+  producePasture: { level: 0.48, wet: 0.24, cap: 2, gap: 0.08 },
   produceHills: { level: 0.62, wet: 0.2, cap: 2, gap: 0.08 },
-  produceMountains: { level: 0.52, wet: 0.25, cap: 2, gap: 0.08 },
+  produceMountains: { level: 0.56, wet: 0.25, cap: 2, gap: 0.08 },
+  produceBounty: { level: 0.72, wet: 0.28, cap: 2, gap: 0.08 },
+  produceOil: { level: 0.78, wet: 0.22, cap: 2, gap: 0.1 },
+  whaleBlow: { level: 0.8, wet: 0.44, cap: 1, gap: 4.0, prio: 0 },
+  whaleSlap: { level: 0.68, wet: 0.42, cap: 1, gap: 4.0, prio: 0 },
   splash: { level: 0.94, wet: 0.28, cap: 3, gap: 0.05, prio: 0 },
   whoosh: { level: 0.72, wet: 0.15, cap: 3, gap: 0.05, prio: 0 },
   thunder: { level: 0.82, wet: 0.42, cap: 2, gap: 0.3, prio: 2, duck: [0.55, 1.4, 1.4], sharp: true },
@@ -154,7 +162,7 @@ const SPEC: Record<SfxName, Spec> = {
   anvil: { level: 0.92, wet: 0.28, cap: 2, gap: 0.1 },
   wagon: { level: 0.54, wet: 0.2, cap: 2, gap: 0.1 },
   stone: { level: 0.76, wet: 0.15, cap: 3, gap: 0.05 },
-  crumble: { level: 0.7, wet: 0.25, cap: 2, gap: 0.08, sharp: true },
+  crumble: { level: 0.64, wet: 0.25, cap: 2, gap: 0.08, sharp: true },
   reel: { level: 0.94, wet: 0.2, cap: 2, gap: 0.08 },
   chime: { level: 0.95, wet: 0.38, cap: 2, gap: 0.2 },
   foghorn: { level: 0.45, wet: 0.58, cap: 1, gap: 6 },
@@ -186,7 +194,7 @@ export async function renderSound(name: SfxName, o: { rate?: number; seconds?: n
 
 const MAX_VOICES = 28;
 /** How heavily each piece comes down, for its ground layer. */
-const GROUND_WEIGHT: Partial<Record<SfxName, number>> = { road: 0.6, build: 1, city: 1.4 };
+const GROUND_WEIGHT: Partial<Record<SfxName, number>> = { road: 0.6, build: 1, city: 1.4, stone: 1.1, anvil: 1.2, warden: 0.75, wagon: 0.85 };
 /** And at most this many sources sounding at once (a fanfare alone is about ninety). */
 const MAX_SOURCES = 220;
 
@@ -213,8 +221,8 @@ const all: Voice[] = [];
 const voiceMeta = new WeakMap<Voice, { name: SfxName; prio: number }>();
 const lastStart = new Map<SfxName, number>();
 
-const TERRAIN_VOICES = new Set<SfxName>(['produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains']);
-const FAST_SKIP = new Set<SfxName>(['cardLand', 'produce', 'produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains', 'splash', 'hover', 'whoosh', 'click', 'step', 'plop', 'reel', 'creak']);
+const TERRAIN_VOICES = new Set<SfxName>(['produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains', 'produceBounty', 'produceOil']);
+const FAST_SKIP = new Set<SfxName>(['cardLand', 'produce', 'produceForest', 'produceFields', 'producePasture', 'produceHills', 'produceMountains', 'produceBounty', 'produceOil', 'diceThrow', 'diceClick', 'diceSplash', 'whaleBlow', 'whaleSlap', 'splash', 'hover', 'whoosh', 'click', 'step', 'plop', 'reel', 'creak']);
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -474,8 +482,9 @@ export const sfx = {
   /**
    * `at`: where on the island it comes from. `ground`: what a piece lands on (with `wet` for a
    * corner by the sea), which colours the landing and softens the piece's knock on soft ground.
+   * `bus`: route diegetic ambient wildlife cues (such as a distant whale) through the ambience bus.
    */
-  play(name: SfxName, opts?: { volume?: number; pan?: number; rate?: number; at?: SoundAt; ground?: Ground; wet?: boolean }): void {
+  play(name: SfxName, opts?: { volume?: number; pan?: number; rate?: number; at?: SoundAt; ground?: Ground; wet?: boolean; bus?: 'sfx' | 'amb' }): void {
     const e = engine;
     const spec = SPEC[name];
     if (!e || !spec || !running(e)) return;
@@ -534,7 +543,8 @@ export const sfx = {
         air = p.air;
       }
       if (opts?.ground) air = Math.min(air || 20000, GROUND_DAMP[opts.ground]);
-      const v = new Voice(e, e.sfx, volume, pan, wet, air);
+      const bus = opts?.bus === 'amb' ? e.amb : e.sfx;
+      const v = new Voice(e, bus, volume, pan, wet, air);
       v.placed = hasAt;
       v.gentle = gentle;
       RECIPES[name](v, t, rate);

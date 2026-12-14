@@ -5,7 +5,7 @@
 // flights and board changes it makes itself. Everything here is pure, so the tests can tell every
 // event and check that none goes unannounced.
 
-import { CARDS, type Card, type CardCounts, type CardMoveReason, type CoinReason, type GameEvent, type GameState, type ModuleEvent, type PlayerId } from '../engine';
+import { CARDS, isLand, type Card, type CardCounts, type CardMoveReason, type CoinReason, type GameEvent, type GameState, type ModuleEvent, type PlayerId } from '../engine';
 import { VENTURES } from '../engine/modules/guilds/ventures';
 import { pollutionLimit } from '../engine/modules/oil/rules';
 import { prisonersPerPoint } from '../engine/modules/invasion/raids';
@@ -275,7 +275,7 @@ export function tell(e: TableEvent, t: Teller): Telling {
       return said(line(e.player, `${name(e.player)} sailed a ship`), { sound: { name: 'creak', at: edgeAt(s, e.to) } });
     case 'sea/corsairMoved':
       return said(line(e.player, `${name(e.player)} sent the corsair to ${hexName(s, e.to)}`), {
-        sound: { name: 'robber', at: hexAt(s, e.to) },
+        sound: { name: 'robber', at: hexAt(s, e.to), rate: 0.88 },
         look: t.isMe(e.player) ? undefined : e.to,
       });
     case 'sea/bountyOwed': {
@@ -285,7 +285,9 @@ export function tell(e: TableEvent, t: Teller): Telling {
     case 'sea/bountyPicked': {
       const rc: Partial<CardCounts> = {};
       for (const r of e.resources) rc[r] = (rc[r] ?? 0) + 1;
-      return line(e.player, `${name(e.player)} took ${cardsText(rc)} from the bounty field`);
+      return said(line(e.player, `${name(e.player)} took ${cardsText(rc)} from the bounty field`), {
+        sound: { name: 'produceBounty', volume: 0.76 },
+      });
     }
     case 'sea/firstLanding': {
       const isl = islandName(s, e.island);
@@ -574,7 +576,8 @@ export function tell(e: TableEvent, t: Teller): Telling {
       const text = t.isMe(e.player)
         ? `You drew fish: ${list(run.map((d) => (d.value === 0 ? 'the Soggy Boot' : String(d.value))))}`
         : `${seat(e.player)} drew ${run.length === 1 ? 'a fish token' : plural(run.length, 'fish token')}`;
-      return said(line(e.player, text), { sound: { name: 'reel', volume: 0.8 } });
+      const fg = s.board.hexes.find((h) => !isLand(h.terrain) && h.numbers.length);
+      return said(line(e.player, text), { sound: { name: 'reel', volume: 0.8, ...(fg ? { at: hexAt(s, fg.id) } : {}) } });
     }
     case 'fisheries/bootDrawn':
       // (Heavier on the line, and a deeper plop.)
@@ -603,12 +606,16 @@ export function tell(e: TableEvent, t: Teller): Telling {
     // ---------------------------------------------------------------- Oil
     case 'oil/produced': {
       const n = e.grants.reduce((k, g) => k + g.amount, 0);
-      return line(null, `${n ? `The wells yield ${token(n, 'oil')}` : 'The wells yield nothing'}${e.short ? ', and the supply runs dry' : ''}`);
+      return said(line(null, `${n ? `The wells yield ${token(n, 'oil')}` : 'The wells yield nothing'}${e.short ? ', and the supply runs dry' : ''}`), {
+        ...(n > 0 && { sound: { name: 'produceOil' as const, at: hexAt(s, e.grants[0].hex), volume: 0.84 } }),
+      });
     }
     case 'oil/startingOil':
-      return line(e.player, `${name(e.player)} took ${token(e.amount, 'oil')} from the wells`);
+      return said(line(e.player, `${name(e.player)} took ${token(e.amount, 'oil')} from the wells`), {
+        sound: { name: 'produceOil', at: vertexAt(s, e.vertex), volume: 0.72 },
+      });
     case 'oil/burned':
-      return said(line(e.player, `${name(e.player)} burned oil for ${token(2, e.get)} (disaster track ${e.track} of 5)`), { sound: { name: 'produceHills', volume: 0.7 } });
+      return said(line(e.player, `${name(e.player)} burned oil for ${token(2, e.get)} (disaster track ${e.track} of 5)`), { sound: { name: 'produceHills', volume: 0.7, rate: 0.88 } });
     case 'oil/foundryBuilt':
       return said(line(e.player, `${name(e.player)} built a foundry (disaster track ${e.track} of 5)`), { sound: { name: 'anvil', at: vertexAt(s, e.vertex) } });
     case 'oil/sequestered':

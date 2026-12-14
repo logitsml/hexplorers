@@ -718,17 +718,23 @@ export class Presenter {
 
   /**
    * A piece placed: paid for (its cards to the supply), then dropped onto the island with its
-   * sound and shown on the flat map in the same moment. In 2D it lands as soon as it's placed,
-   * while the payment flies.
+   * sound timed to actual touchdown in 3D (or immediately on the flat map).
    */
-  private async place(player: PlayerId, cost: CardCounts | null, sound: SfxName, map: (m: MapPieces) => void, set3d: (animate: boolean) => Promise<void>, at?: { x: number; z: number }, on?: { ground: Ground; wet: boolean }) {
+  private async place(player: PlayerId, cost: CardCounts | null, sound: SfxName, map: (m: MapPieces) => void, set3d: (animate: boolean, onLand: () => void) => Promise<void>, at?: { x: number; z: number }, on?: { ground: Ground; wet: boolean }) {
     const flat = this.flat;
     const pay = cost ? this.payCost(player, cost) : null;
     pay?.catch(() => {});
     if (pay && !flat) await pay;
-    sfx.play(sound, { at, ...on });
+    let sounded = false;
+    const land = () => {
+      if (sounded) return;
+      sounded = true;
+      sfx.play(sound, { at, ...on });
+    };
+    if (flat) land();
     this.onMap(map);
-    await this.anim(set3d(!flat));
+    await this.anim(set3d(!flat, land));
+    if (!sounded) land();
     if (flat) await this.wait(0.3);
     if (pay) await pay;
   }
@@ -751,7 +757,7 @@ export class Presenter {
       }
       case 'setupSettlementPlaced':
       case 'settlementBuilt': {
-        await this.place(e.player, e.type === 'settlementBuilt' && !paid(e.player) ? COSTS.settlement : null, 'build', (m) => (m.buildings[e.vertex] = { owner: e.player, kind: 'settlement' }), (animate) => this.view.setBuilding(e.vertex, e.player, 'settlement', animate), next.board.vertices[e.vertex], groundAt(next, next.board.vertices[e.vertex].hexes));
+        await this.place(e.player, e.type === 'settlementBuilt' && !paid(e.player) ? COSTS.settlement : null, 'build', (m) => (m.buildings[e.vertex] = { owner: e.player, kind: 'settlement' }), (animate, onLand) => this.view.setBuilding(e.vertex, e.player, 'settlement', animate, false, onLand), next.board.vertices[e.vertex], groundAt(next, next.board.vertices[e.vertex].hexes));
         // (A settlement can cut someone's route.)
         this.showRoute(next, true);
         this.log(e.player, `${this.name(e.player)} built a house`);
@@ -759,13 +765,13 @@ export class Presenter {
       }
       case 'setupRoadPlaced':
       case 'roadBuilt': {
-        await this.place(e.player, e.type === 'roadBuilt' && !e.free && !paid(e.player) ? COSTS.road : null, 'road', (m) => (m.routes[e.edge] = { owner: e.player, kind: 'road', builtTurn: next.turn }), (animate) => this.view.setRoad(e.edge, e.player, animate), edgeAt(next, e.edge), groundAt(next, edgeHexes(next, e.edge), 2));
+        await this.place(e.player, e.type === 'roadBuilt' && !e.free && !paid(e.player) ? COSTS.road : null, 'road', (m) => (m.routes[e.edge] = { owner: e.player, kind: 'road', builtTurn: next.turn }), (animate, onLand) => this.view.setRoad(e.edge, e.player, animate, onLand), edgeAt(next, e.edge), groundAt(next, edgeHexes(next, e.edge), 2));
         this.showRoute(next, true);
         this.log(e.player, `${this.name(e.player)} built a road${e.type === 'roadBuilt' && e.free ? ' (free)' : ''}`);
         return;
       }
       case 'cityBuilt': {
-        await this.place(e.player, paid(e.player) ? null : COSTS.city, 'city', (m) => (m.buildings[e.vertex] = { owner: e.player, kind: 'city' }), (animate) => this.view.setBuilding(e.vertex, e.player, 'city', animate), next.board.vertices[e.vertex], groundAt(next, next.board.vertices[e.vertex].hexes));
+        await this.place(e.player, paid(e.player) ? null : COSTS.city, 'city', (m) => (m.buildings[e.vertex] = { owner: e.player, kind: 'city' }), (animate, onLand) => this.view.setBuilding(e.vertex, e.player, 'city', animate, false, onLand), next.board.vertices[e.vertex], groundAt(next, next.board.vertices[e.vertex].hexes));
         this.log(e.player, `${this.name(e.player)} upgraded to a town`);
         return;
       }
@@ -803,9 +809,9 @@ export class Presenter {
         return;
       }
       case 'diceRolled': {
-        // (The flat map throws its own dice, and sounds them as they strike the table.)
+        // (The flat map throws its own tabletop dice; 3D throws hand-clacked ivory cubes into the sea.)
         const mapUp = this.flat && store.flatPhase !== null;
-        if (!mapUp) sfx.play('dice');
+        if (!mapUp) sfx.play('diceThrow');
         const id = Date.now();
         // The engine rolls the event die after the number dice, in this same host message.
         // Gather it now so the physical throw and both HUDs reveal one coherent result.
@@ -1041,7 +1047,21 @@ export class Presenter {
     // (An award back with the holder it last went to, after a tie sent it to the supply, isn't news.)
     const again = told.award && told.banner && this.awards.get(told.award) === told.banner.player;
     if (told.award && told.banner) this.awards.set(told.award, told.banner.player);
-    if (told.sound) sfx.play(again ? 'trade' : told.sound.name, { at: told.sound.at, volume: again ? 0.5 : told.sound.volume, rate: again ? undefined : told.sound.rate });
+    if (told.sound) {
+      const ground =
+        e.type === 'garrisons/wall' || e.type === 'oil/foundryBuilt' || e.type === 'guilds/seat'
+          ? groundAt(next, next.board.vertices[e.vertex].hexes)
+          : e.type === 'garrisons/recruited'
+            ? e.vertex !== null
+              ? groundAt(next, next.board.vertices[e.vertex].hexes)
+              : e.edge !== null
+                ? groundAt(next, edgeHexes(next, e.edge), 2)
+                : undefined
+            : e.type === 'caravans/wagonPlaced'
+              ? groundAt(next, edgeHexes(next, e.edge), 2)
+              : undefined;
+      sfx.play(again ? 'trade' : told.sound.name, { at: told.sound.at, volume: again ? 0.5 : told.sound.volume, rate: again ? undefined : told.sound.rate, ...(again ? {} : ground) });
+    }
     if (e.type === 'gameLost') sfx.stopMusic(1.2);
     if (told.banner && !again) {
       const { ms, ...banner } = told.banner;
@@ -1141,8 +1161,8 @@ export class Presenter {
         return;
       }
       case 'rivers/bridgeBuilt':
-        // A stone bridge rises over the river (its cost has flown).
-        await this.place(e.player, null, 'stone', (m) => (m.routes[e.edge] = { owner: e.player, kind: 'bridge', builtTurn: next.turn }), (a) => this.view.syncMarks(next, a ? this.marksMode() : 'none'), edgeAt(next, e.edge), groundAt(next, edgeHexes(next, e.edge), 2));
+        // A stone bridge rises over the river (always splashes river water on landing).
+        await this.place(e.player, null, 'stone', (m) => (m.routes[e.edge] = { owner: e.player, kind: 'bridge', builtTurn: next.turn }), (a, onLand) => { onLand(); return this.view.syncMarks(next, a ? this.marksMode() : 'none'); }, edgeAt(next, e.edge), { ...groundAt(next, edgeHexes(next, e.edge), 2), wet: true });
         this.showRoute(next, true);
         return;
       case 'sea/shipBuilt':
@@ -1596,6 +1616,7 @@ const TERRAIN_SFX: Record<string, Parameters<typeof sfx.play>[0] | undefined> = 
   pasture: 'producePasture',
   hills: 'produceHills',
   mountains: 'produceMountains',
+  bounty: 'produceBounty',
 };
 
 interface LostCard {

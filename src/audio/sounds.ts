@@ -47,10 +47,10 @@ export function bell(v: Voice, t: number, f: number, amp: number, decay: number,
 }
 
 /** Short noise excitation ringing through resonant band-passes: the core of every wooden hit. */
-function knock(v: Voice, t: number, amp: number, freqs: readonly number[], q: number, dest: AudioNode = v.out, len = 0.007, buf: AudioBuffer = v.e.white) {
+function knock(v: Voice, t: number, amp: number, freqs: readonly number[], q: number, dest: AudioNode = v.out, len = 0.007, buf: AudioBuffer = v.e.pink) {
   const exc = v.gain(0, null);
   v.noise(t, t + len + 0.05, exc, buf);
-  perc(exc.gain, t, amp, 0.0008, len);
+  perc(exc.gain, t, amp * 1.12, 0.0008, len);
   for (const f of freqs) exc.connect(v.filter('bandpass', f, q, dest));
 }
 
@@ -62,13 +62,14 @@ function thump(v: Voice, t: number, f0: number, f1: number, amp: number, decay: 
   perc(g.gain, t, amp, 0.003, decay);
 }
 
-/** Band-passed noise sweep through three frequencies with a rise/fall envelope. */
+/** Band-passed noise sweep through three frequencies with a rise and smooth exponential tail. */
 function sweep(v: Voice, t: number, dur: number, f: readonly [number, number, number], q: number, amp: number, dest: AudioNode = v.out, buf?: AudioBuffer) {
   const g = v.gain(0, dest);
   const bp = v.filter('bandpass', f[0], q, g);
-  v.noise(t, t + dur + 0.05, bp, buf);
+  v.noise(t, t + dur + 0.06, bp, buf);
   glide(bp.frequency, t, [[0, f[0]], [dur * 0.5, f[1]], [dur, f[2]]]);
-  ramp(g.gain, t, [[0, 0], [dur * 0.45, amp], [dur, 0]]);
+  ramp(g.gain, t, [[0, 0], [dur * 0.42, amp]]);
+  expDecay(g.gain, t + dur * 0.42, amp, dur * 0.58 + 0.02);
 }
 
 /** Filtered noise burst (perc envelope). */
@@ -128,39 +129,53 @@ export function groundLayer(v: Voice, t: number, ground: Ground, weight: number,
   }
 }
 
-/** Brass-like note: detuned saws through a lowpass that blooms open, with a small pitch scoop. */
+/** Brass-like note: detuned saws through a blooming lowpass, lip-breath onset, stereo spread and held vibrato. */
 function brass(v: Voice, t: number, f: number, dur: number, amp: number, bright = 2200, dest: AudioNode = v.out) {
-  const g = v.gain(0, dest);
+  const out = dest === v.out && !v.placed ? v.pan(rnd(-0.3, 0.3), dest) : dest;
+  const g = v.gain(0, out);
   const lp = v.filter('lowpass', f * 1.5, 1.1, g);
-  for (const det of [-7, 6]) {
-    const o = v.osc('sawtooth', f, t, t + dur + 0.45, lp);
-    o.detune.value = det;
-    glide(o.frequency, t, [[0, f * 0.975], [0.07, f]]);
+  const vibDepth = dur >= 0.35 ? v.gain(0, null) : null;
+  if (vibDepth) {
+    v.osc('sine', rnd(4.5, 5.1), t, t + dur + 0.45, vibDepth);
+    ramp(vibDepth.gain, t, [[0, 0], [0.22, 0], [Math.max(0.32, dur * 0.8), f * 0.0085]]);
   }
+  for (const det of [-7, 6]) {
+    const o = v.osc('sawtooth', f, t, t + dur + 0.5, lp);
+    o.detune.value = det;
+    if (vibDepth) vibDepth.connect(o.frequency);
+    glide(o.frequency, t, [[0, f * 0.975], [0.065, f]]);
+  }
+  // Brief lip-breath puff at note onset softens the raw sawtooth edge.
+  burst(v, t, 'bandpass', Math.min(3200, f * 3.8), 1.4, amp * 0.35, 0.02, out, v.e.pink);
   glide(lp.frequency, t, [[0, f * 1.4], [0.09, Math.max(bright, f * 2)], [Math.max(dur, 0.12), Math.max(bright * 0.55, f * 1.6)], [dur + 0.45, f * 1.1]]);
-  ramp(g.gain, t, [[0, 0], [0.05, amp], [Math.max(dur, 0.06), amp * 0.72], [dur + 0.4, 0]]);
+  ramp(g.gain, t, [[0, 0], [0.045, amp], [Math.max(dur, 0.06), amp * 0.72]]);
+  expDecay(g.gain, t + Math.max(dur, 0.06), amp * 0.72, 0.42);
 }
 
-/** Tiny bird chirp phrase on a single oscillator. */
+/** Expressive songbird warble phrase with subtle syrinx FM trill and smooth exponential note tails. */
 export function chirp(v: Voice, t: number, notes: number, amp: number, dest: AudioNode = v.out) {
-  const base = rnd(2600, 3800);
+  const base = rnd(2450, 3450);
   const plan: [number, number, number, number][] = [];
   let tn = t;
   for (let i = 0; i < notes; i++) {
-    const d = rnd(0.04, 0.1);
-    const up = Math.random() < 0.6;
-    const f0 = base * rnd(0.85, 1.15) * (up ? 1 : 1.35);
-    plan.push([tn, d, f0, f0 * (up ? rnd(1.3, 1.6) : rnd(0.65, 0.8))]);
-    tn += d + rnd(0.03, 0.09);
+    const d = rnd(0.045, 0.11);
+    const up = Math.random() < 0.58;
+    const f0 = base * rnd(0.86, 1.14) * (up ? 1 : 1.32);
+    plan.push([tn, d, f0, f0 * (up ? rnd(1.26, 1.54) : rnd(0.68, 0.84))]);
+    tn += d + rnd(0.032, 0.085);
   }
   const g = v.gain(0, dest);
-  const o = v.osc('sine', base, t, tn + 0.02, g);
+  const o = v.osc('sine', base, t, tn + 0.05, g);
+  // Subtle rapid FM syrinx trill turns a sterile sine sweep into a living coastal warbler.
+  const trill = v.osc('sine', rnd(26, 38), t, tn + 0.05, v.gain(base * 0.022, o.frequency));
+  void trill;
   for (const [ts, d, f0, f1] of plan) {
+    const pk = amp * rnd(0.62, 1);
     o.frequency.setValueAtTime(f0, ts);
     o.frequency.exponentialRampToValueAtTime(f1, ts + d);
     g.gain.setValueAtTime(0, ts);
-    g.gain.linearRampToValueAtTime(amp * rnd(0.6, 1), ts + 0.008);
-    g.gain.linearRampToValueAtTime(0, ts + d);
+    g.gain.linearRampToValueAtTime(pk, ts + 0.008);
+    expDecay(g.gain, ts + 0.008, pk, Math.max(0.028, d - 0.006));
   }
 }
 
@@ -183,11 +198,15 @@ function crackles(v: Voice, t: number, span: number, count: number, amp: number,
   }
 }
 
-/** Two dice tumbling on wood: per-die excitation train through re-tuned resonators. */
+/** Two dice tumbling on wood (2D board): a quick hand shake, then per-die excitation trains. */
 const dice: Recipe = (v, t, r) => {
-  const body = v.filter('lowpass', 6000, 0.5);
+  const body = v.filter('lowpass', 5600, 0.5);
+  // Brief cupped-hand rattle before release so the roll feels tossed onto the table.
+  knock(v, t, 0.34, [1180 * r, 2150 * r], 5.5, body, 0.006);
+  knock(v, t + 0.048, 0.42, [1320 * r, 2380 * r], 5.5, body, 0.006);
+  const base = t + 0.085;
   for (let d = 0; d < 2; d++) {
-    const t0 = t + d * rnd(0.012, 0.045);
+    const t0 = base + d * rnd(0.012, 0.045);
     const hits: [number, number, boolean][] = [];
     let tt = t0;
     let a = 1;
@@ -198,7 +217,7 @@ const dice: Recipe = (v, t, r) => {
       hits.push([tt, a, d === 0 && b === 0 && Math.random() < 0.6]);
     }
     a = rnd(0.45, 0.6);
-    while (tt < t0 + rnd(0.58, 0.66)) {
+    while (tt < t0 + rnd(0.54, 0.62)) {
       tt += rnd(0.045, 0.085);
       a *= rnd(0.82, 0.95);
       hits.push([tt, a * rnd(0.7, 1.15), false]);
@@ -218,10 +237,10 @@ const dice: Recipe = (v, t, r) => {
     const end = tt + 0.12;
     const mix = v.pan(d ? rnd(0.12, 0.35) : rnd(-0.35, -0.12), body);
     const exc = v.gain(0, null);
-    v.noise(t0, end, exc, v.e.white);
+    v.noise(t0, end, exc, v.e.pink);
     const bpLo = v.filter('bandpass', 320, 1.4, v.gain(0.95, mix));
-    const bp1 = v.filter('bandpass', 1420, 4.2, v.gain(0.98, mix));
-    const bp2 = v.filter('bandpass', 2750, 3.8, v.gain(0.8, mix));
+    const bp1 = v.filter('bandpass', 1420, 4.2, v.gain(1.05, mix));
+    const bp2 = v.filter('bandpass', 2750, 3.8, v.gain(0.85, mix));
     const wood = v.filter('lowpass', 1200, 0.7, v.gain(0.75, mix));
     for (const n of [bpLo, bp1, bp2, wood]) exc.connect(n);
     let prev = -1;
@@ -232,13 +251,67 @@ const dice: Recipe = (v, t, r) => {
       bp1.frequency.setTargetAtTime(rnd(1150, 1950) * r * (clack ? 1.4 : 1), ti, 0.002);
       bp2.frequency.setTargetAtTime(rnd(2350, 3350) * r * (clack ? 1.25 : 1), ti, 0.002);
       exc.gain.setValueAtTime(0, ti);
-      exc.gain.linearRampToValueAtTime(Math.min(1, ai * 0.96), ti + 0.0008);
+      exc.gain.linearRampToValueAtTime(Math.min(1, ai * 0.98), ti + 0.0008);
       exc.gain.exponentialRampToValueAtTime(0.0001, ti + len);
       exc.gain.setValueAtTime(0, ti + len + 0.0005);
       prev = ti + len + 0.0005;
     }
   }
-  thump(v, t, 170 * r, 100 * r, 0.42, 0.1);
+  thump(v, base, 170 * r, 100 * r, 0.42, 0.1);
+};
+
+/** 3D dice hand-throw: two cupped ivory clacks and an airy wrist release before water entry. */
+const diceThrow: Recipe = (v, t, r) => {
+  const p = r * rnd(0.95, 1.05);
+  const taps = Math.random() < 0.45 ? 3 : 2;
+  let tk = t;
+  for (let i = 0; i < taps; i++) {
+    const pan = v.pan(rnd(-0.18, 0.18));
+    const a = i === taps - 1 ? 0.96 : 0.72 + i * 0.12;
+    thump(v, tk, 310 * p, 180 * p, 0.44 * a, 0.032, pan);
+    knock(v, tk, 1.05 * a, [1080 * p, 1980 * p, 3020 * p], 5.5, v.gain(0.98, pan), 0.0065);
+    tk += rnd(0.048, 0.068);
+  }
+  sweep(v, tk + 0.01, 0.17, [540 * p, 1480 * p, 820 * p], 1.1, 0.78, v.out, v.e.pink);
+};
+
+/** Mid-air 3D ivory die-to-die knock, velocity-scaled by the rigid-body impulse. */
+const diceClick: Recipe = (v, t, r) => {
+  const p = r * rnd(0.94, 1.06);
+  thump(v, t, 370 * p, 210 * p, 0.46, 0.028);
+  knock(v, t, 1.18, [1260 * p, 2280 * p, 3360 * p], 6.8, v.gain(0.98), 0.0055);
+};
+
+/**
+ * 3D ocean die splashdown: hydrodynamic entry slap, Minnaert air-cavity upward ker-plunk,
+ * warm spray crown and rising surface bubbles.
+ */
+const diceSplash: Recipe = (v, t, r) => {
+  const p = r * rnd(0.95, 1.05);
+  // 1. Entry slap + body displacement.
+  thump(v, t, 190 * p, 72 * p, 0.62, 0.1);
+  burst(v, t, 'lowpass', 1350 * p, 0.7, 0.78, 0.16, v.out, v.e.pink);
+  // 2. Underwater Minnaert cavity collapse ("ker-plunk" upward pitch bend).
+  const cg = v.gain(0);
+  const co = v.osc('sine', 148 * p, t + 0.016, t + 0.13, cg);
+  glide(co.frequency, t + 0.016, [[0, 148 * p], [0.042, 415 * p], [0.09, 310 * p]]);
+  perc(cg.gain, t + 0.016, 0.46, 0.005, 0.082);
+  // 3. Crown spray and rising bubble chirps.
+  const sg = v.gain(0);
+  const bp = v.filter('bandpass', 1800 * p, 0.85, sg);
+  v.noise(t + 0.018, t + 0.36, bp, v.e.pink);
+  glide(bp.frequency, t + 0.018, [[0, 1850 * p], [0.24, 620 * p]]);
+  ramp(sg.gain, t + 0.018, [[0, 0], [0.018, 0.72]]);
+  expDecay(sg.gain, t + 0.036, 0.72, 0.28);
+  const n = 4 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < n; i++) {
+    const td = t + rnd(0.055, 0.36);
+    const f = rnd(540, 1180) * p;
+    const dg = v.gain(0, v.pan(rnd(-0.38, 0.38)));
+    const o = v.osc('sine', f, td, td + 0.065, dg);
+    glide(o.frequency, td, [[0, f], [0.038, f * rnd(1.65, 2.1)]]);
+    perc(dg.gain, td, rnd(0.15, 0.25), 0.002, 0.044);
+  }
 };
 
 /** Soft papery tick for each card landing in a hand. */
@@ -266,7 +339,7 @@ const card: Recipe = (v, t, r) => {
 /** Development card played: soft papery lift then a warm four-note bell reveal. */
 const devPlay: Recipe = (v, t, r) => {
   sweep(v, t, 0.15, [850 * r, 2100 * r, 2700 * r], 1.1, 0.82, v.out, v.e.pink);
-  burst(v, t + 0.14, 'bandpass', 2300 * r, 1.5, 0.42, 0.024, v.out, v.e.white);
+  burst(v, t + 0.14, 'bandpass', 2200 * r, 1.4, 0.52, 0.024, v.out, v.e.pink);
   sweep(v, t + 0.1, 0.55, [1300 * r, 3100 * r, 2100 * r], 1.3, 0.24, v.out, v.e.pink);
   [81, 85, 88, 93].forEach((m, i) => bell(v, t + 0.17 + i * 0.07, mtof(m) * r, 0.16 - i * 0.022, 1.25, v.out, SOFT_BELL));
 };
@@ -324,61 +397,69 @@ const robber: Recipe = (v, t, r) => {
   if (!v.placed && !v.gentle) ramp(v.panner.pan, t, [[0, -0.4], [1.25, 0.4]]);
 };
 
-/** Robber's sly "heh-heh-heh" on a reedy low voice, kept warm and understated. */
+/** Robber's sly "heh-heh-heh" on a dual-formant reedy low voice with breathy chuckle onsets. */
 const robberLaugh: Recipe = (v, t, r) => {
-  const reed = (tn: number, f: number, dur: number, amp: number, dest: AudioNode = v.out) => {
+  const reed = (tn: number, f: number, dur: number, amp: number, dest: AudioNode = v.out, breath = false) => {
     const g = v.gain(0, dest);
-    const fmt = v.filter('bandpass', 460 * r, 1.5, g);
-    const lp = v.filter('lowpass', 1300 * r, 0.7, g);
+    const fmt = v.filter('bandpass', 460 * r, 1.6, g);
+    const fmt2 = v.filter('bandpass', 1120 * r, 2.2, v.gain(0.45, g));
+    const lp = v.filter('lowpass', 1350 * r, 0.7, g);
     for (const det of [-7, 7]) {
-      const o = v.osc('sawtooth', f, tn, tn + dur + 0.2, fmt);
+      const o = v.osc('sawtooth', f, tn, tn + dur + 0.22, fmt);
+      o.connect(fmt2);
       o.connect(lp);
       o.detune.value = det;
-      glide(o.frequency, tn, [[0, f * 1.04], [0.04, f], [dur, f * 0.94]]);
+      glide(o.frequency, tn, [[0, f * 1.05], [0.04, f], [dur, f * 0.93]]);
     }
-    ramp(g.gain, tn, [[0, 0], [0.025, amp], [dur * 0.6, amp * 0.6]]);
-    expDecay(g.gain, tn + dur * 0.6, amp * 0.6, dur * 0.4 + 0.12);
+    if (breath) burst(v, tn, 'bandpass', 1150 * r, 1.3, amp * 0.65, 0.035, dest, v.e.pink);
+    ramp(g.gain, tn, [[0, 0], [0.022, amp], [dur * 0.6, amp * 0.58]]);
+    expDecay(g.gain, tn + dur * 0.6, amp * 0.58, dur * 0.4 + 0.13);
   };
-  [123.5, 116.5, 110].forEach((f, i) => reed(t + i * 0.17, f * r, 0.11, 0.36 - i * 0.03));
+  [123.5, 116.5, 110].forEach((f, i) => reed(t + i * 0.17, f * r, 0.11, 0.34 - i * 0.03, v.out, true));
   const tl = t + 0.55;
   const trem = v.gain(1);
-  v.osc('sine', 5.5, tl, tl + 0.85, v.gain(0.28, trem.gain));
-  reed(tl, 82.4 * r, 0.55, 0.4, trem);
-  reed(tl + 0.02, 116.5 * r, 0.5, 0.15, trem);
+  v.osc('sine', 5.5, tl, tl + 0.88, v.gain(0.28, trem.gain));
+  reed(tl, 82.4 * r, 0.55, 0.38, trem);
+  reed(tl + 0.02, 116.5 * r, 0.5, 0.14, trem);
   thump(v, tl, 72 * r, 44 * r, 0.36, 0.55);
   burst(v, tl, 'lowpass', 160, 0.7, 0.48, 0.65, v.out, v.e.brown);
 };
 
-/** Steal: soft sly double-pluck with a brief muted cloth brush (no harsh high swish). */
+/** Steal: soft sly double-pluck with crisp lute attack, slight pitch bend and muted cloth brush. */
 const steal: Recipe = (v, t, r) => {
   const p = r * rnd(0.96, 1.04);
-  sweep(v, t, 0.16, [850 * p, 2100 * p, 1050 * p], 1.3, 0.62, v.out, v.e.pink);
+  sweep(v, t, 0.16, [850 * p, 2000 * p, 1020 * p], 1.3, 0.58, v.out, v.e.pink);
   if (!v.placed && !v.gentle) ramp(v.panner.pan, t, [[0, -0.45], [0.2, 0.45]]);
   for (const [dt, m] of [[0.02, 62], [0.12, 57]] as const) {
+    const f = mtof(m) * p;
     const g = v.gain(0);
-    v.osc('triangle', mtof(m) * p, t + dt, t + dt + 0.13, v.filter('lowpass', 1350, 0.7, g));
-    perc(g.gain, t + dt, 0.58, 0.003, 0.095);
+    const o = v.osc('triangle', f, t + dt, t + dt + 0.14, v.filter('lowpass', 1420, 0.7, g));
+    glide(o.frequency, t + dt, [[0, f * 1.03], [0.035, f], [0.11, f * 0.97]]);
+    perc(g.gain, t + dt, 0.56, 0.0025, 0.095);
+    knock(v, t + dt, 0.38, [920 * p, 1780 * p], 5.5, v.gain(0.85), 0.004);
   }
 };
 
-/** Coins: warm metallic clinks with inharmonic partials, scattered in time and stereo. */
+/** Coins: warm counter settle thud followed by scattered metallic clinks in stereo. */
 const trade: Recipe = (v, t, r) => {
+  thump(v, t, 152 * r, 92 * r, 0.28, 0.055);
   const n = 4 + Math.floor(Math.random() * 2);
-  let tc = t;
+  let tc = t + 0.014;
   for (let i = 0; i < n; i++) {
     const p = v.pan(rnd(-0.4, 0.4));
-    const f = rnd(1650, 2350) * r;
+    const f = rnd(1480, 2180) * r;
     const amp = (i === 0 ? 0.19 : rnd(0.09, 0.16)) * (1 - i * 0.08);
     bell(v, tc, f, amp, rnd(0.18, 0.3), p, COIN);
-    burst(v, tc, 'bandpass', 3400, 1.5, amp * 0.85, 0.008, p, v.e.pink);
-    tc += rnd(0.04, 0.1);
+    burst(v, tc, 'bandpass', 3200, 1.5, amp * 0.85, 0.008, p, v.e.pink);
+    tc += rnd(0.04, 0.095);
   }
 };
 
-/** Offer: one soft hotel-bell ding with a gentle sub-hum. */
+/** Offer: inviting shopkeeper brass handbell double-tap (distinct from yourTurn's rising fourth). */
 const offer: Recipe = (v, t, r) => {
-  bell(v, t, 880 * r, 0.24, 1.5, v.out, SOFT_BELL);
-  bell(v, t + 0.004, 1318.5 * r, 0.045, 0.9, v.out, SOFT_BELL);
+  bell(v, t, mtof(83) * r, 0.16, 0.24, v.out, SOFT_BELL);
+  bell(v, t + 0.095, mtof(83) * r, 0.22, 1.35, v.out, SOFT_BELL);
+  bell(v, t + 0.1, mtof(90) * r, 0.055, 0.9, v.out, SOFT_BELL);
 };
 
 /** Award: pickup note into a blooming brass D-major chord with a warm cymbal swell and sparkle. */
@@ -443,9 +524,10 @@ const error: Recipe = (v, t, r) => {
   const lp = v.filter('lowpass', 700 * r, 0.8);
   for (const [dt, f] of [[0, 233], [0.13, 185]] as const) {
     const g = v.gain(0, lp);
-    v.osc('triangle', f * r, t + dt, t + dt + 0.2, g);
-    v.osc('sine', f * r * 0.5, t + dt, t + dt + 0.2, g);
-    ramp(g.gain, t + dt, [[0, 0], [0.01, 0.55], [0.07, 0.38], [0.14, 0]]);
+    v.osc('triangle', f * r, t + dt, t + dt + 0.22, g);
+    v.osc('sine', f * r * 0.5, t + dt, t + dt + 0.22, g);
+    ramp(g.gain, t + dt, [[0, 0], [0.01, 0.55], [0.065, 0.38]]);
+    expDecay(g.gain, t + dt + 0.065, 0.38, 0.1);
   }
   thump(v, t, 120 * r, 75 * r, 0.38, 0.08);
 };
@@ -497,10 +579,10 @@ const plop: Recipe = (v, t, r) => {
   burst(v, t + 0.01, 'lowpass', 950 * p, 0.9, 0.52, 0.12, v.out, v.e.pink);
 };
 
-/** Warm gentle two-note bell for online hail, upgrades, counters and calm clock nudges. */
+/** Warm gentle fifth-interval chime for online hail, upgrades, counters and calm clock nudges. */
 const bellCue: Recipe = (v, t, r) => {
-  bell(v, t, mtof(81) * r, 0.22, 0.95, v.out, SOFT_BELL);
-  bell(v, t + 0.11, mtof(88) * r, 0.18, 1.2, v.out, SOFT_BELL);
+  bell(v, t, mtof(78) * r, 0.2, 0.9, v.out, SOFT_BELL);
+  bell(v, t + 0.1, mtof(85) * r, 0.17, 1.15, v.out, SOFT_BELL);
 };
 
 /** Generic production: warm ascending pentatonic glints over a soft pink breath. */
@@ -513,78 +595,236 @@ const produce: Recipe = (v, t, r) => {
   expDecay(g.gain, t + 0.18, 0.085, 0.62);
 };
 
-/** Forest: stick-slip wood creak, leaf rustle, and a little bird. */
+/** Forest: crisp axe wood-chop, stick-slip timber creak, soft mossy fall, leaf rustle and warbler. */
 const produceForest: Recipe = (v, t, r) => {
+  // 1–2 crisp warm axe chops biting into green wood.
+  const chops = Math.random() < 0.55 ? 2 : 1;
+  let tc = t;
+  for (let i = 0; i < chops; i++) {
+    thump(v, tc, 210 * r, 118 * r, 0.45 - i * 0.08, 0.055);
+    knock(v, tc, 0.72 - i * 0.12, [460 * r, 920 * r, 1540 * r], 6.5, v.gain(0.9), 0.007);
+    tc += rnd(0.11, 0.15);
+  }
+  const tCreak = tc - 0.02;
   const cg = v.gain(0);
-  const saw = v.osc('sawtooth', 30, t, t + 0.7, null);
-  saw.connect(v.filter('bandpass', 720 * r, 10, cg));
-  saw.connect(v.filter('bandpass', 1320 * r, 9, v.gain(0.75, cg)));
-  ramp(saw.frequency, t, [[0, 26], [0.15, 38], [0.3, 33], [0.5, 46], [0.65, 40]]);
-  ramp(cg.gain, t, [[0, 0], [0.08, 0.98], [0.5, 0.82], [0.68, 0]]);
-  crackles(v, t + 0.15, 0.6, 20, 0.52, v.filter('bandpass', 3000, 0.9), 0.003, 0.012);
-  chirp(v, t + 0.38, 3, 0.125, v.pan(rnd(-0.4, 0.4)));
+  const saw = v.osc('sawtooth', 28, tCreak, tCreak + 0.62, null);
+  saw.connect(v.filter('bandpass', 690 * r, 10, cg));
+  saw.connect(v.filter('bandpass', 1280 * r, 9, v.gain(0.72, cg)));
+  ramp(saw.frequency, tCreak, [[0, 25], [0.14, 36], [0.28, 32], [0.46, 44], [0.58, 38]]);
+  ramp(cg.gain, tCreak, [[0, 0], [0.07, 0.82], [0.42, 0.64]]);
+  expDecay(cg.gain, tCreak + 0.42, 0.64, 0.18);
+  // Soft mossy fall thud + rustling canopy + coastal warbler.
+  thump(v, tCreak + 0.36, 98 * r, 50 * r, 0.32, 0.14);
+  crackles(v, tCreak + 0.14, 0.58, 18, 0.46, v.filter('bandpass', 2850, 0.9), 0.003, 0.011);
+  chirp(v, tCreak + 0.36, 3, 0.12, v.pan(rnd(-0.4, 0.4)));
 };
 
-/** Fields: warm wind gust with a golden high shimmer. */
+/** Fields: warm breeze, swaying dry wheat rustle, gentle windmill sail passes and golden D-major glow. */
 const produceFields: Recipe = (v, t, r) => {
   const p = v.pan(0);
-  sweep(v, t, 1.1, [420 * r, 1200 * r, 540 * r], 1.1, 0.85, p, v.e.pink);
-  if (!v.gentle) ramp(p.pan, t, [[0, -0.35], [1.1, 0.35]]);
-  const glow = v.gain(0);
-  for (const m of [74, 81]) v.osc('sine', mtof(m) * r, t, t + 1.3, glow);
-  ramp(glow.gain, t, [[0, 0], [0.4, 0.035], [1.25, 0]]);
-  for (let i = 0; i < 6; i++) bell(v, t + rnd(0.2, 0.85), mtof(pick(PENTA.slice(3, 8))) * r, rnd(0.024, 0.042), 0.6, v.out, SOFT_BELL);
+  sweep(v, t, 1.08, [400 * r, 1140 * r, 500 * r], 1.1, 0.76, p, v.e.pink);
+  if (!v.gentle) ramp(p.pan, t, [[0, -0.34], [1.08, 0.34]]);
+  // Two soft rhythmic windmill sail air-passes and dry wheat rustle.
+  sweep(v, t + 0.16, 0.24, [300 * r, 620 * r, 340 * r], 1.4, 0.32, v.out, v.e.pink);
+  sweep(v, t + 0.56, 0.24, [310 * r, 640 * r, 350 * r], 1.4, 0.26, v.out, v.e.pink);
+  crackles(v, t + 0.12, 0.75, 14, 0.24, v.filter('bandpass', 3100, 1.0), 0.002, 0.007);
+  // Warm D-major harvest chord bloom (D5 / F#5 / A5) with smooth exponential fade.
+  const glow = v.gain(0, v.filter('lowpass', 2200, 0.7));
+  for (const [m, det] of [[74, -3], [78, 2], [81, 4]] as const) {
+    const o = v.osc('triangle', mtof(m) * r, t, t + 1.38, glow);
+    o.detune.value = det;
+  }
+  ramp(glow.gain, t, [[0, 0], [0.38, 0.032]]);
+  expDecay(glow.gain, t + 0.38, 0.032, 0.92);
+  for (let i = 0; i < 5; i++) bell(v, t + rnd(0.2, 0.82), mtof(pick(PENTA.slice(3, 8))) * r, rnd(0.022, 0.038), 0.6, v.out, SOFT_BELL);
 };
 
-/** Pasture: a cute short lamb "baa" (saw through moving vowel formants with bleat vibrato). */
-const producePasture: Recipe = (v, t, r) => {
-  const f0 = rnd(390, 470) * r;
-  const dur = rnd(0.38, 0.46);
-  const trem = v.gain(1, v.filter('lowpass', 3000, 0.7));
+/**
+ * One expressive vocal-tract sheep bleat ("m-b-ææ"): dual glottal-tilted saws plus breathy
+ * aspiration through moving F1/F2/F3 vowel formants and a closed-mouth nasal resonance, with a
+ * bilabial consonant onset, expressive scoop-up/sigh-down pitch contour, and delayed organic tremor.
+ */
+function sheepCall(v: Voice, t: number, r: number, lamb: boolean, amp: number, dest: AudioNode, dark = false) {
+  const f0 = (lamb ? rnd(285, 355) : rnd(168, 218)) * r;
+  const dur = lamb ? rnd(0.32, 0.44) : rnd(0.46, 0.62);
+  const fScale = lamb ? 1.26 : 1.0;
+  const masterLp = v.filter('lowpass', dark ? 2350 : lamb ? 3550 : 3050, 0.7, dest);
+  const trem = v.gain(1, masterLp);
   const g = v.gain(0, trem);
-  const f1 = v.filter('bandpass', 380, 5, g);
-  const f2 = v.filter('bandpass', 1150, 6, v.gain(0.6, g));
-  const f3 = v.filter('bandpass', 2500, 7, v.gain(0.22, g));
-  const src = v.osc('sawtooth', f0, t, t + dur + 0.1, f1);
-  src.connect(f2);
-  src.connect(f3);
-  glide(src.frequency, t, [[0, f0 * 0.9], [0.06, f0], [dur, f0 * 0.93]]);
-  glide(f1.frequency, t, [[0, 380], [0.07, 820], [dur, 760]]);
-  glide(f2.frequency, t, [[0, 1000], [0.07, 1250], [dur, 1180]]);
-  const lfo = v.osc('sine', rnd(7, 8.5), t, t + dur + 0.1, null);
-  lfo.connect(v.gain(f0 * 0.035, src.frequency));
-  lfo.connect(v.gain(0.3, trem.gain));
-  ramp(g.gain, t, [[0, 0], [0.035, 0.85], [dur - 0.1, 0.72], [dur, 0]]);
+
+  // Parallel vocal-tract formants: closed-mouth nasal hum (Fn) + moving "æ" vowel (F1, F2, F3).
+  const fn = v.filter('bandpass', 310 * fScale, 4.5, v.gain(0.42, g));
+  const f1 = v.filter('bandpass', 320 * fScale, 5.2, v.gain(1.0, g));
+  const f2 = v.filter('bandpass', 1150 * fScale, 6.2, v.gain(0.66, g));
+  const f3 = v.filter('bandpass', 2350 * fScale, 7.2, v.gain(0.24, g));
+
+  // Dual lightly detuned saws tilted through a glottal lowpass so harmonics fall off like vocal folds.
+  const glottal = v.filter('lowpass', Math.min(2600, f0 * 5.2), 0.65, null);
+  glottal.connect(fn);
+  glottal.connect(f1);
+  glottal.connect(f2);
+  glottal.connect(f3);
+
+  const lfoRate = lamb ? rnd(14.0, 16.5) : rnd(11.5, 13.5);
+  const lfo = v.osc('sine', lfoRate, t, t + dur + 0.16, null);
+  // Subtle natural slowdown of bleat tremor as the breath spends itself.
+  glide(lfo.frequency, t, [[0, lfoRate], [dur, lfoRate * 0.88]]);
+  const pitchVib = v.gain(0, null);
+  const ampVib = v.gain(0, trem.gain);
+  lfo.connect(pitchVib);
+  lfo.connect(ampVib);
+  // Organic delayed onset of bleat quiver (clean consonant attack, then quiver blooms in).
+  ramp(pitchVib.gain, t, [[0, 0], [0.04, 0], [0.14, f0 * 0.034], [dur, f0 * 0.028]]);
+  ramp(ampVib.gain, t, [[0, 0], [0.04, 0], [0.14, 0.26], [dur, 0.2]]);
+
+  for (const det of [-3, 3.5]) {
+    const o = v.osc('sawtooth', f0 * 0.88, t, t + dur + 0.16, glottal);
+    o.detune.value = det;
+    pitchVib.connect(o.frequency);
+    glide(o.frequency, t, [
+      [0, f0 * 0.88],
+      [0.035, f0 * 0.94],
+      [0.11, f0 * 1.04],
+      [dur * 0.62, f0 * 0.98],
+      [dur, f0 * 0.84],
+    ]);
+  }
+
+  // Breathy pink-noise aspiration riding inside the vocal tract for warmth and realism.
+  const asp = v.gain(0.11, null);
+  v.noise(t, t + dur + 0.12, v.filter('bandpass', 1550 * fScale, 0.9, asp), v.e.pink);
+  asp.connect(f1);
+  asp.connect(f2);
+
+  // Bilabial/nasal consonant articulation ("m-b-ææ"): 32 ms closed nasal hum, then lips snap open.
+  const openAt = 0.032;
+  glide(f1.frequency, t, [[0, 320 * fScale], [openAt, 340 * fScale], [openAt + 0.042, 780 * fScale], [dur * 0.72, 680 * fScale], [dur, 560 * fScale]]);
+  glide(f2.frequency, t, [[0, 1150 * fScale], [openAt, 1180 * fScale], [openAt + 0.045, 1820 * fScale], [dur * 0.72, 1650 * fScale], [dur, 1480 * fScale]]);
+  glide(f3.frequency, t, [[0, 2350 * fScale], [openAt + 0.05, 2800 * fScale], [dur, 2480 * fScale]]);
+  // Soft bilabial lip-open plosive right at the "b" release.
+  burst(v, t + openAt, 'bandpass', 650 * fScale, 1.4, amp * 0.24, 0.014, masterLp, v.e.pink);
+
+  // Envelope: soft nasal rise, open vowel body, smooth exponential breath release.
+  ramp(g.gain, t, [[0, 0], [openAt * 0.8, amp * 0.34], [openAt + 0.03, amp], [dur * 0.74, amp * 0.76]]);
+  expDecay(g.gain, t + dur * 0.74, amp * 0.76, dur * 0.28 + 0.08);
+}
+
+/** Pasture: expressive coastal sheep bleat (ewe or lamb) with occasional distant flock answer. */
+const producePasture: Recipe = (v, t, r) => {
+  const isLamb = Math.random() < 0.35;
+  sheepCall(v, t, r, isLamb, 0.78, v.out, false);
+  // 30% chance an opposite flockmate answers softly from nearby across the meadow.
+  if (!v.gentle && Math.random() < 0.3) {
+    const answerPan = v.pan((Math.random() < 0.5 ? -1 : 1) * rnd(0.22, 0.38));
+    sheepCall(v, t + rnd(0.26, 0.38), r * rnd(0.95, 1.05), !isLamb, 0.32, answerPan, true);
+  }
 };
 
-/** Hills: kiln fire glow with warm crackles and pops. */
+/** Hills: dry terracotta brick clacks over a warm kiln draft with crackles. */
 const produceHills: Recipe = (v, t, r) => {
   const g = v.gain(0);
-  const lp = v.filter('lowpass', 300, 0.9, g);
+  const lp = v.filter('lowpass', 280, 0.85, g);
   v.noise(t, t + 1.15, lp, v.e.brown);
-  glide(lp.frequency, t, [[0, 260 * r], [0.3, 1300 * r], [1.1, 400 * r]]);
-  ramp(g.gain, t, [[0, 0], [0.28, 0.82], [1.1, 0]]);
-  sweep(v, t, 1.0, [600 * r, 1050 * r, 680 * r], 0.7, 0.38, v.out, v.e.pink);
-  const cr = v.gain(0.85, null);
-  cr.connect(v.filter('bandpass', 2200, 0.85));
-  cr.connect(v.filter('bandpass', 1100, 2.5, v.gain(0.8)));
-  crackles(v, t + 0.08, 0.95, 22, 0.75, cr);
+  glide(lp.frequency, t, [[0, 240 * r], [0.28, 1120 * r], [1.05, 360 * r]]);
+  ramp(g.gain, t, [[0, 0], [0.26, 0.68]]);
+  expDecay(g.gain, t + 0.26, 0.68, 0.84);
+  sweep(v, t, 0.96, [580 * r, 980 * r, 620 * r], 0.7, 0.34, v.out, v.e.pink);
+  // 2–3 dry terracotta brick clacks for tactile craft character alongside the kiln warmth.
+  const clacks = Math.random() < 0.5 ? 3 : 2;
+  let tk = t + 0.08;
+  for (let i = 0; i < clacks; i++) {
+    knock(v, tk, 0.46 - i * 0.06, [740 * r, 1460 * r, 2320 * r], 8, v.gain(0.88, v.pan(rnd(-0.22, 0.22))), 0.006);
+    tk += rnd(0.16, 0.24);
+  }
+  const cr = v.gain(0.8, null);
+  cr.connect(v.filter('bandpass', 2150, 0.85));
+  cr.connect(v.filter('bandpass', 1080, 2.5, v.gain(0.75)));
+  crackles(v, t + 0.08, 0.9, 20, 0.68, cr);
 };
 
-/** Mountains: pickaxe clinks on rock, pebbles, and a low rumble. */
+/** Mountains: humanised pickaxe clinks with rock-chip bite, falling pebbles and quiet mine-cart trundle. */
 const produceMountains: Recipe = (v, t, r) => {
   const rg = v.gain(0);
-  v.noise(t, t + 1.25, v.filter('lowpass', 160, 0.8, rg), v.e.brown);
-  ramp(rg.gain, t, [[0, 0], [0.2, 0.88], [1.2, 0]]);
-  thump(v, t, 55 * r, 42 * r, 0.28, 0.8);
-  burst(v, t, 'lowpass', 320, 0.7, 0.52, 0.6, v.out, v.e.brown);
-  for (const [dt, amp] of [[0.05, 0.11], [0.36, 0.085], [0.62, 0.06]] as const) {
-    const tc = t + dt;
-    bell(v, tc, rnd(1750, 2100) * r, amp, 0.22, v.out, STEEL);
-    burst(v, tc, 'bandpass', 3200, 1.2, amp * 1.4, 0.01, v.out, v.e.pink);
-    burst(v, tc, 'bandpass', 1200 * r, 1, amp * 1.6, 0.05, v.out, v.e.pink);
+  v.noise(t, t + 1.25, v.filter('lowpass', 155, 0.8, rg), v.e.brown);
+  ramp(rg.gain, t, [[0, 0], [0.18, 0.78]]);
+  expDecay(rg.gain, t + 0.18, 0.78, 1.02);
+  thump(v, t, 56 * r, 42 * r, 0.26, 0.75);
+  burst(v, t, 'lowpass', 300, 0.7, 0.46, 0.55, v.out, v.e.brown);
+  let tp = t + rnd(0.03, 0.06);
+  for (let i = 0; i < 3; i++) {
+    const amp = 0.11 - i * 0.022;
+    const pan = v.pan(rnd(-0.24, 0.24));
+    bell(v, tp, rnd(1720, 2080) * r, amp, 0.22, pan, STEEL);
+    knock(v, tp, amp * 3.2, [1280 * r, 2450 * r], 6, v.gain(0.85, pan), 0.005);
+    burst(v, tp, 'bandpass', 3100, 1.2, amp * 1.3, 0.01, pan, v.e.pink);
+    tp += rnd(0.25, 0.34);
   }
-  for (let i = 0; i < 5; i++) knock(v, t + rnd(0.15, 0.95), rnd(0.15, 0.28), [rnd(1900, 3200) * r], 7.5, v.gain(0.85, v.pan(rnd(-0.5, 0.5))));
+  for (let i = 0; i < 5; i++) knock(v, t + rnd(0.15, 0.95), rnd(0.15, 0.28), [rnd(1850, 3100) * r], 7.5, v.gain(0.85, v.pan(rnd(-0.5, 0.5))));
+};
+
+/** Bounty field: shallow panning-sluice water rush, gravel swish and three warm gold chimes. */
+const produceBounty: Recipe = (v, t, r) => {
+  sweep(v, t, 0.56, [740 * r, 1720 * r, 860 * r], 0.95, 0.62, v.out, v.e.pink);
+  crackles(v, t + 0.05, 0.44, 14, 0.34, v.filter('bandpass', 2400 * r, 1.1), 0.002, 0.007);
+  [86, 90, 93].forEach((m, i) => {
+    const pan = v.pan((i - 1) * 0.28);
+    bell(v, t + 0.12 + i * rnd(0.065, 0.085), mtof(m) * r, 0.15 - i * 0.02, 0.72, pan, COIN);
+    bell(v, t + 0.12 + i * 0.075, mtof(m - 12) * r, 0.08, 0.9, pan, SOFT_BELL);
+  });
+};
+
+/** Oil well: slow timber beam creak, viscous rising oil glugs and a hollow barrel settle thump. */
+const produceOil: Recipe = (v, t, r) => {
+  const p = r * rnd(0.96, 1.04);
+  creakAt(v, t, 0.38, [8, 13, 10], [280 * p, 560 * p], 0.78);
+  for (let i = 0; i < 3; i++) {
+    const tg = t + 0.14 + i * rnd(0.11, 0.15);
+    const f = rnd(108, 138) * p;
+    const g = v.gain(0, v.filter('lowpass', 540 * p, 0.9));
+    const o = v.osc('sine', f, tg, tg + 0.14, g);
+    glide(o.frequency, tg, [[0, f], [0.055, f * rnd(1.8, 2.05)], [0.11, f * 1.45]]);
+    perc(g.gain, tg, 0.44 - i * 0.05, 0.006, 0.095);
+  }
+  thump(v, t + 0.48, 112 * p, 64 * p, 0.56, 0.16);
+  knock(v, t + 0.48, 0.52, [340 * p, 680 * p], 5.5, v.gain(0.88), 0.009);
+};
+
+/** Distant whale spout: valve pop, misty exhale column and occasional faint sub-surface whale sigh. */
+const whaleBlow: Recipe = (v, t, r) => {
+  const p = r * rnd(0.94, 1.06);
+  thump(v, t, 168 * p, 102 * p, 0.36, 0.065);
+  const g = v.gain(0);
+  const bp = v.filter('bandpass', 420 * p, 0.85, g);
+  v.noise(t + 0.025, t + 1.08, bp, v.e.pink);
+  glide(bp.frequency, t + 0.025, [[0, 420 * p], [0.22, 980 * p], [0.95, 500 * p]]);
+  ramp(g.gain, t + 0.025, [[0, 0], [0.14, 0.66]]);
+  expDecay(g.gain, t + 0.165, 0.66, 0.82);
+  const bg = v.gain(0);
+  v.noise(t + 0.025, t + 1.0, v.filter('lowpass', 760 * p, 0.7, bg), v.e.brown);
+  ramp(bg.gain, t + 0.025, [[0, 0], [0.16, 0.48]]);
+  expDecay(bg.gain, t + 0.185, 0.48, 0.75);
+  if (Math.random() < 0.35) {
+    const sg = v.gain(0, v.filter('lowpass', 250, 0.7));
+    const o1 = v.osc('sine', 92 * p, t + 0.2, t + 1.65, sg);
+    const o2 = v.osc('sine', 184 * p, t + 0.2, t + 1.65, v.gain(0.28, sg));
+    glide(o1.frequency, t + 0.2, [[0, 92 * p], [1.35, 71 * p]]);
+    glide(o2.frequency, t + 0.2, [[0, 184 * p], [1.35, 142 * p]]);
+    ramp(sg.gain, t + 0.2, [[0, 0], [0.35, 0.16]]);
+    expDecay(sg.gain, t + 0.55, 0.16, 1.0);
+  }
+};
+
+/** Distant whale tail-fluke slap: heavy low bay thump and broad lazy surface splash. */
+const whaleSlap: Recipe = (v, t, r) => {
+  const p = r * rnd(0.94, 1.06);
+  thump(v, t, 84 * p, 35 * p, 0.72, 0.26);
+  const g = v.gain(0);
+  const lp = v.filter('lowpass', 920 * p, 0.7, g);
+  v.noise(t, t + 0.92, lp, v.e.pink);
+  glide(lp.frequency, t, [[0, 960 * p], [0.75, 320 * p]]);
+  ramp(g.gain, t, [[0, 0], [0.025, 0.64]]);
+  expDecay(g.gain, t + 0.025, 0.64, 0.8);
+  burst(v, t, 'lowpass', 360 * p, 0.7, 0.68, 0.42, v.out, v.e.brown);
 };
 
 /** Splash: water break, soft spray, then a few bubbly droplets. */
@@ -622,6 +862,8 @@ const thunder: Recipe = (v, t, r) => {
     }
     burst(v, t, 'lowpass', 2100, 0.7, 0.62 * near, 0.38, pan, v.e.pink);
     thump(v, t + 0.02, 82, 34, 0.72 * near, 1.3, pan);
+    // Faint steam hiss when a near bolt hits the sea.
+    if (near > 0.6) sweep(v, t + 0.08, 0.65, [2200, 1650, 980], 1.1, 0.16 * (near - 0.5), pan, v.e.pink);
   }
   const dur = 3.2 + (1 - near) * 2.2 + rnd(0, 1.2);
   const onset = near > 0.4 ? 0.06 : rnd(0.2, 0.5);
@@ -682,19 +924,21 @@ function drum(v: Voice, t: number, f: number, amp: number, decay = 0.4, dest: Au
 /** Stick-slip friction (a rope on a cleat, an axle, a hull's timbers): a slow buzz through narrow wooden resonances. */
 function creakAt(v: Voice, t: number, dur: number, rates: readonly number[], freqs: readonly number[], amp: number, dest: AudioNode = v.out) {
   const g = v.gain(0, dest);
-  const saw = v.osc('sawtooth', rates[0], t, t + dur + 0.05, null);
+  const saw = v.osc('sawtooth', rates[0], t, t + dur + 0.06, null);
   freqs.forEach((f, i) => saw.connect(v.filter('bandpass', f, 12 - i * 3, v.gain(1 / (1 + i * 0.6), g))));
   ramp(saw.frequency, t, rates.map((r, i) => [(dur * i) / Math.max(1, rates.length - 1), r] as const));
-  ramp(g.gain, t, [[0, 0], [dur * 0.15, amp], [dur * 0.7, amp * 0.8], [dur, 0]]);
+  ramp(g.gain, t, [[0, 0], [dur * 0.15, amp], [dur * 0.68, amp * 0.78]]);
+  expDecay(g.gain, t + dur * 0.68, amp * 0.78, dur * 0.32 + 0.03);
 }
 
 /** Water drawing up and falling back on a shore: a lowpassed swell that opens as it rises. */
 function lap(v: Voice, t: number, dur: number, amp: number, top = 1100, dest: AudioNode = v.out) {
   const g = v.gain(0, dest);
   const lp = v.filter('lowpass', 300, 0.7, g);
-  v.noise(t, t + dur + 0.05, lp, v.e.pink);
+  v.noise(t, t + dur + 0.06, lp, v.e.pink);
   glide(lp.frequency, t, [[0, 260], [dur * 0.4, top], [dur, 340]]);
-  ramp(g.gain, t, [[0, 0], [dur * 0.35, amp], [dur, 0]]);
+  ramp(g.gain, t, [[0, 0], [dur * 0.35, amp]]);
+  expDecay(g.gain, t + dur * 0.35, amp, dur * 0.65 + 0.02);
 }
 
 /**
@@ -717,10 +961,12 @@ const horn: Recipe = (v, t, r) => {
       glide(o.frequency, t0, [[0, f * 0.93], [0.13, f], [dur * 0.85, f * 0.995], [dur + 0.3, f * 0.92]]);
     }
     glide(lp.frequency, t0, [[0, f * 1.4], [0.2, f * 4.2], [dur * 0.8, f * 3.4], [dur + 0.3, f * 1.3]]);
-    ramp(g.gain, t0, [[0, 0], [0.16, amp], [dur * 0.75, amp * 0.85], [dur + 0.3, 0]]);
+    ramp(g.gain, t0, [[0, 0], [0.16, amp], [dur * 0.75, amp * 0.85]]);
+    expDecay(g.gain, t0 + dur * 0.75, amp * 0.85, dur * 0.25 + 0.32);
     const bg = v.gain(0);
-    v.noise(t0, t0 + dur + 0.3, v.filter('bandpass', f * 7, 1.4, bg), v.e.pink);
-    ramp(bg.gain, t0, [[0, 0], [0.05, amp * 0.9], [0.25, amp * 0.25], [dur + 0.25, 0]]);
+    v.noise(t0, t0 + dur + 0.32, v.filter('bandpass', f * 7, 1.4, bg), v.e.pink);
+    ramp(bg.gain, t0, [[0, 0], [0.05, amp * 0.9], [0.25, amp * 0.25]]);
+    expDecay(bg.gain, t0 + 0.25, amp * 0.25, dur + 0.04);
   };
   blast(t, 110 * r, 0.3, 0.16);
   blast(t + 0.46, 146.83 * r, 1.0, 0.19);
@@ -756,8 +1002,9 @@ const warDrum: Recipe = (v, t, r) => {
   drum(v, t + 1.12, 52 * r, 0.78, 0.72);
   // (A low growl of the crowd behind the drums.)
   const g = v.gain(0);
-  v.noise(t + 0.5, t + 2, v.filter('bandpass', 260 * r, 1.6, g), v.e.brown);
-  ramp(g.gain, t + 0.5, [[0, 0], [0.62, 0.42], [1.4, 0]]);
+  v.noise(t + 0.5, t + 2.05, v.filter('bandpass', 260 * r, 1.6, g), v.e.brown);
+  ramp(g.gain, t + 0.5, [[0, 0], [0.62, 0.42]]);
+  expDecay(g.gain, t + 1.12, 0.42, 0.85);
 };
 
 /**
@@ -788,21 +1035,24 @@ const fanfare: Recipe = (v, t, r) => {
   trumpet(th, 86, 0.55, 0.15, 0.35);
   trumpet(th + 0.01, 81, 0.53, 0.075, 0.35);
   const sn = v.gain(0);
-  v.noise(th - 0.08, th + 0.5, v.filter('bandpass', 3400, 0.9, sn), v.e.pink);
-  ramp(sn.gain, th - 0.08, [[0, 0], [0.08, 0.09], [0.5, 0]]);
+  v.noise(th - 0.08, th + 0.55, v.filter('bandpass', 3400, 0.9, sn), v.e.pink);
+  ramp(sn.gain, th - 0.08, [[0, 0], [0.08, 0.09]]);
+  expDecay(sn.gain, th, 0.09, 0.45);
   bell(v, th + 0.18, mtof(93) * r, 0.052, 1.0, v.out, SOFT_BELL);
 };
 
-/** A hull slides off the slipway: a deep wooden thud, the sea taking it, spray and a few bubbles. */
+/** A hull slides off the slipway: wooden slide brush, deep hull thud, sea taking it, spray and bubbles. */
 const launch: Recipe = (v, t, r) => {
   const p = r * rnd(0.96, 1.04);
   const gScale = rnd(0.92, 1.0);
-  thump(v, t, 95 * p, 48 * p, 0.62 * gScale, 0.28);
-  knock(v, t, 0.72 * gScale, [260 * p, 520 * p, 830 * p], 6.5, v.gain(0.95), 0.01);
-  lap(v, t + 0.08, 0.85, 0.65 * gScale, 1200 * p);
-  sweep(v, t + 0.1, 0.45, [2600 * p, 1600 * p, 800 * p], 0.9, 0.25 * gScale, v.out, v.e.pink);
+  sweep(v, t, 0.14, [380 * p, 920 * p, 520 * p], 1.2, 0.36 * gScale, v.out, v.e.pink);
+  const ts = t + 0.06;
+  thump(v, ts, 95 * p, 48 * p, 0.62 * gScale, 0.28);
+  knock(v, ts, 0.72 * gScale, [260 * p, 520 * p, 830 * p], 6.5, v.gain(0.95), 0.01);
+  lap(v, ts + 0.08, 0.85, 0.65 * gScale, 1200 * p);
+  sweep(v, ts + 0.1, 0.45, [2600 * p, 1600 * p, 800 * p], 0.9, 0.25 * gScale, v.out, v.e.pink);
   for (let i = 0; i < 4; i++) {
-    const td = t + rnd(0.3, 0.75);
+    const td = ts + rnd(0.3, 0.75);
     const f = rnd(500, 1050) * p;
     const g = v.gain(0, v.pan(rnd(-0.35, 0.35)));
     const o = v.osc('sine', f, td, td + 0.06, g);
@@ -864,23 +1114,26 @@ const surge: Recipe = (v, t, r) => {
   sweep(v, t + 1.3, 0.9, [3000 * r, 2100 * r, 1300 * r], 0.8, 0.18, v.out, v.e.pink);
 };
 
-/** A foundry fired up: a hammer on the anvil twice, the second a lighter bounce, over the iron's ring. */
+/** A foundry fired up: a warm bellows breath, then two hammer strokes over the iron's ring. */
 const anvil: Recipe = (v, t, r) => {
   const p = r * rnd(0.97, 1.03);
+  sweep(v, t, 0.22, [380 * p, 940 * p, 460 * p], 0.9, 0.32, v.out, v.e.pink);
+  const th = t + 0.09;
   for (const [dt, a] of [[0, 0.21], [0.27, 0.11]] as const) {
     const f = rnd(1060, 1140) * p;
-    bell(v, t + dt, f, a, 0.85, v.out, ANVIL);
-    burst(v, t + dt, 'bandpass', 3400, 1.3, a * 1.1, 0.01, v.out, v.e.pink);
-    thump(v, t + dt, 210 * p, 145 * p, a * 1.9, 0.07);
+    bell(v, th + dt, f, a, 0.85, v.out, ANVIL);
+    burst(v, th + dt, 'bandpass', 3400, 1.3, a * 1.1, 0.01, v.out, v.e.pink);
+    thump(v, th + dt, 210 * p, 145 * p, a * 1.9, 0.07);
   }
-  bell(v, t, 2.05 * 1100 * p, 0.032, 1.3, v.out, SOFT_BELL);
+  bell(v, th, 2.05 * 1100 * p, 0.032, 1.3, v.out, SOFT_BELL);
 };
 
 /** A wagon train: wheels on a rough track (rumble, the spokes knocking, an axle's creak) and an ox's low. */
 const wagon: Recipe = (v, t, r) => {
   const rg = v.gain(0);
-  v.noise(t, t + 1.1, v.filter('lowpass', 220, 0.8, rg), v.e.brown);
-  ramp(rg.gain, t, [[0, 0], [0.15, 0.72], [0.85, 0.55], [1.1, 0]]);
+  v.noise(t, t + 1.15, v.filter('lowpass', 220, 0.8, rg), v.e.brown);
+  ramp(rg.gain, t, [[0, 0], [0.15, 0.72], [0.82, 0.55]]);
+  expDecay(rg.gain, t + 0.82, 0.55, 0.3);
   let tk = t + 0.03;
   for (let i = 0; i < 8; i++) {
     knock(v, tk, rnd(0.32, 0.55), [rnd(380, 460) * r, rnd(820, 980) * r], 7, v.gain(0.9, v.pan(rnd(-0.2, 0.2))), 0.006);
@@ -891,11 +1144,12 @@ const wagon: Recipe = (v, t, r) => {
   const to = t + 0.55;
   const f0 = rnd(92, 100) * r;
   const og = v.gain(0, v.filter('lowpass', 1500, 0.7));
-  const src = v.osc('sawtooth', f0, to, to + 0.95, null);
+  const src = v.osc('sawtooth', f0, to, to + 0.98, null);
   src.connect(v.filter('bandpass', 320, 4, og));
   src.connect(v.filter('bandpass', 720, 5, v.gain(0.5, og)));
   glide(src.frequency, to, [[0, f0 * 0.92], [0.12, f0], [0.6, f0 * 1.02], [0.9, f0 * 0.82]]);
-  ramp(og.gain, to, [[0, 0], [0.15, 0.5], [0.6, 0.45], [0.9, 0]]);
+  ramp(og.gain, to, [[0, 0], [0.15, 0.5], [0.6, 0.45]]);
+  expDecay(og.gain, to + 0.6, 0.45, 0.32);
 };
 
 /** A dressed stone set in place (a bridge's keystone, a wall's course): a heavy dull thunk, grit, a ring of the stone. */
@@ -961,6 +1215,9 @@ const chime: Recipe = (v, t, r) => {
 
 export const RECIPES = {
   dice,
+  diceThrow,
+  diceClick,
+  diceSplash,
   cardLand,
   card,
   devPlay,
@@ -989,6 +1246,10 @@ export const RECIPES = {
   producePasture,
   produceHills,
   produceMountains,
+  produceBounty,
+  produceOil,
+  whaleBlow,
+  whaleSlap,
   splash,
   whoosh,
   thunder,

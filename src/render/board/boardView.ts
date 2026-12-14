@@ -1023,7 +1023,7 @@ export class BoardView {
       });
   }
 
-  setBuilding(v: number, owner: PlayerId, kind: 'settlement' | 'city', animate = true, wet = false): Promise<void> {
+  setBuilding(v: number, owner: PlayerId, kind: 'settlement' | 'city', animate = true, wet = false, onLand?: () => void): Promise<void> {
     const prev = this.buildings.get(v);
     const pos = this.vertexPos(v);
     const fresh = this.ensureHeadland(v, kind, animate);
@@ -1053,24 +1053,28 @@ export class BoardView {
     this.joinsDirty = true;
     if (!animate) this.joinSnap = true;
     const claimed = this.harbours.claim(v, PLAYER_PALETTE[this.colors[owner]].ui, animate);
-    if (claimed && animate) this.sparkleBurst(claimed, 24, PLAYER_PALETTE[this.colors[owner]].light);
+    if (claimed && animate) {
+      this.sparkleBurst(claimed, 24, PLAYER_PALETTE[this.colors[owner]].light);
+      sfx.play('bell', { volume: 0.42, rate: 0.92, at: { x: claimed.x, z: claimed.z } });
+    }
     if (!animate) {
       obj.scale.setScalar(PIECE_SCALE);
       if (prev) this.removeObj(prev.obj);
+      onLand?.();
       return Promise.resolve();
     }
-    if (prev && kind === 'city') return this.animateUpgrade(prev.obj, rec, pos);
+    if (prev && kind === 'city') return this.animateUpgrade(prev.obj, rec, pos, onLand);
     if (downgrade) return this.animateDowngrade(prev.obj, rec, pos, wet);
     if (prev) this.removeObj(prev.obj);
     if (fresh) {
       // Land first, then the house drops onto it.
       obj.scale.setScalar(0.001);
-      return this.raiseHeadland(fresh, v).then(() => (this.cancelled ? undefined : this.animateDrop(rec, pos, 0.9)));
+      return this.raiseHeadland(fresh, v).then(() => (this.cancelled ? undefined : this.animateDrop(rec, pos, 0.9, onLand)));
     }
-    return this.animateDrop(rec, pos, 0.9);
+    return this.animateDrop(rec, pos, 0.9, onLand);
   }
 
-  setRoad(e: number, owner: PlayerId, animate = true): Promise<void> {
+  setRoad(e: number, owner: PlayerId, animate = true, onLand?: () => void): Promise<void> {
     const old = this.roads.get(e);
     if (old) this.removeObj(old.obj);
     const f = roadFrame(this.board, e);
@@ -1091,11 +1095,12 @@ export class BoardView {
     this.joinsDirty = true;
     if (!animate) {
       this.joinSnap = true;
+      onLand?.();
       return Promise.resolve();
     }
     // (Laid out from the seat's house or road it joins, not towards it.)
     const { a, b } = this.board.edges[e];
-    return this.animatePave(rec, !this.joins(owner, a, e) && this.joins(owner, b, e));
+    return this.animatePave(rec, !this.joins(owner, a, e) && this.joins(owner, b, e), onLand);
   }
 
   /** Whether a seat's house stands at corner v, or another of its roads ends there (not edge e). */
@@ -1174,7 +1179,7 @@ export class BoardView {
    * like a house, from its edge's first end (or from its second, `fromB`). (Drawn by writeRoads,
    * which reads userData.pave and userData.paveFromB.)
    */
-  private animatePave(rec: PieceRec, fromB = false): Promise<void> {
+  private animatePave(rec: PieceRec, fromB = false, onLand?: () => void): Promise<void> {
     const obj = rec.obj;
     rec.landed = false;
     obj.userData.pave = 0;
@@ -1184,22 +1189,34 @@ export class BoardView {
     obj.userData.paveFrom = fromB ? edge.b : edge.a;
     const side = fromB ? -1 : 1;
     let puffed = 0;
+    let sounded = false;
+    let taps = 0;
     return this.anim
       .tween({
         duration: 0.75,
         easing: ease.outCubic,
         update: (t) => {
           obj.userData.pave = t;
+          if (!sounded && t >= 0.06) {
+            sounded = true;
+            onLand?.();
+          }
           if (t - puffed < 0.12 || t > 0.97) return;
           puffed = t;
           obj.updateMatrix();
           const at = this.paveAt.set(side * (-ROAD_LENGTH / 2 + ROAD_LENGTH * t), 0.02, 0).applyMatrix4(obj.matrix);
           this.dustBurst(at, 3, 0.05);
+          // Two light cobblestone taps following the paving wavefront along the verge.
+          if (t > 0.25 && taps < 2) {
+            taps++;
+            sfx.play('hover', { volume: 0.34, rate: 0.94 + taps * 0.07, at: { x: at.x, z: at.z } });
+          }
         },
       })
       .promise.then(() => {
         obj.userData.pave = 1;
         if (this.cancelled) return;
+        if (!sounded) onLand?.();
         rec.landed = true;
         this.contactsDirty = true;
       });
@@ -1207,7 +1224,7 @@ export class BoardView {
 
   private paveAt = new THREE.Vector3();
 
-  private animateDrop(rec: PieceRec, pos: THREE.Vector3, height: number): Promise<void> {
+  private animateDrop(rec: PieceRec, pos: THREE.Vector3, height: number, onLand?: () => void): Promise<void> {
     const obj = rec.obj;
     const a = this.anim;
     const k = (obj.userData.baseScale as number) ?? 1;
@@ -1228,6 +1245,7 @@ export class BoardView {
         if (this.cancelled) return;
         rec.landed = true;
         this.contactsDirty = true;
+        onLand?.();
         this.dustBurst(pos, 14, 0.14);
         this.world.rig.addShake(0.008);
         return a.tween({
@@ -1246,7 +1264,7 @@ export class BoardView {
    * A settlement becoming a city: scaffolding goes up round the house as it comes down, the city
    * rises inside it, and the scaffold is struck once it stands (with a little dust).
    */
-  private animateUpgrade(old: THREE.Object3D, rec: PieceRec, pos: THREE.Vector3): Promise<void> {
+  private animateUpgrade(old: THREE.Object3D, rec: PieceRec, pos: THREE.Vector3, onLand?: () => void): Promise<void> {
     const a = this.anim;
     const city = rec.obj;
     city.scale.set(0.001, 0.001, 0.001);
@@ -1259,6 +1277,8 @@ export class BoardView {
     scaffold.rotation.y = city.rotation.y;
     scaffold.scale.set(PIECE_SCALE, 0.001, PIECE_SCALE);
     this.still.add(scaffold);
+    // Quiet wooden scaffold erection tap before the stone city rises.
+    sfx.play('step', { volume: 0.42, rate: 1.08, at: { x: pos.x, z: pos.z } });
     a.tween({ duration: 0.4, easing: ease.outCubic, update: (t) => scaffold && scaffold.scale.setY(PIECE_SCALE * Math.max(0.001, t)) });
     const strike = (): Promise<void> => {
       const sc = scaffold;
@@ -1286,6 +1306,7 @@ export class BoardView {
       })
       .promise.then(() => {
         if (this.cancelled) return;
+        onLand?.();
         this.dustBurst(pos, 26, 0.2);
         this.sparkleBurst(pos.clone().setY(pos.y + 0.15), 30, '#ffe7a0');
         return a.tween({
@@ -1568,7 +1589,12 @@ export class BoardView {
       else if (port.type === 'any' && general < 0) general = i;
     });
     if (pick < 0) pick = general;
-    if (pick >= 0) this.harbours.sail(pick, this.anim);
+    if (pick >= 0) {
+      this.harbours.sail(pick, this.anim);
+      const port = this.board.ports[pick];
+      const v0 = this.board.vertices[port.vertices[0]];
+      if (v0) sfx.play('creak', { volume: 0.34, rate: 1.08, at: { x: v0.x, z: v0.z } });
+    }
   }
 
   /**
@@ -1699,6 +1725,7 @@ export class BoardView {
       this.robber.rotation.y = 0.5;
       this.smokePuff(target, 26);
       this.dustBurst(target, 12, 0.14);
+      sfx.play('step', { volume: 0.52, rate: 0.72, at: { x: target.x, z: target.z } });
       this.world.rig.addShake(0.05);
       this.blightHex = to;
       this.crows(to);
@@ -2211,6 +2238,7 @@ export class BoardView {
         const sp = 1.2 + Math.random() * 0.4;
         this.sparkle.emit({ x, y, z, vx: sq * Math.cos(th) * sp, vy: u * sp, vz: sq * Math.sin(th) * sp, life: 1.4 + Math.random() * 0.6, size: 0.07, grow: 0.3, color: col, gravity: 0.8, drag: 1.4 });
       }
+      if (bursts % 2 === 1) sfx.play('plop', { volume: 0.24, rate: 0.62 + Math.random() * 0.28, at: { x, y, z } });
       void this.anim.wait(0.35 + Math.random() * 0.4).then(fire);
     };
     fire();

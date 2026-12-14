@@ -187,6 +187,18 @@ export class World {
     }
     this.distant = new DistantScenery(this.particles.spray, this.particles.mist, this.stage.fogColorAt(normalize(positionWorld.sub(cameraPosition))), this.lamps, this.stage.fogReach);
     this.distant.onRipple = (x, z, r, life) => this.wildlife?.addRipple(x, z, r, life);
+    this.distant.onWhaleBlow = (x, z) => {
+      if (!this.drawEnabled || (!this.boardGroup.visible && !this.titleIdle)) return;
+      if (Math.hypot(x - this.stage.camera.position.x, z - this.stage.camera.position.z) < 56) {
+        sfx.play('whaleBlow', { bus: 'amb', volume: 0.78, at: { x, y: SEA_LEVEL + 0.5, z } });
+      }
+    };
+    this.distant.onWhaleSlap = (x, z) => {
+      if (!this.drawEnabled || (!this.boardGroup.visible && !this.titleIdle)) return;
+      if (Math.hypot(x - this.stage.camera.position.x, z - this.stage.camera.position.z) < 56) {
+        sfx.play('whaleSlap', { bus: 'amb', volume: 0.72, at: { x, y: SEA_LEVEL, z } });
+      }
+    };
     this.stage.scene.add(this.distant.group);
     // (The far islands only change with the weather and the hour: see render/core/bundles.ts. Not
     // the lighthouse, whose beam is drawn see-through after dark, nor the ships coming and going.)
@@ -194,23 +206,26 @@ export class World {
     this.time = new TimeOfDay(this.stage);
     this.weather = new Weather(this.stage);
     this.weather.onRain = (level) => sfx.setRain(level);
-    this.weather.onThunder = (delay, near) => {
+    this.weather.onThunder = (delay, near, at) => {
       const t = setTimeout(() => {
         this.thunder.delete(t);
-        sfx.play('thunder', { rate: 0.75 + 0.45 * near, volume: Math.min(0.9, 0.45 + 0.45 * near), pan: (Math.random() - 0.5) * 1.2 });
+        sfx.play('thunder', { rate: 0.75 + 0.45 * near, volume: Math.min(0.9, 0.45 + 0.45 * near), ...(at ? { at } : { pan: (Math.random() - 0.5) * 1.2 }) });
       }, delay * 1000);
       this.thunder.add(t);
     };
-    // Sounds from places on the island are placed for the camera: across the screen, and as far
-    // off as it frames them (a narrow lens far overhead counts as the usual view's distance).
+    // Sounds from places on the island are placed in full 360° camera-right azimuth (avoiding
+    // behind-camera mono collapse from NDC projection) and scaled by lens distance.
     const heard = new THREE.Vector3();
+    const camRight = new THREE.Vector3();
     const lens = () => Math.tan((this.stage.camera.fov * Math.PI) / 360) / Math.tan((36 * Math.PI) / 360);
     sfx.setLocate((at) => {
       const cam = this.stage.camera;
-      heard.set(at.x, at.y ?? 0, at.z);
-      const distance = cam.position.distanceTo(heard) * lens();
-      heard.project(cam);
-      return { pan: heard.z < 1 ? heard.x : 0, distance };
+      heard.set(at.x, at.y ?? 0, at.z).sub(cam.position);
+      const rawDist = heard.length();
+      const distance = rawDist * lens();
+      camRight.set(1, 0, 0).applyQuaternion(cam.quaternion);
+      const pan = rawDist > 1e-4 ? THREE.MathUtils.clamp(heard.dot(camRight) / rawDist, -1, 1) : 0;
+      return { pan, distance };
     });
     this.onFrame((dt) => {
       this.sceneTimer -= dt;
@@ -253,7 +268,11 @@ export class World {
     };
     this.diceTotal.fx = {
       splash: (x, z, s, seven) => {
-        this.dice.fx?.splash(x, z, s, 0, 0);
+        // Deeper buoyant surface swell for the rising roll total, distinct from individual cube entries.
+        waterBurst(this.particles.spray, this.particles.mist, { x, y: SEA_LEVEL + 0.02, z, count: Math.round(14 + 26 * s), radius: DIE * 0.46, ring: true, up: [0.6, 1.0 + 0.9 * s], out: [0.25, 0.45 + 0.45 * s], size: 0.03 + 0.014 * s });
+        this.wildlife?.addRipple(x, z, 0.38 + 0.5 * s, 1.4 + 0.7 * s);
+        this.wildlife?.addRipple(x, z, 0.72 + 0.6 * s, 2.1 + 0.6 * s);
+        sfx.play('diceSplash', { volume: 0.34 + 0.42 * s, rate: 0.82 + Math.random() * 0.06, at: { x, z } });
         // A seven surfaces in a shower of gold and ivory sparks (its numeral's colours: no red).
         if (!seven) return;
         for (let k = 0; k < 46; k++) {
@@ -280,7 +299,10 @@ export class World {
         this.wildlife?.addRipple(x, z, 0.3 + 0.5 * s, 1.3 + 0.7 * s);
         this.wildlife?.addRipple(x, z, 0.6 + 0.6 * s, 2.0 + 0.6 * s);
         if (s > 0.45 && !this.weather.gentle()) this.rig.addShake(0.006 * s);
-        sfx.play('splash', { volume: 0.3 + 0.55 * s, rate: 1.05 + Math.random() * 0.2, at: { x, z } });
+        sfx.play('diceSplash', { volume: 0.34 + 0.54 * s, rate: 0.96 + Math.random() * 0.14, at: { x, z } });
+      },
+      click: (x, z, strength) => {
+        sfx.play('diceClick', { volume: 0.26 + 0.54 * strength, rate: 0.94 + Math.random() * 0.14, at: { x, z } });
       },
       submerge: (x, z) => {
         plungeFoam(x, z, 0.9);

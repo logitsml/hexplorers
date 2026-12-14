@@ -81,8 +81,8 @@ export class Weather {
   private flashLevel = 0;
   /** Called with the rain level for the ambience. */
   onRain: ((level: number) => void) | null = null;
-  /** Called at each strike with the seconds until its thunder is heard and how near it is (0..1). */
-  onThunder: ((delay: number, near: number) => void) | null = null;
+  /** Called at each strike with seconds until thunder, nearness (0..1), and world strike point if a bolt hit. */
+  onThunder: ((delay: number, near: number, at?: { x: number; z: number }) => void) | null = null;
   /** Called where a bolt meets the sea, with how near it is (0..1). */
   onStrike: ((at: THREE.Vector3, near: number) => void) | null = null;
   /** Softer lightning, one slow glow and no flicker, for players who reduce motion. */
@@ -418,8 +418,8 @@ export class Weather {
       near = THREE.MathUtils.clamp(1 - (d - 10) / 70, 0, 1);
       this.bolt.shape(at, eye);
       this.onStrike?.(at, near);
-      // Sound lags the light: a near crack at once, a far roll seconds later.
-      this.onThunder?.(THREE.MathUtils.clamp(d * 0.035, 0.12, 4.5), near);
+      // Sound lags the light: a near crack at once, a far roll seconds later, from where the bolt hit.
+      this.onThunder?.(THREE.MathUtils.clamp(d * 0.035, 0.12, 4.5), near, { x: at.x, z: at.z });
     } else {
       // Sheet lightning somewhere in the cloud ahead.
       this.stage.camera.getWorldDirection(sky).setY(0);
