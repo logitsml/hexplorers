@@ -290,6 +290,7 @@ export function CompactActions() {
   const busy = useUI((s) => s.busy);
   const interaction = useUI((s) => s.interaction);
   const armed = useUI((s) => s.endArmed);
+  const binds = useUI((s) => s.settings.keys);
   const [sheet, setSheet] = useState<'build' | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const info = useMemo(() => (view ? availability() : null), [view, me, busy]);
@@ -318,7 +319,6 @@ export function CompactActions() {
   const placing = k === 'road' || k === 'settlement' || k === 'city' ? k : null;
   const locked = placing === 'road' && interaction.kind === 'road' && !!interaction.free;
   const myRoll = view.currentPlayer === me && view.phase === 'roll';
-  const binds = useUI((s) => s.settings.keys);
   // Nothing in the sheet can be built: the button goes quiet (it still opens, to say what each lacks).
   const none = !why.build && !!(why.road && why.settlement && why.city && why.dev) && extras.every((b) => b.block);
   const pick = (fn: () => void) => () => {
