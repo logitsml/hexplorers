@@ -6,7 +6,7 @@
 // calm (no alarm's red, no glow that throbs).
 
 import * as THREE from 'three/webgpu';
-import { texture, uniform, uv, vec2 } from 'three/tsl';
+import { float, max, mix, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
 import { Font, type FontData } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import digits from './digits.json';
@@ -20,8 +20,8 @@ const font = new Font(digits as unknown as FontData);
 
 /** Where the numeral's base floats above the water line, clear over the dice. */
 const LIFT = DIE * 1.5;
-/** How far under the surface its base starts and ends (deep enough to hide it whole). */
-const DEPTH = DIE * 2.6;
+/** How far under the surface its base starts and ends (deep enough to hide it whole under clear water). */
+const DEPTH = DIE * 4.0;
 
 const IVORY = new THREE.Color('#f4ead2');
 const GOLD = new THREE.Color('#f0c35a');
@@ -30,8 +30,10 @@ const easeOutBack = (x: number, s: number) => 1 + (s + 1) * (x - 1) ** 3 + s * (
 const easeIn = (x: number) => x * x * x;
 
 interface TotalFx {
-  /** The numeral breaks the surface at (x, z), rising or sinking (strength 0..1); `seven` when it is one. */
+  /** The numeral breaks the surface rising at (x, z) (strength 0..1); `seven` when it is one. */
   splash(x: number, z: number, strength: number, seven: boolean): void;
+  /** The numeral slips back under the water at (x, z): soft foam collar and ripples. */
+  dive?(x: number, z: number): void;
 }
 
 export class DiceTotal3D {
@@ -40,6 +42,7 @@ export class DiceTotal3D {
   private faceColor = uniform(IVORY.clone());
   private sideColor = uniform(new THREE.Color('#ffffff'));
   private glow = uniform(0);
+  private fade = uniform(1);
   private geometries = new Map<number, THREE.BufferGeometry>();
   private t = -1;
   private speed = 1;
@@ -59,12 +62,21 @@ export class DiceTotal3D {
 
   constructor(private effects: TileEffects) {
     // TextGeometry puts the front and back faces in group 0 and the sides and bevels in group 1.
+    // Underwater absorption + alphaHash dissolve keep the numeral in the opaque pass so ocean
+    // refraction draws over it while it rises from or melts cleanly back into the depths.
+    const subTint = smoothstep(0.05, 1.0, max(float(0), float(SEA_LEVEL).sub(positionWorld.y)));
+    const above = smoothstep(SEA_LEVEL - 0.45, SEA_LEVEL + 0.04, positionWorld.y);
+    const deepSea = vec3(0.025, 0.095, 0.145);
     const face = new THREE.MeshStandardNodeMaterial({ roughness: 0.42, metalness: 0 });
-    face.colorNode = this.faceColor;
-    face.emissiveNode = this.faceColor.mul(this.glow);
+    face.colorNode = mix(this.faceColor, deepSea, subTint.mul(0.85));
+    face.emissiveNode = this.faceColor.mul(this.glow).mul(above);
+    face.opacityNode = this.fade;
+    face.alphaHash = true;
     const side = new THREE.MeshStandardNodeMaterial({ roughness: 0.5, metalness: 0.05 });
-    side.colorNode = this.sideColor;
-    side.emissiveNode = this.sideColor.mul(this.glow.mul(0.6));
+    side.colorNode = mix(this.sideColor, deepSea, subTint.mul(0.85));
+    side.emissiveNode = this.sideColor.mul(this.glow.mul(0.6)).mul(above);
+    side.opacityNode = this.fade;
+    side.alphaHash = true;
     this.mesh = new THREE.Mesh(this.geometry(7), [face, side]);
     this.mesh.name = 'dice total';
     this.mesh.castShadow = true;
@@ -121,9 +133,11 @@ export class DiceTotal3D {
     this.badgeTexture.anisotropy = 16;
     const badgeMat = pooled(this.effects, 'dice:eventBadge', () => new THREE.MeshStandardNodeMaterial({ roughness: 0.42, transparent: true }));
     const texel = texture(this.badgeTexture, uv().mul(vec2(0.25, 1)).add(vec2(this.badgeCell, 0)));
-    badgeMat.colorNode = texel.rgb;
-    badgeMat.opacityNode = texel.a;
-    badgeMat.emissiveNode = texel.rgb.mul(0.24);
+    const bSub = smoothstep(0.05, 1.0, max(float(0), float(SEA_LEVEL).sub(positionWorld.y)));
+    const bAbove = smoothstep(SEA_LEVEL - 0.45, SEA_LEVEL + 0.04, positionWorld.y);
+    badgeMat.colorNode = mix(texel.rgb, vec3(0.025, 0.095, 0.145), bSub.mul(0.85));
+    badgeMat.opacityNode = texel.a.mul(this.fade);
+    badgeMat.emissiveNode = texel.rgb.mul(0.24).mul(bAbove);
     const badge = new THREE.Mesh(new THREE.PlaneGeometry(DIE * 1.15, DIE * 1.15), badgeMat);
     badge.visible = false;
     this.mesh.add(badge);
@@ -152,11 +166,14 @@ export class DiceTotal3D {
     this.sink = 0.6;
     this.surfaced = this.dived = instant;
     this.t = instant ? this.rise : 0;
+    this.fade.value = 0;
+    this.mesh.castShadow = false;
     this.mesh.visible = true;
   }
 
   hide() {
     this.t = -1;
+    this.fade.value = 0;
     this.mesh.visible = false;
   }
 
@@ -169,17 +186,27 @@ export class DiceTotal3D {
     const m = this.mesh;
     let y: number;
     let spin = 0;
+    let fade = 1;
+    // Match the exact bob height at the end of hold so the dive begins with zero upward hitch.
+    const holdEndY = LIFT + Math.sin(hold * 2.6) * DIE * 0.05;
     if (this.t < rise) {
       const k = this.t / rise;
       y = THREE.MathUtils.lerp(-DEPTH, LIFT, easeOutBack(k, 1.4));
+      fade = THREE.MathUtils.smoothstep(k, 0.04, 0.34);
       // A seven turns once as it comes up, easing to a stop.
       if (this.seven) spin = (1 - k) ** 2 * Math.PI * 2;
     } else if (this.t < rise + hold || this.instant) {
       const k = this.t - rise;
       y = LIFT + Math.sin(k * 2.6) * DIE * 0.05;
+      if (this.instant) {
+        const fin = THREE.MathUtils.smoothstep(k, 0, 0.18);
+        const fout = 1 - THREE.MathUtils.smoothstep(this.t, end - 0.24, end);
+        fade = Math.min(fin, fout);
+      }
     } else {
       const k = (this.t - rise - hold) / sink;
-      y = THREE.MathUtils.lerp(LIFT, -DEPTH, easeIn(k));
+      y = THREE.MathUtils.lerp(holdEndY, -DEPTH, easeIn(k));
+      fade = 1 - THREE.MathUtils.smoothstep(k, 0.44, 0.95);
     }
     if (!this.surfaced && y > 0) {
       this.surfaced = true;
@@ -187,11 +214,14 @@ export class DiceTotal3D {
     }
     if (this.surfaced && !this.dived && this.t >= rise + hold && y < 0) {
       this.dived = true;
-      this.fx?.splash(this.at.x, this.at.z, 0.4, false);
+      if (this.fx?.dive) this.fx.dive(this.at.x, this.at.z);
+      else this.fx?.splash(this.at.x, this.at.z, 0.4, false);
     }
-    // With reduced motion it simply stands there for its time.
+    // With reduced motion it simply stands there with soft fade-in/out.
     if (this.instant) y = LIFT;
+    this.fade.value = fade;
     m.position.set(this.at.x, SEA_LEVEL + y, this.at.z);
+    m.castShadow = m.position.y > SEA_LEVEL - 0.28 && fade > 0.35;
     // Turned to the camera and leaning back towards it (seen from above, an upright numeral
     // would look squashed), swaying on the swell.
     const dx = camera.position.x - this.at.x, dz = camera.position.z - this.at.z;

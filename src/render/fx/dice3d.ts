@@ -12,7 +12,7 @@
 
 import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { float, mix, positionWorld, select, smoothstep, texture, uniform, uv, vec4 } from 'three/tsl';
+import { float, max, mix, positionWorld, select, smoothstep, texture, uniform, uv, vec3, vec4 } from 'three/tsl';
 import type { TileEffects } from '../board/materials';
 import { bumpedNormal, pooled } from '../board/materials';
 import { SEA_LEVEL } from '../board/layout';
@@ -174,8 +174,9 @@ const _va = new THREE.Vector3(), _vb = new THREE.Vector3(), _cr = new THREE.Vect
  * Corners of die `a` that have gone inside die `b` are pushed back out through b's nearest face,
  * with a bounce. (Unit mass; a cube's inertia is isotropic, I = 1/6, so its inverse is 6.)
  */
-function cubeContact(a: Body, b: Body) {
+function cubeContact(a: Body, b: Body): number {
   _iq.copy(b.q).invert();
+  let peak = 0;
   for (const c of CORNERS) {
     _pa.copy(c).applyQuaternion(a.q).add(a.x);
     _l.copy(_pa).sub(b.x).applyQuaternion(_iq);
@@ -197,11 +198,13 @@ function cubeContact(a: Body, b: Body) {
     const ka = _cr.copy(_ra).cross(_n).lengthSq();
     const kb = _cr.copy(_rb).cross(_n).lengthSq();
     const j = (-(1 + 0.35) * vn) / (2 + 6 * ka + 6 * kb);
+    if (j > peak) peak = j;
     a.v.addScaledVector(_n, j);
     b.v.addScaledVector(_n, -j);
     a.w.add(_cr.copy(_ra).cross(_n).multiplyScalar(6 * j));
     b.w.add(_cr.copy(_rb).cross(_n).multiplyScalar(-6 * j));
   }
+  return peak;
 }
 
 const CORNERS = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => new THREE.Vector3(x, y, z).multiplyScalar(HALF))));
@@ -261,6 +264,14 @@ interface Splash {
   vz: number;
 }
 
+interface DiceClick {
+  frame: number;
+  x: number;
+  z: number;
+  /** Normalised contact impulse (0..1) for velocity-scaled mid-air ivory clacks. */
+  strength: number;
+}
+
 const _r8 = new THREE.Vector3(), _v8 = new THREE.Vector3(), _f8 = new THREE.Vector3(), _force = new THREE.Vector3(), _torque = new THREE.Vector3(), _nUp = new THREE.Vector3();
 
 /**
@@ -282,7 +293,9 @@ export function simulate(dir: THREE.Vector2, count: 2 | 3 | 4 = 2, random = Math
   });
   const frames: { x: THREE.Vector3; q: THREE.Quaternion }[][] = Array.from({ length: count }, () => []);
   const splashes: Splash[] = [];
+  const clicks: DiceClick[] = [];
   const lastSplash = Array(count).fill(-99);
+  const lastClick = Array(count * count).fill(-99);
   const wet = Array(count).fill(false);
   const total = Math.round(THROW_TIME * FPS);
   const sub = Math.round(1 / FPS / STEP);
@@ -336,8 +349,12 @@ export function simulate(dir: THREE.Vector2, count: 2 | 3 | 4 = 2, random = Math
       for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) {
         const a = bodies[i], b = bodies[j];
         if (a.x.distanceToSquared(b.x) < 3) {
-          cubeContact(a, b);
-          cubeContact(b, a);
+          const hit = Math.max(cubeContact(a, b), cubeContact(b, a));
+          const pair = i * count + j;
+          if (hit > 0.55 && f - lastClick[pair] > 4) {
+            lastClick[pair] = f;
+            clicks.push({ frame: f, x: (a.x.x + b.x.x) * 0.5, z: (a.x.z + b.x.z) * 0.5, strength: Math.min(1, (hit - 0.4) / 3.2) });
+          }
         }
       }
     }
@@ -374,10 +391,11 @@ export function simulate(dir: THREE.Vector2, count: 2 | 3 | 4 = 2, random = Math
   const end = rests.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(count);
   for (const fr of frames) for (const f of fr) f.x.x -= end.x, (f.x.z -= end.z);
   for (const s of splashes) s.x -= end.x, (s.z -= end.z);
+  for (const c of clicks) c.x -= end.x, (c.z -= end.z);
   // The whole flight (die sizes), to keep it clear of land, piers and the camera.
   const path: [number, number, number][] = [];
   for (const fr of frames) for (let i = 0; i < fr.length; i += 2) path.push([fr[i].x.x, fr[i].x.y, fr[i].x.z]);
-  return { frames, splashes, path };
+  return { frames, splashes, clicks, path };
 }
 
 type DicePlan = ReturnType<typeof simulate>;
@@ -386,6 +404,10 @@ type DicePlan = ReturnType<typeof simulate>;
 interface DiceFx {
   /** A die strikes the water (strength 0..1), going on in direction (dx, dz) (length up to 1). */
   splash(x: number, z: number, strength: number, dx: number, dz: number): void;
+  /** Two dice knock together in midair or on the swell (strength 0..1). */
+  click?(x: number, z: number, strength: number): void;
+  /** A die slips below the waterline as it sinks: soft foam collar, ripples and rising bubbles. */
+  submerge?(x: number, z: number): void;
   /** A ring spreading on the water around a floating die. */
   ripple(x: number, z: number, size: number, life: number): void;
   /** All have come to rest, showing the roll. */
@@ -404,16 +426,19 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 export class Dice3D {
   group = new THREE.Group();
   fx: DiceFx | null = null;
-  private dice: { body: THREE.Group; pips: THREE.Mesh; phase: number; lap: number }[] = [];
+  private dice: { body: THREE.Group; pips: THREE.Mesh; phase: number; lap: number; submerged: boolean }[] = [];
   /** How brightly the pips glow, and in what colour (the roller's). */
   private glow = uniform(0);
   private glowColor = uniform(new THREE.Color());
   private disposables: { dispose(): void }[] = [];
   private frames: { x: THREE.Vector3; q: THREE.Quaternion }[][] | null = null;
   private splashes: Splash[] = [];
+  private clicks: DiceClick[] = [];
   private nextSplash = 0;
+  private nextClick = 0;
   private settled = false;
   private sinking = false;
+  private instant = false;
   /**
    * With motion reduced the throw is left out: the dice come up out of the water where they rest,
    * as they go under at the end (0 under, 1 up), rather than appearing there at once.
@@ -445,6 +470,7 @@ export class Dice3D {
     // texture is read and the die's own chosen per pixel: the reads stay out of branches, as
     // WGSL needs for their derivatives, and a die is a few hundred pixels, so they cost nothing.
     const skin = uniform(0).onObjectUpdate(({ object }) => (object?.userData.skin as number | undefined) ?? 0);
+    const dieFade = uniform(1).onObjectUpdate(({ object }) => (object?.userData.fade as number | undefined) ?? 1);
     const skins = SKINS.map(([pip, kind]) => faceAtlas(pip, kind));
     const at = uv();
     const color = skins.map((k) => texture(k.color, at).rgb);
@@ -453,16 +479,23 @@ export class Dice3D {
     // (The red skin's pips are drilled as the ivory ones are: one height for them, one for the event's faces.)
     const depth = select(event, texture(skins[2].height, at).r, texture(skins[0].height, at).r);
     const m = pooled(effects, 'dice', () => new THREE.MeshPhysicalNodeMaterial({ roughness: 0.22, metalness: 0, clearcoat: 0.85, clearcoatRoughness: 0.09, envMapIntensity: 2.6 }));
-    // Wet-sea glaze near & below the waterline, contrasting glossy lacquered ivory with matte drilled pips.
+    // Wet-sea glaze near the waterline plus deep-water Beer-Lambert absorption as the dice sink,
+    // paired with alphaHash dissolve (staying in the opaque pass so ocean refraction draws over them).
     const seaWet = smoothstep(SEA_LEVEL + 0.09, SEA_LEVEL + 0.01, positionWorld.y);
-    m.colorNode = vec4(albedo.mul(seaWet.mul(0.08).oneMinus()), 1);
+    const subDepth = max(float(0), float(SEA_LEVEL).sub(positionWorld.y));
+    const subTint = smoothstep(0.04, 0.95, subDepth);
+    const litAlbedo = albedo.mul(seaWet.mul(0.08).oneMinus());
+    m.colorNode = vec4(mix(litAlbedo, vec3(0.025, 0.095, 0.145), subTint.mul(0.84)), 1);
+    m.opacityNode = dieFade;
+    m.alphaHash = true;
     m.normalNode = bumpedNormal(depth, 0.042);
     const pipFaceRough = mix(float(0.68), float(0.19), smoothstep(0.35, 0.86, depth));
     m.roughnessNode = mix(pipFaceRough, float(0.06), seaWet);
-    // The pips light up as the dice come to rest; at night the dice keep a faint glow of their
-    // own so they still read. The event keeps its track ink through the flare.
-    const inkGlow = select(event, albedo.mul(0.55), this.glowColor);
-    m.emissiveNode = inkGlow.mul(smoothstep(0.75, 0.2, depth).mul(this.glow)).add(albedo.mul(night.mul(0.16)));
+    // Pips flare cleanly on settle; night self-glow extinguishes smoothly as dice submerge so
+    // sunken cubes never gleam underwater before vanishing.
+    const aboveWater = smoothstep(SEA_LEVEL - 0.55, SEA_LEVEL + 0.02, positionWorld.y);
+    const inkGlow = select(event, albedo.mul(0.85).add(vec3(0.06, 0.11, 0.15)), this.glowColor);
+    m.emissiveNode = inkGlow.mul(smoothstep(0.75, 0.2, depth).mul(this.glow)).add(albedo.mul(night.mul(0.16))).mul(aboveWater);
     skins.forEach((k, i) => {
       this.disposables.push(k.color);
       if (i === 0 || i === 2) this.disposables.push(k.height);
@@ -495,11 +528,12 @@ export class Dice3D {
     const body = new THREE.Group();
     const pips = new THREE.Mesh(this.geo, this.material);
     pips.userData.skin = i;
+    pips.userData.fade = 1;
     pips.castShadow = true;
     body.add(pips);
     body.scale.setScalar(DIE);
     this.group.add(body);
-    this.dice.push({ body, pips, phase: Math.random() * 6, lap: 0 });
+    this.dice.push({ body, pips, phase: Math.random() * 6, lap: 0, submerged: false });
   }
 
   /** Work out a throw (in its own frame: x right, z towards the viewer, in die sizes). */
@@ -518,12 +552,16 @@ export class Dice3D {
     // A red die that is one of the production pair is the first die, in red.
     this.dice[0].pips.userData.skin = event && !event.independentRed ? 3 : 0;
     this.splashes = plan.splashes;
+    this.clicks = plan.clicks;
     this.nextSplash = instant ? this.splashes.length : 0;
+    this.nextClick = instant ? this.clicks.length : 0;
     this.speed = Math.max(0.25, speed);
     this.t = instant ? THROW_TIME : 0;
     this.settled = this.sinking = false;
+    this.instant = instant;
     this.rise = instant ? 0 : 1;
-    this.sinkFrom = HOLD;
+    // Match the longer 7 hold in DiceTotal3D so the dice never sink out from under a hovering 7.
+    this.sinkFrom = values[0] + values[1] === 7 ? HOLD + 0.22 : HOLD;
     this.glowColor.value.set(color);
     this.glow.value = 0;
     this.active = true;
@@ -536,6 +574,9 @@ export class Dice3D {
       const fr = this.frames![i];
       const value = faces[i];
       die.pips.quaternion.copy(landingTurn(fr[fr.length - 1].q, value));
+      die.pips.userData.fade = instant ? 0 : 1;
+      die.pips.castShadow = !instant;
+      die.submerged = false;
       die.lap = 0.4 + i * 0.5;
     });
   }
@@ -560,6 +601,11 @@ export class Dice3D {
       const dz = (this.right.z * s.vx + this.back.z * s.vz) * g;
       this.fx?.splash(p.x, p.z, Math.min(1, Math.max(0.1, (s.speed - 1.5) / 12)), dx, dz);
     }
+    while (this.nextClick < this.clicks.length && this.clicks[this.nextClick].frame <= f) {
+      const c = this.clicks[this.nextClick++];
+      const p = this.toWorld(_p.set(c.x, 0.4, c.z));
+      this.fx?.click?.(p.x, p.z, c.strength);
+    }
     const last = this.frames[0].length - 1;
     const fi = Math.min(last, f);
     const i0 = Math.floor(fi), i1 = Math.min(i0 + 1, last), k = fi - i0;
@@ -569,24 +615,50 @@ export class Dice3D {
     if (afloat > 0 && camera && !this.sinking) {
       for (const d of this.dice) if (d.body.visible && camera.position.distanceTo(d.body.position) < 1.5) this.sinkFrom = Math.min(this.sinkFrom, afloat);
     }
-    const sink = Math.min(1, Math.max(0, afloat - this.sinkFrom) / SINK);
+    const sinkElapsed = Math.max(0, afloat - this.sinkFrom);
+    const sink = Math.min(1, sinkElapsed / SINK);
     if (this.rise < 1) this.rise = Math.min(1, this.rise + (dt * this.speed) / 0.6);
     const under = 1 - smooth(this.rise);
+    const riseFade = this.instant ? smooth(Math.min(1, this.rise / 0.35)) : 1;
+    const entryScale = this.instant ? 1 : 0.3 + 0.7 * smooth(Math.min(1, this.t / 0.09));
     if (sink > 0 && !this.sinking) {
       this.sinking = true;
       for (const d of this.dice) if (d.body.visible) this.fx?.ripple(d.body.position.x, d.body.position.z, 0.5, 1.6);
     }
+    let allGone = sink >= 1;
     this.dice.forEach((die, i) => {
       if (!die.body.visible) return;
       const a = this.frames![i][i0], b = this.frames![i][i1];
       _p.lerpVectors(a.x, b.x, k);
       _q.slerpQuaternions(a.q, b.q, k);
       const t = this.t, ph = die.phase;
-      _p.y += calm * 0.05 * Math.sin(t * 2.2 + ph) - sink * sink * 1.7 - under * under * 1.7;
-      _e.set(calm * 0.07 * Math.sin(t * 1.6 + ph) + sink * 0.45, 0, calm * 0.06 * Math.sin(t * 1.25 + ph * 1.7));
+      // Gentle per-die stagger, brief buoyancy bob anticipation, then deep nose-down plunge so
+      // dice dissolve smoothly underwater rather than snapping out while still visible through the sea.
+      const stagger = this.instant ? 0 : i * 0.075;
+      const dieSink = Math.min(1, Math.max(0, sinkElapsed - stagger) / Math.max(0.55, SINK - stagger * 0.5));
+      if (dieSink < 1) allGone = false;
+      const bob = !this.instant && dieSink > 0 && dieSink < 0.16 ? Math.sin((dieSink / 0.16) * Math.PI) * 0.045 : 0;
+      const plunge = smooth(Math.min(1, Math.max(0, (dieSink - 0.08) / 0.92)));
+      const drop = plunge * plunge * 3.4;
+      _p.y += calm * 0.05 * Math.sin(t * 2.2 + ph) + bob - drop - under * under * 2.6;
+      const bank = (Math.sin(ph * 1.9) * 0.42 + (i % 2 ? 0.16 : -0.16)) * plunge;
+      const pitch = (0.55 + Math.cos(ph) * 0.18) * plunge;
+      const twist = Math.sin(ph * 2.3) * 0.32 * plunge;
+      _e.set(calm * 0.07 * Math.sin(t * 1.6 + ph) + pitch, twist, calm * 0.06 * Math.sin(t * 1.25 + ph * 1.7) + bank);
       _q.premultiply(_qr.setFromEuler(_e));
       die.body.position.copy(this.toWorld(_p));
       die.body.quaternion.copy(this.basis).multiply(_q);
+      die.body.scale.setScalar(DIE * entryScale);
+      // Plunge foam collar, ripple and rising bubbles right as each die slips beneath SEA_LEVEL.
+      if (dieSink > 0.14 && !die.submerged && die.body.position.y < SEA_LEVEL - 0.04) {
+        die.submerged = true;
+        this.fx?.submerge?.(die.body.position.x, die.body.position.z);
+      }
+      const sinkFade = 1 - smooth(Math.min(1, Math.max(0, (dieSink - 0.48) / 0.48)));
+      const fade = Math.min(riseFade, sinkFade);
+      die.pips.userData.fade = fade;
+      // Drop seabed shadows once submerged or fading so no dark square snaps away under clear water.
+      die.pips.castShadow = die.body.position.y > SEA_LEVEL - 0.32 && fade > 0.35;
       // Rings spread from it as it bobs.
       if (afloat > 0 && !this.sinking) {
         die.lap -= dt * this.speed;
@@ -600,9 +672,10 @@ export class Dice3D {
       this.settled = true;
       this.fx?.settled(this.dice.filter((d) => d.body.visible).map((d) => d.body.position.clone()));
     }
-    // The pips flare as the dice settle, then glow softly until they go under.
-    this.glow.value = this.settled ? (0.3 + 1.6 * Math.exp(-afloat * 2.2)) * (1 - sink) : 0;
-    if (sink >= 1) {
+    // Pips ramp cleanly in over 0.12s on settle, then dim softly until the dice go under.
+    const glowIn = smooth(Math.min(1, afloat / 0.12));
+    this.glow.value = this.settled ? glowIn * (0.3 + 1.6 * Math.exp(-afloat * 2.2)) * (1 - sink) : 0;
+    if (allGone) {
       this.active = false;
       this.group.visible = false;
     }

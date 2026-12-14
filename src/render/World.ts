@@ -232,6 +232,25 @@ export class World {
     this.stage.scene.add(this.weather.group);
     this.stage.scene.add(this.dice.group);
     this.stage.scene.add(this.diceTotal.mesh);
+    const plungeFoam = (x: number, z: number, scale = 1) => {
+      // Soft foam collar, concentric rings and buoyant bubbles rising as dice or the total slip under.
+      this.wildlife?.addRipple(x, z, 0.45 * scale, 1.5);
+      this.wildlife?.addRipple(x, z, 0.85 * scale, 2.3);
+      waterBurst(this.particles.spray, this.particles.mist, {
+        x, y: SEA_LEVEL + 0.015, z, count: Math.round(9 * scale), radius: DIE * 0.34 * scale, ring: true,
+        up: [0.16, 0.36], out: [0.08, 0.22], size: 0.026,
+      });
+      for (let k = 0; k < Math.round(6 * scale); k++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = DIE * (0.08 + Math.random() * 0.26) * scale;
+        this.particles.soft.emit({
+          x: x + Math.cos(a) * r, y: SEA_LEVEL - 0.14 - Math.random() * 0.14, z: z + Math.sin(a) * r,
+          vx: Math.cos(a) * 0.04, vy: 0.22 + Math.random() * 0.18, vz: Math.sin(a) * 0.04,
+          life: 0.65 + Math.random() * 0.45, size: 0.032 + Math.random() * 0.022, grow: 1.4,
+          color: '#e4f2f7', alpha: 0.48, fadeIn: 0.08, drag: 1.4,
+        });
+      }
+    };
     this.diceTotal.fx = {
       splash: (x, z, s, seven) => {
         this.dice.fx?.splash(x, z, s, 0, 0);
@@ -247,6 +266,10 @@ export class World {
           });
         }
       },
+      dive: (x, z) => {
+        plungeFoam(x, z, 1.15);
+        sfx.play('plop', { volume: 0.32, rate: 0.78 + Math.random() * 0.08, at: { x, z } });
+      },
     };
     this.dice.fx = {
       splash: (x, z, s, dx, dz) => {
@@ -256,8 +279,11 @@ export class World {
         waterBurst(this.particles.spray, this.particles.mist, { x, y: SEA_LEVEL + 0.03, z, count: Math.round(6 + 14 * s), radius: DIE * 0.15, up: [1.0 + s, 1.6 + 1.4 * s], out: [0.05, 0.2], push, size: 0.026 + 0.012 * s });
         this.wildlife?.addRipple(x, z, 0.3 + 0.5 * s, 1.3 + 0.7 * s);
         this.wildlife?.addRipple(x, z, 0.6 + 0.6 * s, 2.0 + 0.6 * s);
-        const pan = THREE.MathUtils.clamp(_v.set(x, SEA_LEVEL, z).project(this.stage.camera).x * 0.7, -0.8, 0.8);
-        sfx.play('splash', { volume: 0.3 + 0.55 * s, rate: 1.2 + Math.random() * 0.25, pan });
+        if (s > 0.45 && !this.weather.gentle()) this.rig.addShake(0.006 * s);
+        sfx.play('splash', { volume: 0.3 + 0.55 * s, rate: 1.05 + Math.random() * 0.2, at: { x, z } });
+      },
+      submerge: (x, z) => {
+        plungeFoam(x, z, 0.9);
       },
       ripple: (x, z, size, life) => this.wildlife?.addRipple(x, z, size, life),
       settled: (points) => {
