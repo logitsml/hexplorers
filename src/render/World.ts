@@ -721,6 +721,7 @@ export class World {
       await pause();
       if (gen !== this.boardGen) {
         // (Its prop batches too: they hook every frame, and clearBoard only reaches a finished board's.)
+        this.lamps.dropUnder(this.lifeGroup);
         for (const x of life) x.dispose();
         ctx.props.dispose();
         return;
@@ -832,6 +833,7 @@ export class World {
   }
 
   clearBoard() {
+    this.lamps.dropUnder(this.boardGroup);
     this.fog?.dispose();
     this.fog = null;
     this.disasters?.dispose();
@@ -863,6 +865,7 @@ export class World {
     this.glowTweens.clear();
     this.produceTweens.clear();
     this.boardGroup.clear();
+    ContactMap.pruneBindGroups(this.stage.renderer);
     // Dice still rolling, and a total still to rise, belonged to the old game.
     this.pendingTotal = null;
     this.diceTotal.hide();

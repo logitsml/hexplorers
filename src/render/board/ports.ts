@@ -829,6 +829,7 @@ export class Harbours {
   /** Each port intersection's flight of stairs (its slot in the shared stair state). */
   private stairOf = new Map<number, number>();
   private pierLamps: { port: number; lamp: Lamp }[] = [];
+  private lamps?: LampLights;
   private night = 0;
   private disposables: { dispose(): void }[] = [];
 
@@ -1004,6 +1005,7 @@ export class Harbours {
    * stairs from it can have a second, shorter flight from the headland's edge.
    */
   constructor(board: Board, headland: (v: number) => HeadlandSpec | null = () => null, lamps?: LampLights) {
+    this.lamps = lamps;
     const { dockMat, lanternMat } = this.parts;
     this.parts.shortValues.fill(0);
     const rnd = new Rand(4242);
@@ -1306,7 +1308,10 @@ export class Harbours {
 
   dispose() {
     this.stage?.beforeDraw.delete(this.synced);
-    for (const pl of this.pierLamps) pl.lamp.light.removeFromParent();
+    for (const pl of this.pierLamps) {
+      if (this.lamps) this.lamps.remove(pl.lamp);
+      else pl.lamp.light.removeFromParent();
+    }
     this.pierLamps = [];
     for (const b of [this.hulls, this.sails]) {
       b.mesh?.removeFromParent();

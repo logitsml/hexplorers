@@ -218,6 +218,18 @@ export class LampLights {
     return out;
   }
 
+  /** Remove one lamp straight away rather than waiting for its detached anchor to time out. */
+  remove(lamp: Lamp) {
+    lamp.light.removeFromParent();
+    lamp.anchor.removeFromParent();
+    this.lamps.delete(lamp);
+  }
+
+  /** Remove every lamp carried by `root` or anything under it (e.g. when tearing down a board). */
+  dropUnder(root: THREE.Object3D) {
+    for (const lamp of this.under(root)) this.remove(lamp);
+  }
+
   update(night: number, t: number, scene: THREE.Object3D) {
     const full = lampLevel(1);
     // (Pools only stand in for real light, and only after dusk.)

@@ -24,7 +24,7 @@ import { FLAG_OFFSET, PLAYER_PALETTE, ROAD_LENGTH, makeScaffold, piecesNight, ma
 import { DETAIL_LAYER, GROUND_DISC_Y, MARKS_SCALE, SEA_LEVEL, TOKEN_CLEAR, TOKEN_Y, edgeFrame, roadFrame } from './layout';
 import { Animator, ease } from '../util/tween';
 import { waterBurst, type ParticleSystem } from '../fx/particles';
-import type { ContactMap } from './contact';
+import { ContactMap } from './contact';
 import type { Site } from './decor';
 import { sfx } from '../../audio/sfx';
 import { WIND_ANGLE } from '../env/wind';
@@ -2809,6 +2809,7 @@ export class BoardView {
     if (this.disposed) return;
     this.disposed = true;
     this.anim.cancelAll();
+    this.world.lamps.dropUnder(this.group);
     if (this.world.boardView === this) this.world.boardView = null;
     this.unsub();
     this.group.removeFromParent();
@@ -2830,5 +2831,6 @@ export class BoardView {
     this.dropStandIns?.();
     // (Piece geometry, materials and the discs' parts are kept for the next board: see viewParts.)
     release(this.group);
+    ContactMap.pruneBindGroups(this.world.stage.renderer);
   }
 }

@@ -185,6 +185,31 @@ export class ContactMap {
 
   /** (The ring's textures are kept for the next map.) */
   dispose() {}
+
+  /**
+   * Untrack destroyed bind groups left behind on inactive ring textures.
+   *
+   * three r186 adds each sampling BindGroup to the new texture's `bindGroups` set when a shared
+   * TextureNode rotates to the next ring slot, without removing it from the previous slot's set;
+   * disposing a board then removes each BindGroup only from whichever slot was active at that
+   * moment, retaining the rest forever on the other slots of the ring.
+   */
+  static pruneBindGroups(renderer: THREE.WebGPURenderer) {
+    type MapLike<T> = { has(k: unknown): boolean; get(k: unknown): T };
+    const r = renderer as unknown as {
+      _textures?: MapLike<{ bindGroups?: Set<unknown> }>;
+      _bindings?: MapLike<unknown>;
+    };
+    if (typeof r._textures?.has !== 'function' || typeof r._bindings?.has !== 'function') return;
+    for (const pool of rings.values()) {
+      for (const tex of pool) {
+        if (!tex || !r._textures.has(tex)) continue;
+        const bgs = r._textures.get(tex).bindGroups;
+        if (!bgs) continue;
+        for (const bg of bgs) if (!r._bindings.has(bg)) bgs.delete(bg);
+      }
+    }
+  }
 }
 
 const TRAIL = 256;

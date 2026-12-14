@@ -17,7 +17,39 @@
 // warning in a dev build) when they aren't there. `?nokeep` turns it off, to compare.
 
 import type * as THREE from 'three/webgpu';
+import { screenSize } from 'three/tsl';
 import { sharedKeys } from './instanceBuilds';
+
+/**
+ * Share ScreenNode's `size` and `viewport` UniformNodes across every shader build.
+ *
+ * three r186 caches the underlying Vector2/Vector4 in ScreenNode.setup, but constructs a fresh
+ * `uniform(_screenSizeVec).setGroup(renderGroup)` (with a brand-new node id) on every build.
+ * NodeBuilder._getBindGroup keys its per-RenderContext shared bind-group cache by every uniform's
+ * node id, so every shader touching screenUV, screenSize or viewport missed the cache, created a
+ * duplicate `render` BindGroup and GPUBindGroup, and retained them forever in `_bindingGroupsCache`.
+ */
+export function shareScreenUniforms() {
+  type ScreenProto = { scope?: string; updateType?: string; setup?(builder: unknown): unknown; __screenShared?: boolean };
+  const proto = Object.getPrototypeOf(screenSize) as ScreenProto | null;
+  if (!proto || typeof proto.setup !== 'function' || (screenSize as unknown as ScreenProto).scope !== 'size' || proto.__screenShared) return;
+  proto.__screenShared = true;
+  const orig = proto.setup;
+  const cache = new Map<string, { node: unknown; updateType: string | undefined }>();
+  proto.setup = function (this: ScreenProto, builder: unknown) {
+    if (this.scope === 'size' || this.scope === 'viewport') {
+      const hit = cache.get(this.scope);
+      if (hit) {
+        this.updateType = hit.updateType;
+        return hit.node;
+      }
+      const node = orig.call(this, builder);
+      cache.set(this.scope, { node, updateType: this.updateType });
+      return node;
+    }
+    return orig.call(this, builder);
+  };
+}
 
 /** How many builds no render object uses are kept, at most. */
 const KEEP = 400;

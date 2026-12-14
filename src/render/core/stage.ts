@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import { shareInstanceShaders } from './instanceShaders';
 import { keepLastMatrices, shareInstanceBuilds } from './instanceBuilds';
-import { keepNodeBuilds } from './buildCache';
+import { keepNodeBuilds, shareScreenUniforms } from './buildCache';
 import { setPrepassMRT, skipPrepassLighting } from './prepassLighting';
 import { beginUniformFrame, skipUnchangedUniformArrays } from './uniformUploads';
 import { carryDisplacementToMotion } from './motionVectors';
@@ -397,6 +397,7 @@ export class Stage {
     // Before any material is built: instanced meshes sharing a material share its shaders.
     shareInstanceShaders(this.renderer);
     shareInstanceBuilds(this.renderer);
+    shareScreenUniforms();
     keepNodeBuilds(this.renderer);
     skipPrepassLighting();
     skipUnchangedUniformArrays(this.renderer);
