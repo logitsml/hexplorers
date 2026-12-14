@@ -341,6 +341,7 @@ export class BoardInput {
     this.pending = { kind, id };
     this.kb = { kind, id };
     this.showKeyboardTarget(false);
+    sfx.play('hover', { volume: 0.5, rate: 1.06 });
     const it = useUI.getState().interaction;
     const label = it.kind === 'pick' ? (it.source ? 'Choose this piece' : 'Choose here') : CONFIRM_LABEL[it.kind] ?? 'Place here';
     useUI.getState().set({ placeConfirm: { label } });

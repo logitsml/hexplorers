@@ -24,6 +24,8 @@ import {
   numbersOf,
   trackedKinds,
   isOpenOffer,
+  publicVictoryPoints,
+  victoryTarget,
   type DevCardType,
   type GameEvent,
   type GameState,
@@ -303,6 +305,15 @@ export class Presenter {
   /** Bumped on every commit; a card that lands after a later commit must not count twice. */
   private commitGen = 0;
 
+  /** Consecutive builds of the same kind in a turn, for subtle ascending chain-build pitch lift. */
+  private buildChain = { turn: -1, kind: '', count: 0 };
+
+  private chainRate(turn: number, kind: string): number {
+    if (this.buildChain.turn === turn && this.buildChain.kind === kind) this.buildChain.count++;
+    else this.buildChain = { turn, kind, count: 0 };
+    return 1 + Math.min(this.buildChain.count, 4) * 0.035;
+  }
+
   private commit(state: GameState) {
     this.commitGen++;
     // (Landings still batched belong to the state being replaced: it shows them all.)
@@ -311,6 +322,15 @@ export class Presenter {
     void this.view.syncMarks(state, this.flat || reducedMotion() ? 'none' : 'soft');
     this.world.fog?.setReach(fogWithinReach(state, this.spectating ? null : ui().me));
     this.world.setTimeFromTurn(state.turn, state.players.length);
+    // Feed subtle endgame / raider-fleet musical tension (0..1) into the generative soundtrack.
+    let close = 0;
+    for (const p of state.players) {
+      const rem = victoryTarget(state, p.id) - publicVictoryPoints(state, p.id);
+      if (rem <= 3) close = Math.max(close, (4 - Math.max(1, rem)) / 4);
+    }
+    const fleet = state.ext.fleet;
+    const fleetNear = fleet ? Math.max(0, (fleet.position - 3) / 4) * 0.65 : 0;
+    sfx.setTension(Math.min(1, Math.max(close, fleetNear)));
   }
 
   // ------------------------------------------------------------------ control
@@ -720,7 +740,7 @@ export class Presenter {
    * A piece placed: paid for (its cards to the supply), then dropped onto the island with its
    * sound timed to actual touchdown in 3D (or immediately on the flat map).
    */
-  private async place(player: PlayerId, cost: CardCounts | null, sound: SfxName, map: (m: MapPieces) => void, set3d: (animate: boolean, onLand: () => void) => Promise<void>, at?: { x: number; z: number }, on?: { ground: Ground; wet: boolean }) {
+  private async place(player: PlayerId, cost: CardCounts | null, sound: SfxName, map: (m: MapPieces) => void, set3d: (animate: boolean, onLand: () => void) => Promise<void>, at?: { x: number; z: number }, on?: { ground: Ground; wet: boolean }, rate?: number) {
     const flat = this.flat;
     const pay = cost ? this.payCost(player, cost) : null;
     pay?.catch(() => {});
@@ -729,7 +749,7 @@ export class Presenter {
     const land = () => {
       if (sounded) return;
       sounded = true;
-      sfx.play(sound, { at, ...on });
+      sfx.play(sound, { at, ...on, rate });
     };
     if (flat) land();
     this.onMap(map);
@@ -765,7 +785,7 @@ export class Presenter {
       }
       case 'setupRoadPlaced':
       case 'roadBuilt': {
-        await this.place(e.player, e.type === 'roadBuilt' && !e.free && !paid(e.player) ? COSTS.road : null, 'road', (m) => (m.routes[e.edge] = { owner: e.player, kind: 'road', builtTurn: next.turn }), (animate, onLand) => this.view.setRoad(e.edge, e.player, animate, onLand), edgeAt(next, e.edge), groundAt(next, edgeHexes(next, e.edge), 2));
+        await this.place(e.player, e.type === 'roadBuilt' && !e.free && !paid(e.player) ? COSTS.road : null, 'road', (m) => (m.routes[e.edge] = { owner: e.player, kind: 'road', builtTurn: next.turn }), (animate, onLand) => this.view.setRoad(e.edge, e.player, animate, onLand), edgeAt(next, e.edge), groundAt(next, edgeHexes(next, e.edge), 2), this.chainRate(next.turn, 'road'));
         this.showRoute(next, true);
         this.log(e.player, `${this.name(e.player)} built a road${e.type === 'roadBuilt' && e.free ? ' (free)' : ''}`);
         return;
@@ -845,6 +865,7 @@ export class Presenter {
         return;
       }
       case 'noProduction': {
+        sfx.play('step', { volume: 0.3, rate: 0.8 });
         store.pushBanner({ title: `${e.total}`, subtitle: 'Nothing produced this time', tone: 'info' }, 1500);
         await this.wait(0.4);
         return;
@@ -1060,7 +1081,8 @@ export class Presenter {
             : e.type === 'caravans/wagonPlaced'
               ? groundAt(next, edgeHexes(next, e.edge), 2)
               : undefined;
-      sfx.play(again ? 'trade' : told.sound.name, { at: told.sound.at, volume: again ? 0.5 : told.sound.volume, rate: again ? undefined : told.sound.rate, ...(again ? {} : ground) });
+      const chain = e.type === 'sea/shipBuilt' ? this.chainRate(next.turn, 'ship') : 1;
+      sfx.play(again ? 'trade' : told.sound.name, { at: told.sound.at, volume: again ? 0.5 : told.sound.volume, rate: again ? undefined : (told.sound.rate ?? 1) * chain, ...(again ? {} : ground) });
     }
     if (e.type === 'gameLost') sfx.stopMusic(1.2);
     if (told.banner && !again) {
@@ -1369,7 +1391,10 @@ export class Presenter {
     const store = ui();
     const hexes = [...new Set(grants.map((g) => g.hex))];
     for (const h of hexes) this.world.produce(h);
-    if (total && grants.length) sfx.play('produce');
+    if (total && grants.length) {
+      const haul = grants.reduce((n, g) => n + g.amount, 0);
+      sfx.play('produce', { volume: Math.min(1.08, 0.78 + haul * 0.05), rate: Math.min(1.08, 0.96 + haul * 0.015) });
+    }
     // Each producing landscape gets its own voice (windmill gust, kiln roar, pickaxes, baa…).
     const terrains = voices ? [...new Set(hexes.map((h) => next.board.hexes[h].terrain))] : [];
     const sp = this.speed();
@@ -1400,7 +1425,8 @@ export class Presenter {
       const res = g.resource;
       const vertex = g.vertex;
       for (let i = 0; i < g.amount; i++) {
-        const delay = k++ * step;
+        const idx = k++;
+        const delay = idx * step;
         taken[res]++;
         flights.push({
           kind: 'resource',
@@ -1416,7 +1442,8 @@ export class Presenter {
           endScale: player === this.me ? this.handScale() : 0.3,
           onLand: () => {
             this.bump(player, { [res]: 1 }, 1, gen);
-            sfx.play('cardLand');
+            // Gently ascending harvest landing pitch, fuller for your own cards than opponents'.
+            sfx.play('cardLand', { rate: 0.94 + Math.min(idx, 8) * 0.024, volume: player === this.me ? 0.96 : 0.62 });
           },
         });
         if (vertex !== undefined && i === 0) {
@@ -1462,9 +1489,11 @@ export class Presenter {
         const fromP = this.anchorPoint(from, r);
         const toP = this.anchorPoint(to, r);
         const target = to;
-        const delay = (delayStart + k++ * 0.07) / sp;
+        const idx = k++;
+        const delay = (delayStart + idx * 0.07) / sp;
         // Each card leaves its holder as its own flight sets off.
         this.later(() => this.bump(from, { [r]: 1 }, -1, gen), delay * 1000);
+        const spending = target === 'bank';
         flights.push({
           kind: o.faceDown ? 'resourceBack' : 'resource',
           resource: r,
@@ -1479,7 +1508,10 @@ export class Presenter {
           endScale: to === this.me ? hand : to === 'bank' ? 0.4 : 0.3,
           onLand: () => {
             this.bump(target, { [r]: 1 }, 1, gen);
-            sfx.play('cardLand');
+            sfx.play('cardLand', {
+              rate: spending ? Math.max(0.84, 0.96 - idx * 0.018) : 0.96 + Math.min(idx, 6) * 0.024,
+              volume: spending ? 0.72 : target === this.me ? 0.96 : 0.68,
+            });
           },
         });
       }
@@ -1525,6 +1557,7 @@ export class Presenter {
         duration: 0.9 / sp,
         rotate: 8,
         scale: player === this.me ? 1.1 : 0.6,
+        onLand: () => sfx.play('cardLand', { rate: 0.92, volume: player === this.me ? 0.9 : 0.65 }),
       },
     ]);
     await this.wait(0.95);
@@ -1540,7 +1573,7 @@ export class Presenter {
       { kind: 'bonus', bonus: kind, from: from === null ? center : this.anchorPoint(from), to: center, delay: 0, duration: 1.3 / sp, rotate: 0, scale: 1.9 },
     ]);
     await this.wait(1.2);
-    ui().addFlights([{ kind: 'bonus', bonus: kind, from: center, to: this.anchorPoint(to), delay: 0, duration: 0.8 / sp, rotate: -6, scale: 0.7 }]);
+    ui().addFlights([{ kind: 'bonus', bonus: kind, from: center, to: this.anchorPoint(to), delay: 0, duration: 0.8 / sp, rotate: -6, scale: 0.7, onLand: () => sfx.play('step', { volume: 0.46, rate: 1.06 }) }]);
     await this.wait(0.85);
   }
 

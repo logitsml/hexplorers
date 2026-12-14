@@ -9,6 +9,7 @@ import { CARD_NAMES } from '../game/names';
 import { cardForSale } from '../game/commands';
 import { lacking, type ExtraBuild } from '../game/builds';
 import { isTouch } from './useCompact';
+import { sfx } from '../audio/sfx';
 
 /** (`build` is the phone's Build button, which opens the sheet of builds whenever the turn is yours to play: each build there says what it lacks.) */
 export type ActionKey = 'roll' | 'build' | 'road' | 'settlement' | 'city' | 'dev' | 'trade' | 'bank' | 'end';
@@ -136,7 +137,9 @@ export function extraBuildReason(b: ExtraBuild): { why: string | null; note: str
 
 /** Show why for a moment in the error bar (it is read out too); a newer message is left alone. */
 export function explain(reason: string | null) {
-  if (reason) showError(reason);
+  if (!reason) return;
+  sfx.play('hover', { volume: 0.45, rate: 0.74 });
+  showError(reason);
 }
 
 /**

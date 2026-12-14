@@ -1418,7 +1418,10 @@ export function ViewToggle() {
       aria-pressed={flat}
       aria-label={flat ? `2D flat map${keyHint}` : `3D island, switch to 2D flat map${keyHint}`}
       title={flat ? `Back to the 3D island${keyHint}` : `Flat map${keyHint}`}
-      onClick={toggleView}
+      onClick={() => {
+        sfx.play('card', { volume: 0.48, rate: flat ? 1.08 : 0.92 });
+        toggleView();
+      }}
     >
       <span className="vt-knob" aria-hidden />
       <span className={`vt-opt${flat ? '' : ' on'}`} aria-hidden>

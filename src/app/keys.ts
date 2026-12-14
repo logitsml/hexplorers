@@ -9,6 +9,7 @@ import { useUI } from '../game/store';
 import { session } from './session';
 import { toggleView, zoomFlatBy, panFlatBy, fitFlat } from './viewMode';
 import { availability, buyDevCard, cancelPlacement, endTurn, openModal, rollDice, toggleBuild, toggleExtraBuild, undoLast } from '../game/commands';
+import { sfx } from '../audio/sfx';
 import { EXTRA_HOTKEYS, extraBuilds } from '../game/builds';
 import { explain, extraBuildReason, whyNot, type ActionKey } from '../ui/why';
 import { closeBack } from '../ui/ModalFrame';
@@ -53,7 +54,7 @@ export function installShortcuts(): () => void {
       // An open dialog takes the Escape (it closes itself), as does a popover or sheet (it marks the
       // key handled, see ui/hooks.ts's useEscape); the build mode behind it stays.
       if (store.modal || e.defaultPrevented) return;
-      cancelPlacement();
+      if (cancelPlacement()) sfx.play('click', { volume: 0.6, rate: 0.88 });
       return;
     }
     if (key === '.') {

@@ -8,6 +8,7 @@ import { CARDS, RESOURCES, totalCards, type Card, type CardCounts } from '../eng
 import { useUI } from '../game/store';
 import { CARD_ICON, CARD_NAMES, asset } from '../game/names';
 import { LineIcon, type LineIconName } from './LineIcons';
+import { sfx } from '../audio/sfx';
 
 /**
  * What last had the focus outside the dialogs, and when it lost it. Opening a dialog makes what is
@@ -206,18 +207,18 @@ export function ResPicker({ value, onChange, max, label, disabled, limit, tone =
           const cap = max ? max[r] : 19;
           return (
             <div key={r} className={`res-pick ${value[r] > 0 ? 'on' : ''} ${dis ? 'disabled' : ''}`}>
-              <button type="button" className="res-pick-add" aria-label={`Add ${CARD_NAMES[r]} (${value[r]} chosen)`} disabled={dis || full || value[r] >= cap} onClick={() => onChange({ ...value, [r]: value[r] + 1 })}>
+              <button type="button" className="res-pick-add" aria-label={`Add ${CARD_NAMES[r]} (${value[r]} chosen)`} disabled={dis || full || value[r] >= cap} onClick={() => (sfx.play('cardLand', { volume: 0.56, rate: 1.06 }), onChange({ ...value, [r]: value[r] + 1 }))}>
                 <img src={asset(CARD_ICON[r])} alt="" draggable={false} />
               </button>
               <div className="qty">
-                <button type="button" aria-label={`Fewer ${CARD_NAMES[r]}`} disabled={dis || value[r] === 0} onClick={() => onChange({ ...value, [r]: Math.max(0, value[r] - 1) })}>
+                <button type="button" aria-label={`Fewer ${CARD_NAMES[r]}`} disabled={dis || value[r] === 0} onClick={() => (sfx.play('cardLand', { volume: 0.5, rate: 0.92 }), onChange({ ...value, [r]: Math.max(0, value[r] - 1) }))}>
                   <MinusIcon />
                 </button>
                 {/* (Keyed by the count, so each change gives it a little bump.) */}
                 <span key={value[r]} className={value[r] ? 'n bump' : 'n'} aria-hidden>
                   {value[r]}
                 </span>
-                <button type="button" aria-label={`More ${CARD_NAMES[r]}`} disabled={dis || full || value[r] >= cap} onClick={() => onChange({ ...value, [r]: value[r] + 1 })}>
+                <button type="button" aria-label={`More ${CARD_NAMES[r]}`} disabled={dis || full || value[r] >= cap} onClick={() => (sfx.play('cardLand', { volume: 0.56, rate: 1.06 }), onChange({ ...value, [r]: value[r] + 1 }))}>
                   <PlusIcon />
                 </button>
               </div>
@@ -278,7 +279,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase }
           aria-controls={`${idBase}-panel`}
           tabIndex={value === it.id ? 0 : -1}
           className={value === it.id ? 'on' : ''}
-          onClick={() => onChange(it.id)}
+          onClick={() => (it.id !== value && sfx.play('click', { volume: 0.65 }), onChange(it.id))}
           onKeyDown={(e) => key(e, i)}
         >
           {value === it.id && <motion.span layoutId={`${idBase}-pill`} className="tab-pill" transition={SPRING_UI} />}

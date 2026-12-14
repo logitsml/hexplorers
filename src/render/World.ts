@@ -1497,18 +1497,19 @@ export class World {
     // (Play needn't wait for the last harbours' badges to come up: they finish as it starts.)
     void view.buildHarbours();
     // Number discs spin down face-down and land face-up (the fishing grounds' last, on the water).
+    const discHexes = [...order, ...board.hexes.filter((h) => !isLand(h.terrain) && h.numbers.length)].filter((h) => view.tokens.has(h.id) && view.discShown(h.id));
     let k = 0;
-    for (const hex of [...order, ...board.hexes.filter((h) => !isLand(h.terrain) && h.numbers.length)]) {
-      const tok = view.tokens.get(hex.id);
-      // (A resumed game's disc that pollution took stays off the board.)
-      if (!tok || !view.discShown(hex.id)) continue;
+    for (const hex of discHexes) {
+      const tok = view.tokens.get(hex.id)!;
       const g = tok.group;
       const y0 = g.position.y;
-      // (A landing sound for every third disc: they land 45 ms apart, and twenty at once clatter.)
-      const sounds = k % 3 === 0;
+      // (A landing sound for every third disc, rising subtly along the spiral.)
+      const idx = k++;
+      const sounds = idx % 3 === 0;
+      const landRate = 0.9 + (idx / Math.max(1, discHexes.length)) * 0.24;
       let landed = false;
       this.animator.tween({
-        delay: k++ * 0.045,
+        delay: idx * 0.045,
         duration: 0.8,
         easing: ease.linear,
         update: (t) => {
@@ -1520,7 +1521,7 @@ export class World {
             if (!landed) {
               landed = true;
               view.dustBurst(new THREE.Vector3(g.position.x, y0, g.position.z), 8, 0.12);
-              if (sounds && this.introRush === 1) sfx.play('cardLand', { volume: 0.5, at: { x: g.position.x, z: g.position.z } });
+              if (sounds && this.introRush === 1) sfx.play('cardLand', { volume: 0.5, rate: landRate, at: { x: g.position.x, z: g.position.z } });
             }
             const s = (t - 0.6) / 0.4;
             g.position.y = y0 + Math.sin(s * Math.PI) * 0.05 * (1 - s);
@@ -1536,7 +1537,7 @@ export class World {
           if (!landed) {
             landed = true;
             view.dustBurst(new THREE.Vector3(g.position.x, y0, g.position.z), 8, 0.12);
-            if (sounds && this.introRush === 1) sfx.play('cardLand', { volume: 0.5, at: { x: g.position.x, z: g.position.z } });
+            if (sounds && this.introRush === 1) sfx.play('cardLand', { volume: 0.5, rate: landRate, at: { x: g.position.x, z: g.position.z } });
           }
         },
       });

@@ -125,7 +125,7 @@ export function SettingsModal() {
   const seg = <T extends string | number>(opts: [T, string][], v: T, on: (x: T) => void, disabled = false) => (
     <div className={`seg${disabled ? ' disabled' : ''}`}>
       {opts.map(([k, l]) => (
-        <button key={String(k)} type="button" className={v === k ? 'on' : ''} aria-pressed={v === k} disabled={disabled} onClick={() => on(k)}>
+        <button key={String(k)} type="button" className={v === k ? 'on' : ''} aria-pressed={v === k} disabled={disabled} onClick={() => (v !== k && sfx.play('click', { volume: 0.62 }), on(k))}>
           {l}
         </button>
       ))}
@@ -135,7 +135,7 @@ export function SettingsModal() {
   const tiles = <T extends string>(opts: [T, string, LineIconName][], v: T | null, on: (x: T) => void) => (
     <div className="tiles" style={{ ['--n' as string]: opts.length }}>
       {opts.map(([k, l, icon]) => (
-        <button key={k} type="button" className={`tile${v === k ? ' on' : ''}`} aria-pressed={v === k} onClick={() => on(k)}>
+        <button key={k} type="button" className={`tile${v === k ? ' on' : ''}`} aria-pressed={v === k} onClick={() => (v !== k && sfx.play('click', { volume: 0.65 }), on(k))}>
           <LineIcon name={icon} size={24} />
           <span>{l}</span>
         </button>
@@ -160,7 +160,7 @@ export function SettingsModal() {
         <span className="toggle-label">{label}</span>
         <span className="toggle-hint">{hint}</span>
       </span>
-      <input type="checkbox" role="switch" className="switch" checked={checked} disabled={disabled} onChange={(e) => on(e.target.checked)} />
+      <input type="checkbox" role="switch" className="switch" checked={checked} disabled={disabled} onChange={(e) => (sfx.play('click', { volume: 0.62, rate: e.target.checked ? 1.06 : 0.94 }), on(e.target.checked))} />
     </label>
   );
   // The sun: moving (by day only, or through day and night), or held at a set time.

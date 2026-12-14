@@ -336,18 +336,18 @@ export function TopRight() {
       <div className="toolbar parchment">
         <ResetViewButton />
         <ChatButton />
-        <button className="icon-btn tip" data-tip="Rules" onClick={() => set({ modal: 'rules' })} aria-label="Rules">
+        <button className="icon-btn tip" data-tip="Rules" onClick={() => (sfx.play('click', { volume: 0.65 }), set({ modal: 'rules' }))} aria-label="Rules">
           <Filled name="book">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
           </Filled>
         </button>
         <MuteButton />
-        <button className="icon-btn tip" data-tip="Settings" onClick={() => set({ modal: 'settings' })} aria-label="Settings">
+        <button className="icon-btn tip" data-tip="Settings" onClick={() => (sfx.play('click', { volume: 0.65 }), set({ modal: 'settings' }))} aria-label="Settings">
           <Filled name="gear">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
           </Filled>
         </button>
-        <button className="icon-btn tip" data-tip="Leave game" onClick={() => set({ modal: 'menu' })} aria-label="Leave game">
+        <button className="icon-btn tip" data-tip="Leave game" onClick={() => (sfx.play('click', { volume: 0.65 }), set({ modal: 'menu' }))} aria-label="Leave game">
           <ExitIcon />
         </button>
       </div>
@@ -444,6 +444,7 @@ const LogPanel = memo(function LogPanel() {
     return () => clearTimeout(t);
   }, [easing]);
   const toggle = () => {
+    sfx.play('click', { volume: 0.58, rate: open ? 0.94 : 1.06 });
     setEasing(true);
     setOpen(!open);
     try {
@@ -966,28 +967,28 @@ function ReplayPanel() {
       </div>
       {/* Play and pause lead (the one wooden button); the rest are quieter. */}
       <div className="row replay-buttons">
-        <button className="btn small" onClick={c.toggle} disabled={over}>
+        <button className="btn small" onClick={() => (sfx.play('click', { volume: 0.65 }), c.toggle())} disabled={over}>
           {r.paused ? <PlayGlyph size={16} /> : <LineIcon name="pause" size={16} />}
           <Morph>{r.paused ? 'Play' : 'Pause'}</Morph>
         </button>
-        <button className="btn ghost small" onClick={c.nextTurn} disabled={over || r.ff}>
+        <button className="btn ghost small" onClick={() => (sfx.play('click', { volume: 0.65 }), c.nextTurn())} disabled={over || r.ff}>
           <LineIcon name="next" size={16} />
           Next turn
         </button>
       </div>
       <div className="seg" role="group" aria-label="Replay speed">
         {REPLAY_SPEEDS.map((x) => (
-          <button key={x} className={r.speed === x ? 'on' : ''} aria-pressed={r.speed === x} onClick={() => c.speed(x)}>
+          <button key={x} className={r.speed === x ? 'on' : ''} aria-pressed={r.speed === x} onClick={() => (r.speed !== x && sfx.play('click', { volume: 0.6 }), c.speed(x))}>
             {x}×
           </button>
         ))}
       </div>
       <div className="row">
-        <button className="btn ghost small" onClick={c.restart}>
+        <button className="btn ghost small" onClick={() => (sfx.play('click', { volume: 0.65 }), c.restart())}>
           <LineIcon name="refresh" size={16} />
           Restart
         </button>
-        <button className="btn ghost small" onClick={() => void session.quitToTitle()}>
+        <button className="btn ghost small" onClick={() => (sfx.play('click', { volume: 0.65 }), void session.quitToTitle())}>
           <LineIcon name="exit" size={16} />
           Exit replay
         </button>
@@ -1191,7 +1192,7 @@ export function PausedPill() {
       {paused && (
         <motion.div key="paused" className="paused-pill parchment" role="status" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0, transition: SPRING_UI }} exit={{ opacity: 0, y: -8, transition: EXIT }}>
           <span>Paused</span>
-          <button type="button" className="btn gold small" onClick={() => session.setPaused(false)}>
+          <button type="button" className="btn gold small" onClick={() => (sfx.play('click'), session.setPaused(false))}>
             <PlayGlyph size={16} />
             Carry on{!touch && <kbd>P</kbd>}
           </button>

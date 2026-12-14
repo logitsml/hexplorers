@@ -31,4 +31,8 @@ export function setMuted(m: boolean) {
   }
   applyVolume();
   useUI.getState().set({ muted: m });
+  if (!m && useUI.getState().settings.sound > 0) {
+    sfx.unlock();
+    sfx.play('click', { volume: 0.6 });
+  }
 }

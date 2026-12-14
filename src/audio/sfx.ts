@@ -212,6 +212,7 @@ let music: Music | null = null;
 let wantAmbience = false;
 let wantAmbienceLand = false;
 let wantMusic = false;
+let tension = 0;
 /** Fast-play throttling tier: 0 normal, 1 brisk (hurry / 3–5×), 2 fast (catchUp / 8×–16× / ff). */
 let fastTier: 0 | 1 | 2 = 0;
 let isGentle: () => boolean = () => false;
@@ -341,7 +342,7 @@ function syncBeds() {
   }
   if (wantMusic && !music) {
     music = new Music(e);
-    if (scene) music.setNight(scene.night);
+    if (scene) music.setMood(scene.night, scene.storm, tension);
   }
 }
 
@@ -466,7 +467,13 @@ export const sfx = {
   setScene(s: SoundScene): void {
     scene = s;
     ambience?.setScene(s);
-    music?.setNight(s.night);
+    music?.setMood(s.night, s.storm, tension);
+  },
+
+  /** Subtle endgame/threat musical tension (0..1), gently shifting chord colors and cadence. */
+  setTension(level: number): void {
+    tension = clamp(num(level, 0), 0, 1);
+    if (scene) music?.setMood(scene.night, scene.storm, tension);
   },
 
   /** Tell the audio scheduler how fast play is moving so hurried/8×/16×/catchUp play stays calm. */

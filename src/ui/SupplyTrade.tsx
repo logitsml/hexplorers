@@ -22,6 +22,7 @@ import { Deal, Palette, type TileSpec } from './TradeParts';
 import { isTouch } from './useCompact';
 import { supplyNeeds } from './advice';
 import { LineIcon } from './LineIcons';
+import { sfx } from '../audio/sfx';
 
 /** What pays: a card at your rate (oil: burned), coins, or fish. */
 type Pay = Card | 'coin' | 'fish';
@@ -82,6 +83,7 @@ export function SupplyTrade() {
   const brought = (k: Take, n: number) => (give === 'oil' && k !== 'coin' ? 2 * n : n);
 
   const pickGive = (p: Pay) => {
+    sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
     // (Tapped again with one kind taken: one more of it, as far as the payment goes.)
     if (give === p) return taken.length === 1 && t < cap && setGets({ [get!]: t + 1 });
     setGive(p);
@@ -95,8 +97,13 @@ export function SupplyTrade() {
     }
     setGets(next);
   };
-  const dropGive = () => (setGive(null), t > 1 && taken.length === 1 ? setGets({ [get!]: 1 }) : undefined);
+  const dropGive = () => {
+    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
+    setGive(null);
+    if (t > 1 && taken.length === 1) setGets({ [get!]: 1 });
+  };
   const pickGet = (k: Take) => {
+    sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
     const have = gets[k] ?? 0;
     // A kind of its own: coins sold for, or what coins, fish and oil buy (one deal at a time).
     const alone = k === 'coin' || get === 'coin' || (give !== null && !mixes(give));
@@ -116,6 +123,7 @@ export function SupplyTrade() {
     setGets({ ...gets, [k]: have + 1 });
   };
   const dropGet = (id: string) => {
+    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
     const k = id as Take;
     const n = (gets[k] ?? 0) - 1;
     const next = { ...gets };
@@ -195,7 +203,7 @@ export function SupplyTrade() {
             giveEmpty={isTouch() ? 'Tap to choose' : 'Choose…'}
             getEmpty={isTouch() ? 'Tap to choose' : 'Choose…'}
             active={side}
-            onPick={setSide}
+            onPick={(s) => (s !== side && sfx.play('click', { volume: 0.62 }), setSide(s))}
           />
           {side === 'give' ? (
             <Palette label="Choose what you give" tone="give" tiles={payTiles} onTap={(k) => (pickGive(k as Pay), !get && setSide('get'))} />
@@ -221,7 +229,7 @@ export function SupplyTrade() {
         </>
       )}
       <div className="footer">
-        <button className="btn ghost bare" disabled={!give && !get} onClick={() => (setGive(null), setGets({}), setSide('give'))}>
+        <button className="btn ghost bare" disabled={!give && !get} onClick={() => (sfx.play('click', { volume: 0.62 }), setGive(null), setGets({}), setSide('give'))}>
           Clear
         </button>
         <span className="footer-gap" aria-hidden />

@@ -9,6 +9,7 @@ import { CARD_ICON, CARD_NAMES, asset } from '../game/names';
 import { LineIcon } from './LineIcons';
 import { explain } from './why';
 import { isTouch } from './useCompact';
+import { sfx } from '../audio/sfx';
 
 /** One thing in a side of the deal: its painting, name and how many. */
 export interface DealItem {
@@ -153,8 +154,31 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
     picked: get[r],
     off: give[r] > 0 ? `You're giving ${CARD_NAMES[r].toLowerCase()}` : get[r] >= 19 ? 'That’s all there are' : null,
   }));
-  const addGive = (r: string) => onGive({ ...give, [r]: give[r as Card] + 1 });
-  const addGet = (r: string) => onGet({ ...get, [r]: get[r as Card] + 1 });
+  const addGive = (r: string) => {
+    sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
+    onGive({ ...give, [r]: give[r as Card] + 1 });
+  };
+  const addGet = (r: string) => {
+    sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
+    onGet({ ...get, [r]: get[r as Card] + 1 });
+  };
+  const takeGive = (r: string) => {
+    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
+    onGive(less(give, r));
+  };
+  const takeGet = (r: string) => {
+    sfx.play('cardLand', { volume: 0.5, rate: 0.92 });
+    onGet(less(get, r));
+  };
+  const swapSides = () => {
+    sfx.play('cardLand', { volume: 0.58, rate: 1.0 });
+    onGive(Object.fromEntries(CARDS.map((r) => [r, Math.min(get[r], mine[r])])) as CardCounts);
+    onGet(give);
+  };
+  const pickSide = (s: 'give' | 'get') => {
+    if (s !== side) sfx.play('click', { volume: 0.62 });
+    setSide(s);
+  };
   if (pick) {
     const want = getLabel === 'You get' ? 'You want' : getLabel;
     return (
@@ -164,13 +188,13 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
           get={cardItems(get, kinds)}
           giveLabel={giveLabel}
           getLabel={want}
-          onTakeGive={(r) => onGive(less(give, r))}
-          onTakeGet={(r) => onGet(less(get, r))}
-          onSwap={() => (onGive(Object.fromEntries(CARDS.map((r) => [r, Math.min(get[r], mine[r])])) as CardCounts), onGet(give))}
+          onTakeGive={takeGive}
+          onTakeGet={takeGet}
+          onSwap={swapSides}
           giveEmpty={isTouch() ? 'Tap to choose' : 'Choose…'}
           getEmpty={open ? `${isTouch() ? 'Tap to choose' : 'Choose'}, or leave open for bids` : isTouch() ? 'Tap to choose' : 'Choose…'}
           active={side}
-          onPick={setSide}
+          onPick={pickSide}
         />
         {side === 'give' ? <Palette label="Choose what you give" tone="give" onTap={addGive} tiles={giveTiles} /> : <Palette label="Choose what you want" tone="get" onTap={addGet} tiles={getTiles} />}
       </>
@@ -183,9 +207,9 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
         get={cardItems(get, kinds)}
         giveLabel={giveLabel}
         getLabel={getLabel}
-        onTakeGive={(r) => onGive(less(give, r))}
-        onTakeGet={(r) => onGet(less(get, r))}
-        onSwap={() => (onGive(Object.fromEntries(CARDS.map((r) => [r, Math.min(get[r], mine[r])])) as CardCounts), onGet(give))}
+        onTakeGive={takeGive}
+        onTakeGet={takeGet}
+        onSwap={swapSides}
         giveEmpty="Tap your cards below"
         getEmpty={open ? 'Any offer: leave it empty and they bid' : 'Tap what you want below'}
       />

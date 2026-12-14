@@ -170,6 +170,7 @@ export function endTurn() {
   const store = useUI.getState();
   if (store.settings.confirmEndTurn && !store.endArmed) {
     store.set({ endArmed: true });
+    sfx.play('hover', { volume: 0.58, rate: 1.14 });
     if (disarm) clearTimeout(disarm);
     disarm = setTimeout(() => useUI.getState().set({ endArmed: false }), 2500);
     return;
