@@ -2,7 +2,7 @@
 // probability pips (6 and 8 in red).
 
 import * as THREE from 'three/webgpu';
-import { Fn, If, texture, uv, vec2, vec3, vec4, float, attribute, sin, time, max, mix, smoothstep, positionGeometry, normalWorld, mx_noise_float } from 'three/tsl';
+import { Fn, If, texture, uv, vec2, vec3, vec4, float, attribute, sin, time, max, mix, smoothstep, positionGeometry, normalWorld, mx_noise_float, atan } from 'three/tsl';
 import { PIPS } from '../../engine/constants';
 import { DETAIL_LAYER } from './layout';
 import { capacity } from './instancing';
@@ -30,24 +30,42 @@ function drawFace(ctx: CanvasRenderingContext2D, n: number, x0: number, y0: numb
   ctx.rect(0, 0, size, size);
   ctx.clip();
   const red = n === 6 || n === 8;
-  // Face: warm ivory with a subtle radial sheen and an inner engraved ring.
+  // Face: warm turned resin-ivory with delicate radial sheen, concentric grain & filigree bezel ring.
   const g = ctx.createRadialGradient(size * 0.42, size * 0.38, size * 0.05, size / 2, size / 2, size * 0.5);
-  g.addColorStop(0, '#f9e9c2');
-  g.addColorStop(0.7, '#efd9a6');
-  g.addColorStop(1, '#d9bc80');
+  g.addColorStop(0, '#fbf0cf');
+  g.addColorStop(0.68, '#f0daa8');
+  g.addColorStop(1, '#d8ba7e');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-  ctx.strokeStyle = red ? 'rgba(176, 36, 26, 0.48)' : 'rgba(120, 90, 40, 0.35)';
+  // Subtle concentric lathe-turned ivory rings.
+  ctx.strokeStyle = 'rgba(164, 132, 74, 0.09)';
+  ctx.lineWidth = size * 0.003;
+  for (let r = 0.14; r <= 0.46; r += 0.065) {
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size * r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = red ? 'rgba(176, 36, 26, 0.48)' : 'rgba(120, 90, 40, 0.38)';
   ctx.lineWidth = size * 0.012;
   ctx.beginPath();
   ctx.arc(size / 2, size / 2, size * 0.43, 0, Math.PI * 2);
   ctx.stroke();
+  // Twelve fine antique compass-bezel tick marks tucked inside the engraved ring.
+  ctx.strokeStyle = red ? 'rgba(176, 36, 26, 0.28)' : 'rgba(110, 80, 36, 0.25)';
+  ctx.lineWidth = size * 0.005;
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(size / 2 + Math.cos(a) * size * 0.402, size / 2 + Math.sin(a) * size * 0.402);
+    ctx.lineTo(size / 2 + Math.cos(a) * size * 0.424, size / 2 + Math.sin(a) * size * 0.424);
+    ctx.stroke();
+  }
   if (red) {
     // High-odds 6 and 8 tokens carry a fine inlaid crimson inner hairline.
-    ctx.strokeStyle = 'rgba(176, 36, 26, 0.28)';
+    ctx.strokeStyle = 'rgba(176, 36, 26, 0.3)';
     ctx.lineWidth = size * 0.006;
     ctx.beginPath();
-    ctx.arc(size / 2, size / 2, size * 0.4, 0, Math.PI * 2);
+    ctx.arc(size / 2, size / 2, size * 0.398, 0, Math.PI * 2);
     ctx.stroke();
   }
   const ink = red ? '#b0241a' : '#2a1d12';
@@ -55,9 +73,9 @@ function drawFace(ctx: CanvasRenderingContext2D, n: number, x0: number, y0: numb
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.font = `700 ${size * (n >= 10 ? 0.46 : 0.54)}px ${FONT}`;
-  // Engraving: a light offset highlight below the glyph.
+  // Engraving: subtle bevel highlight below the carved glyph.
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.fillStyle = 'rgba(255,255,255,0.58)';
   ctx.fillText(String(n), size / 2 + size * 0.004, size * 0.63 + size * 0.006);
   ctx.restore();
   ctx.fillText(String(n), size / 2, size * 0.63);
@@ -69,8 +87,16 @@ function drawFace(ctx: CanvasRenderingContext2D, n: number, x0: number, y0: numb
   const pr = size * 0.03;
   const total = pips * pr * 2.6;
   for (let i = 0; i < pips; i++) {
+    const px = size / 2 - total / 2 + pr * 1.3 + i * pr * 2.6;
+    const py = size * 0.78;
+    // Recessed sculpted lacquer pip bowl with soft upper bevel shadow & lower highlight.
+    const pg = ctx.createRadialGradient(px + pr * 0.2, py + pr * 0.22, pr * 0.12, px, py, pr);
+    pg.addColorStop(0, red ? '#c83428' : '#3e2c1d');
+    pg.addColorStop(0.75, ink);
+    pg.addColorStop(1, red ? '#7a1610' : '#180f08');
+    ctx.fillStyle = pg;
     ctx.beginPath();
-    ctx.arc(size / 2 - total / 2 + pr * 1.3 + i * pr * 2.6, size * 0.78, pr, 0, Math.PI * 2);
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -157,20 +183,33 @@ function tokenParts(): TokenParts {
     // (With "Bright pieces" the discs light themselves as the pieces do, so a number reads at night.)
     return vec3(1.0, 0.75, 0.3).mul(highlight.mul(pulse).mul(0.5)).add(tex.rgb.mul(float(0.02))).add(brightLift(tex.rgb));
   })();
-  // Turned antique brushed brass bezel & rim.
-  const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#cfa85c', roughness: 0.36, metalness: 0.62 });
+  // Turned antique brushed brass bezel & reeded coin edge.
+  const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#cfa85c', roughness: 0.34, metalness: 0.72 });
   const rim = new THREE.Color('#cfa85c');
   const rimDetail = detailFade(110).toVar();
+  const reeding = Fn(() => {
+    const pg = positionGeometry;
+    const rad = pg.xz.length();
+    const edgeBand = smoothstep(TOKEN_RADIUS - 0.006, TOKEN_RADIUS - 0.001, rad).mul(smoothstep(0.007, 0.012, pg.y)).mul(smoothstep(THICK - 0.006, THICK - 0.012, pg.y));
+    return sin(atan(pg.z, pg.x).mul(72)).mul(edgeBand);
+  })();
+  rimMaterial.colorNode = Fn(() => {
+    const pg = positionGeometry;
+    const tarnish = reeding.mul(0.5).add(0.5).mul(0.16).add(0.84);
+    const fillet = smoothstep(THICK + 0.0015, THICK - 0.0002, pg.y).mul(smoothstep(TOKEN_RADIUS - 0.022, TOKEN_RADIUS - 0.014, pg.xz.length())).mul(0.14);
+    return vec4(vec3(rim.r, rim.g, rim.b).mul(tarnish).mul(fillet.oneMinus()), 1);
+  })();
   rimMaterial.normalNode = Fn(() => {
     const h = float(0).toVar();
     If(rimDetail.greaterThan(0.002), () => {
       const pg = positionGeometry;
       const brush = sin(pg.y.mul(360)).mul(0.00018).add(mx_noise_float(pg.mul(120)).mul(0.00015));
-      h.assign(brush.mul(rimDetail));
+      const reedBump = reeding.mul(0.00085);
+      h.assign(brush.add(reedBump).mul(rimDetail));
     });
     return bumpedNormal(h, 1);
   })();
-  rimMaterial.roughnessNode = mix(float(0.36), float(0.16), weatherWet);
+  rimMaterial.roughnessNode = mix(mix(float(0.32), float(0.46), reeding.negate().max(0)), float(0.16), weatherWet);
   rimMaterial.emissiveNode = brightLift(vec3(rim.r, rim.g, rim.b));
   shared = {
     geometry: new THREE.LatheGeometry(pts, 64),

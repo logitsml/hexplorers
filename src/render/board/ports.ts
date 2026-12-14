@@ -13,12 +13,14 @@ import type { SeaLift } from './seaLift';
 import { MeshBuilder, compose, smoothSphere } from './geom';
 import { headlandReach, type HeadlandSpec } from './headland';
 import { Rand } from '../util/noise';
-import { Fn, If, attribute, cameraPosition, clamp, dot, float, int, max, normalize, normalLocal, normalWorld, positionLocal, positionGeometry, positionWorld, pow, sin, uniformArray, uniform, vec2, vec3, vec4, mix, smoothstep, vertexColor, mx_noise_float, texture, uv } from 'three/tsl';
+import { Fn, attribute, cameraPosition, clamp, dFdx, dFdy, dot, float, int, max, normalize, normalGeometry, normalLocal, normalWorld, normalWorldGeometry, positionLocal, positionGeometry, positionWorld, pow, sin, uniformArray, uniform, vec2, vec3, vec4, mix, smoothstep, vertexColor, mx_noise_float, texture, uv } from 'three/tsl';
 import type { Animator } from '../util/tween';
 import { ease } from '../util/tween';
 import { release } from './release';
 import { piecesBright } from './pieces';
-import { bumpedNormal, detailFade, globalSunDir, globalSunTint, weatherWet } from './materials';
+import { globalSunDir, globalSunTint, weatherWet } from './materials';
+import { packTangentPbr, pbrTextures, perturbModelNormal, sampleGrad2D, sampleTriplanar, sampleTriplanarLocal, unpackTangentDN, worldNormalToView } from './pbrTextures';
+import { worldScale } from './surfaces';
 import { cloudShadeHere } from '../env/clouds';
 import { withUnderwaterCaustics } from '../env/surf';
 import { WIND, windStrength, windTravel } from '../env/wind';
@@ -270,7 +272,7 @@ function makePier(length: number, rnd: Rand): THREE.BufferGeometry {
     b.addGeometry(g, compose(i * 0.04 + 0.02, deckY + rnd.range(-0.002, 0.002), 0, 0, rnd.range(-0.04, 0.04), 0), (i % 3 === 0 ? plankDark : plank).clone().offsetHSL(0, 0, rnd.range(-0.03, 0.03)));
     g.dispose();
   }
-  // Stringers and posts going down into the water.
+  // Stringers, sea pilings & diagonal cross-bracing under the pier deck.
   for (const side of [-1, 1]) {
     const s = new THREE.BoxGeometry(length, 0.014, 0.012);
     b.addGeometry(s, compose(length / 2, deckY - 0.01, side * (width / 2 - 0.008)), post);
@@ -281,21 +283,41 @@ function makePier(length: number, rnd: Rand): THREE.BufferGeometry {
       p.dispose();
     }
   }
-  // Mooring bollards at the end, plus a wrought-iron lantern post guarding the pier head.
-  for (const side of [-1, 1]) {
-    const bo = new THREE.CylinderGeometry(0.008, 0.01, 0.03, 8);
-    b.addGeometry(bo, compose(length - 0.02, deckY + 0.02, side * 0.05), post);
-    bo.dispose();
+  // Diagonal cross-braces stiffening each piling bent just above the waterline.
+  for (let x = 0.04; x < length; x += 0.24) {
+    rod(b, new THREE.Vector3(x, deckY - 0.03, -(width / 2)), new THREE.Vector3(x, deckY - 0.16, width / 2), 0.0055, post, 4);
+    rod(b, new THREE.Vector3(x, deckY - 0.03, width / 2), new THREE.Vector3(x, deckY - 0.16, -(width / 2)), 0.0055, post, 4);
   }
-  const iron = C('#27292e');
+  // Mooring bollards with coiled hemp hawser, stacked cargo crate & hooped barrel at the pier head.
+  const rope = C('#cbb890');
+  for (const side of [-1, 1]) {
+    const bo = new THREE.CylinderGeometry(0.0085, 0.0105, 0.032, 8);
+    b.addGeometry(bo, compose(length - 0.02, deckY + 0.02, side * 0.055), post);
+    bo.dispose();
+    const cap = new THREE.CylinderGeometry(0.0105, 0.009, 0.005, 8);
+    b.addGeometry(cap, compose(length - 0.02, deckY + 0.036, side * 0.055), plankDark);
+    cap.dispose();
+  }
+  const coil = new THREE.TorusGeometry(0.014, 0.0038, 5, 12);
+  b.addGeometry(coil, compose(length - 0.048, deckY + 0.011, -0.055, Math.PI / 2, 0, 0), rope);
+  coil.dispose();
+  const crate = new THREE.BoxGeometry(0.034, 0.028, 0.034);
+  b.addGeometry(crate, compose(length - 0.085, deckY + 0.021, -0.06, 0, 0.22, 0), C('#9a7146'));
+  crate.dispose();
+  const barrel = new THREE.CylinderGeometry(0.014, 0.013, 0.032, 10);
+  b.addGeometry(barrel, compose(length - 0.082, deckY + 0.023, -0.018), (_x, y, _z, o) => o.set(Math.abs(y - (deckY + 0.023)) > 0.009 ? '#393735' : '#885f3a'));
+  barrel.dispose();
+  // Wrought-iron lantern post with scroll support brace guarding the pier head.
+  const iron = C('#2b2d32');
   const lpX = length - 0.03, lpZ = width / 2 - 0.014;
-  const mast = new THREE.CylinderGeometry(0.0042, 0.0058, 0.14, 6);
+  const mast = new THREE.CylinderGeometry(0.0042, 0.006, 0.142, 6);
   b.addGeometry(mast, compose(lpX, deckY + 0.072, lpZ), iron);
   mast.dispose();
-  const arm = new THREE.BoxGeometry(0.006, 0.006, 0.034);
+  const arm = new THREE.BoxGeometry(0.006, 0.006, 0.036);
   b.addGeometry(arm, compose(lpX, deckY + 0.138, lpZ - 0.014), iron);
   arm.dispose();
-  const hood = new THREE.ConeGeometry(0.015, 0.016, 6);
+  rod(b, new THREE.Vector3(lpX, deckY + 0.114, lpZ), new THREE.Vector3(lpX, deckY + 0.138, lpZ - 0.02), 0.0022, iron, 4);
+  const hood = new THREE.ConeGeometry(0.0155, 0.016, 6);
   b.addGeometry(hood, compose(lpX, deckY + 0.128, lpZ - 0.026), iron);
   hood.dispose();
   return b.build(false);
@@ -401,10 +423,16 @@ function makeBoat(trim: string, rnd: Rand): { hull: THREE.BufferGeometry; sail: 
   rod(hb, new THREE.Vector3(mastX, 0.01, 0), new THREE.Vector3(mastX, mastTop, 0), 0.0034, C('#6b4a2e'), 6);
   rod(hb, new THREE.Vector3(mastX, 0.07, 0), new THREE.Vector3(mastX - 0.17, 0.075, 0), 0.0025, C('#6b4a2e'), 6);
   rod(hb, new THREE.Vector3(mastX, 0.24, 0), new THREE.Vector3(mastX - 0.13, 0.29, 0), 0.002, C('#6b4a2e'), 6);
-  // Standing rigging: forestay and shrouds.
+  // Standing rigging: forestay, shrouds, mast luff hoops & main boom sheet to the stern.
   const rope = C('#d2c29c');
   rod(hb, new THREE.Vector3(mastX, mastTop - 0.01, 0), new THREE.Vector3(L * 1.03, sheer(1) + 0.01, 0), 0.0008, rope, 3);
   for (const side of [-1, 1]) rod(hb, new THREE.Vector3(mastX, mastTop - 0.02, 0), new THREE.Vector3(mastX - 0.01, sheer(0.4), side * breadth(0.4)), 0.0007, rope, 3);
+  for (let hy = 0.095; hy <= 0.22; hy += 0.031) {
+    const hoop = new THREE.TorusGeometry(0.0046, 0.0009, 4, 8);
+    hb.addGeometry(hoop, compose(mastX, hy, 0, Math.PI / 2, 0, 0), C('#6b4a2e'));
+    hoop.dispose();
+  }
+  rod(hb, new THREE.Vector3(mastX - 0.155, 0.074, 0), new THREE.Vector3(-L * 0.92, sheer(-0.92) + 0.004, 0), 0.0007, rope, 3);
   // Oars resting across the thwarts.
   for (const side of [-1, 1]) rod(hb, new THREE.Vector3(-L * 0.6, D + 0.004, side * B * 0.55), new THREE.Vector3(L * 0.55, D + 0.006, side * B * 0.75), 0.0016, C('#b08a5e'), 4);
   // Cargo: a barrel, a sack and a crate near the stern.
@@ -636,42 +664,41 @@ function harbourParts(): HarbourParts {
     const c = layer.lessThan(1.5).select(edge, layer.lessThan(2.5).select(rim, layer.lessThan(3.5).select(face, layer.lessThan(4.5).select(tail, ribbon))));
     return vec4(c, 1);
   })();
-  // Hulls: worn paint, plank wood grain close up, green waterline grime, and rain wetness sheen.
+  // Hulls: mipmapped timberWood PBR plank normals + cavity AO, green waterline grime & rain wetness.
+  const pbr = pbrTextures();
   const woodMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.72 });
   const hullWet = weatherWet.mul(smoothstep(0.3, 0.85, normalWorld.y));
-  const hullDetail = detailFade(120).toVar();
-  woodMat.normalNode = Fn(() => {
-    const h = float(0).toVar();
-    If(hullDetail.greaterThan(0.002), () => {
-      const p = positionGeometry;
-      h.assign(mx_noise_float(vec3(p.x.mul(70), p.y.mul(240), p.z.mul(240))).mul(0.0008).mul(hullDetail));
-    });
-    return bumpedNormal(h, 1);
+  const hullPbr = Fn(() => {
+    const dpx = dFdx(positionGeometry).toVar();
+    const dpy = dFdy(positionGeometry).toVar();
+    const s = sampleTriplanarLocal(pbr.timberWood, positionGeometry, normalGeometry, 6.2, dpx, dpy);
+    return packTangentPbr(s.dN.mul(0.65), s.ao, s.rough, normalGeometry);
   })();
+  woodMat.normalNode = perturbModelNormal(unpackTangentDN(hullPbr, normalGeometry), worldScale, 0.48);
   woodMat.colorNode = Fn(() => {
     const p = positionGeometry;
-    const worn = mx_noise_float(p.mul(90)).mul(0.07).add(1);
     const grime = smoothstep(0.024, 0.014, p.y).mul(smoothstep(0.004, 0.01, p.y)).mul(mx_noise_float(p.mul(140)).mul(0.25).add(0.75));
-    return vec4(mix(vertexColor().rgb.mul(worn), vec3(0.05, 0.065, 0.03), grime.mul(0.55)).mul(hullWet.mul(0.16).oneMinus()), 1);
+    const grain = mix(float(0.76), float(1.06), hullPbr.z);
+    return vec4(mix(vertexColor().rgb.mul(grain), vec3(0.05, 0.065, 0.03), grime.mul(0.55)).mul(hullWet.mul(0.16).oneMinus()), 1);
   })();
-  woodMat.roughnessNode = mix(float(0.72), float(0.2), hullWet);
+  woodMat.roughnessNode = mix(hullPbr.w.clamp(0.56, 0.88), float(0.2), hullWet);
   const sailMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, side: THREE.DoubleSide });
+  const sailCloth = Fn(() => {
+    const dpx = dFdx(positionGeometry).toVar();
+    const dpy = dFdy(positionGeometry).toVar();
+    const sc = 16.0;
+    const s = sampleGrad2D(pbr.wovenCloth, positionGeometry.xy.mul(sc), dpx.xy.mul(sc), dpy.xy.mul(sc));
+    return vec4(s.nx, s.ny, s.ao, s.rough);
+  })();
   const sailAlbedo = Fn(() => {
     const p = positionGeometry;
     const weather = mx_noise_float(p.mul(40)).mul(0.05).add(smoothstep(0.08, 0.28, p.y).mul(0.04)).add(1);
     const foot = smoothstep(0.1, 0.078, p.y).mul(0.12);
-    return vertexColor().rgb.mul(weather).mul(foot.oneMinus()).mul(weatherWet.mul(0.16).oneMinus());
+    return vertexColor().rgb.mul(mix(float(0.86), float(1.04), sailCloth.z)).mul(weather).mul(foot.oneMinus()).mul(weatherWet.mul(0.16).oneMinus());
   })();
   sailMat.colorNode = vec4(sailAlbedo, 1);
-  sailMat.roughnessNode = mix(float(0.92), float(0.55), weatherWet);
-  const sailWeave = detailFade(180).toVar();
-  sailMat.normalNode = Fn(() => {
-    const h = float(0).toVar();
-    If(sailWeave.greaterThan(0.002), () => {
-      h.assign(mx_noise_float(positionGeometry.mul(260)).mul(0.0006).mul(sailWeave));
-    });
-    return bumpedNormal(h, 1);
-  })();
+  sailMat.roughnessNode = mix(sailCloth.w.clamp(0.84, 0.96), float(0.55), weatherWet);
+  sailMat.normalNode = perturbModelNormal(vec3(sailCloth.x, sailCloth.y, 0).mul(0.52), worldScale, 0.48);
   // Warm backlit sunlight filtering through woven harbour sails (cooled naturally by clouds).
   sailMat.emissiveNode = Fn(() => {
     const view = normalize(cameraPosition.sub(positionWorld));
@@ -713,21 +740,23 @@ function harbourParts(): HarbourParts {
   const short = uniformArray(shortValues, 'float');
   const dockMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
   const wetBand = max(smoothstep(SEA_LEVEL + 0.035, SEA_LEVEL + 0.004, positionWorld.y), weatherWet.mul(smoothstep(0.3, 0.85, normalWorld.y)));
-  const dockDetail = detailFade(95).toVar();
-  dockMat.normalNode = Fn(() => {
-    const h = float(0).toVar();
-    If(dockDetail.greaterThan(0.002), () => {
-      const p = positionWorld;
-      h.assign(mx_noise_float(vec3(p.x.mul(85), p.y.mul(160), p.z.mul(85))).mul(0.0012).mul(dockDetail));
-    });
-    return bumpedNormal(h, 1);
+  const dockPbr = Fn(() => {
+    const dpx = dFdx(positionWorld).toVar();
+    const dpy = dFdy(positionWorld).toVar();
+    const s = sampleTriplanar(pbr.timberWood, positionWorld, normalWorldGeometry, 3.6, dpx, dpy);
+    return packTangentPbr(s.dN.mul(0.62), s.ao, s.rough, normalWorldGeometry);
   })();
+  dockMat.normalNode = worldNormalToView(unpackTangentDN(dockPbr, normalWorldGeometry), 1);
   dockMat.colorNode = Fn(() => {
-    const weed = smoothstep(SEA_LEVEL + 0.014, SEA_LEVEL - 0.008, positionWorld.y).mul(mx_noise_float(positionWorld.mul(36)).mul(0.5).add(0.5));
-    const c = vertexColor().rgb.mul(wetBand.mul(0.38).oneMinus());
-    return vec4(mix(c, vec3(0.03, 0.05, 0.015), weed.mul(0.65)), 1);
+    const weed = smoothstep(SEA_LEVEL + 0.016, SEA_LEVEL - 0.008, positionWorld.y).mul(mx_noise_float(positionWorld.mul(36)).mul(0.5).add(0.5));
+    // Pale encrusted barnacle tideline clinging just above low-water moss on pier pilings.
+    const barnacle = smoothstep(SEA_LEVEL + 0.04, SEA_LEVEL + 0.02, positionWorld.y).mul(smoothstep(SEA_LEVEL + 0.002, SEA_LEVEL + 0.018, positionWorld.y)).mul(smoothstep(0.55, 0.82, mx_noise_float(positionWorld.mul(120)).mul(0.5).add(0.5)));
+    const grain = mix(float(0.76), float(1.06), dockPbr.z);
+    const c = vertexColor().rgb.mul(grain).mul(wetBand.mul(0.38).oneMinus());
+    const withWeed = mix(c, vec3(0.03, 0.05, 0.015), weed.mul(0.65));
+    return vec4(mix(withWeed, vec3(0.55, 0.53, 0.46), barnacle.mul(0.55)), 1);
   })();
-  dockMat.roughnessNode = mix(float(0.85), float(0.22), wetBand);
+  dockMat.roughnessNode = mix(dockPbr.w.clamp(0.66, 0.92), float(0.2), wetBand);
   const dockBuildPos = Fn(() => {
     const progress = build.element(int(attribute<'float'>('aPort', 'float'))) as unknown as Node<'float'>;
     const placed = clamp(progress.sub(attribute<'float'>('aAlong', 'float')).div(0.09), 0, 1);

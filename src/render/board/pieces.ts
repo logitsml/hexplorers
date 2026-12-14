@@ -3,12 +3,12 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, If, attribute, vec2, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, normalWorld, cameraPosition, dot, max, min, pow, normalize, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying, dFdx, dFdy } from 'three/tsl';
+import { Fn, attribute, vec2, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, normalWorld, cameraPosition, dot, max, min, pow, normalize, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying, dFdx, dFdy } from 'three/tsl';
 import { batchMatrix } from '../core/batchMatrix';
-import { bumpedNormal, detailFade, globalSunDir, globalSunTint, vertexAlbedo, weatherWet } from './materials';
+import { detailFade, globalSunDir, globalSunTint, vertexAlbedo, weatherWet } from './materials';
 import { WINDOW_LIGHT, lampColor, lampLevelNode } from '../fx/lamps';
 import { SURFACE, hash2, surfaceMetal, surfaceNormal, surfacePBR, worldScale } from './surfaces';
-import { pbrTextures, perturbModelNormal, sampleGrad2D, unpackTangentDN } from './pbrTextures';
+import { pbrTextures, perturbModelNormal, sampleGrad2D, sampleTriplanarLocal, unpackTangentDN } from './pbrTextures';
 import { cloudShadeHere } from '../env/clouds';
 import type { PlayerColor } from '../../engine';
 import { MeshBuilder, compose } from './geom';
@@ -254,17 +254,17 @@ class Marks {
 
 /** Small props shared by the buildings. */
 function flowerBox(add: Add, x: number, y: number, z: number, w: number, rnd: () => number) {
-  add(box(w, 0.008, 0.01, 0.002), compose(x, y, z), C('#6b4a2e'));
-  const cols = ['#e2483a', '#f2c33a', '#f6efe4', '#d86aa6'];
+  add(box(w, 0.008, 0.01, 0.002), compose(x, y, z), C('#7c5636'));
+  const cols = ['#e64c3c', '#f5c73e', '#f8f2e6', '#dc6eaa'];
   for (let i = 0; i < 5; i++) {
-    const g = new THREE.IcosahedronGeometry(0.0045, 0);
+    const g = new THREE.IcosahedronGeometry(0.0046, 0);
     add(g, compose(x - w / 2 + 0.004 + (i / 4) * (w - 0.008), y + 0.007, z + (rnd() - 0.5) * 0.004), C(cols[Math.floor(rnd() * cols.length)]));
   }
 }
 
 function lantern(add: Add, x: number, y: number, z: number) {
   add(box(0.008, 0.011, 0.008, 0.002), compose(x, y, z), C('#ffd27a'));
-  add(box(0.011, 0.003, 0.011, 0.001), compose(x, y + 0.007, z), C('#2c2420'));
+  add(new THREE.ConeGeometry(0.0078, 0.0048, 4), compose(x, y + 0.0078, z, 0, Math.PI / 4, 0), C('#38322f'));
 }
 
 type Add = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color | ((x: number, y: number, z: number, o: THREE.Color) => void)) => void;
@@ -305,8 +305,8 @@ export function gableWall(w: number, d: number, h: number): THREE.BufferGeometry
   return g;
 }
 
-/** The unit box that rounded boxes are bent from: two segments round each edge. */
-const BOX_SEGMENTS = 5;
+/** The unit box that rounded boxes are bent from: 3 segs/axis keeps smooth bevels at 108 tris vs 300. */
+const BOX_SEGMENTS = 3;
 let unitBox: THREE.BoxGeometry | null = null;
 
 /**
@@ -382,8 +382,11 @@ function seatPlaque(add: (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Co
 export function makeSettlement(color: PlayerColor, seat = -1): THREE.BufferGeometry {
   const pal = PLAYER_PALETTE[color];
   const b = new MeshBuilder();
-  const stone = C('#8e8a84');
-  const beam = isPaleColor(color) ? C('#6b5440') : C('#4a3322');
+  const stone = C('#938f88');
+  const stoneDark = C('#77726b');
+  const brick = C('#a8593c');
+  const iron = C('#45413e');
+  const beam = isPaleColor(color) ? C('#745c46') : C('#543a27');
   const wall = C(pal.light);
   const roof = C(pal.dark);
   const W = 0.12, D = 0.1, H = 0.062;
@@ -391,80 +394,115 @@ export function makeSettlement(color: PlayerColor, seat = -1): THREE.BufferGeome
     b.addGeometry(g, m, c);
     g.dispose();
   };
-  // Footing of coursed stone.
+  // Footing of coursed ashlar stone with dressed corner quoins.
   b.surfaceId = SURFACE.stone;
   add(box(W + 0.014, 0.016, D + 0.014, 0.004), compose(0, 0.008, 0), stone);
   // Hand-troweled limewash stucco walls and gable ends.
   b.surfaceId = SURFACE.plaster;
   add(box(W, H, D, 0.003), compose(0, 0.016 + H / 2, 0), wall);
   add(gableWall(W, D - 0.002, 0.05), compose(0, 0.016 + H, 0), wall);
-  // Timber frame: corner posts, sill and lintel band, cross braces on the front.
+  // Timber frame on all four walls: corner posts, sill & eaves beams, front cross-brace & rafter tails.
   b.surfaceId = SURFACE.timber;
   for (const sx of [-1, 1])
     for (const sz of [-1, 1]) add(box(0.009, H, 0.009, 0.002), compose(sx * (W / 2 - 0.002), 0.016 + H / 2, sz * (D / 2 - 0.002)), beam);
-  for (const sz of [-1, 1]) add(box(W + 0.004, 0.008, 0.008, 0.002), compose(0, 0.016 + H - 0.004, sz * (D / 2)), beam);
-  add(box(0.006, H * 0.95, 0.006, 0.0015), compose(-W * 0.22, 0.016 + H / 2, D / 2 + 0.001, 0, 0, 0.62), beam);
-  // Roof (tiled in courses) and ridge.
+  for (const sz of [-1, 1]) {
+    add(box(W + 0.004, 0.008, 0.008, 0.002), compose(0, 0.016 + H - 0.004, sz * (D / 2)), beam);
+    add(box(W + 0.004, 0.006, 0.007, 0.0015), compose(0, 0.019, sz * (D / 2)), beam);
+  }
+  for (const sx of [-1, 1]) {
+    add(box(0.007, 0.007, D + 0.004, 0.0015), compose(sx * (W / 2), 0.016 + H - 0.004, 0), beam);
+    // Exposed timber rafter tails peeking out beneath both eaves.
+    for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(0.012, 0.004, 0.004), compose(sx * (W / 2 + 0.008), 0.016 + H - 0.003, i * 0.022), beam);
+  }
+  add(new THREE.BoxGeometry(0.006, H * 0.95, 0.006), compose(-W * 0.22, 0.016 + H / 2, D / 2 + 0.001, 0, 0, 0.62), beam);
+  // Shingled gable roof with capped ridge beam.
   b.surfaceId = SURFACE.roof;
   add(gable(W, D, 0.055), compose(0, 0.016 + H - 0.002, 0), roof);
-  b.surfaceId = SURFACE.plain;
-  add(box(0.012, 0.01, D + 0.03, 0.003), compose(0, 0.016 + H + 0.052, 0), roof.clone().offsetHSL(0, 0, -0.06));
-  // Chimney.
+  add(box(0.013, 0.01, D + 0.032, 0.003), compose(0, 0.016 + H + 0.052, 0), roof.clone().offsetHSL(0, 0, -0.06));
+  // Running-bond brick chimney stack with corbelled stone crown & twin clay chimney pots.
+  b.surfaceId = SURFACE.brick;
+  const chX = W * 0.26, chZ = -D * 0.2;
+  add(box(0.018, 0.045, 0.018, 0.0025), compose(chX, 0.016 + H + 0.035, chZ), brick);
   b.surfaceId = SURFACE.stone;
-  add(box(0.018, 0.045, 0.018, 0.003), compose(W * 0.26, 0.016 + H + 0.035, -D * 0.2), stone);
-  b.surfaceId = SURFACE.plain;
-  add(box(0.022, 0.006, 0.022, 0.002), compose(W * 0.26, 0.016 + H + 0.06, -D * 0.2), stone.clone().offsetHSL(0, 0, -0.1));
+  add(box(0.023, 0.006, 0.023, 0.002), compose(chX, 0.016 + H + 0.059, chZ), stoneDark);
+  b.surfaceId = SURFACE.brick;
+  for (const dz of [-0.0042, 0.0042]) add(new THREE.CylinderGeometry(0.003, 0.0036, 0.009, 8), compose(chX, 0.016 + H + 0.066, chZ + dz), C('#b86848'));
   const mk = new Marks(b);
   const rnd = seeded(7);
   const front = D / 2 + 0.002;
+  b.surfaceId = SURFACE.timber;
   if (seat >= 0) {
     // Both gables carry the seat's emblem so a house reads clearly from every orbit angle.
     seatPlaque(add, seat, 0, 0.016 + H + 0.017, front - 0.001, 0.024, C('#3a2717'), MARK_INK, 1);
     seatPlaque(add, seat, 0, 0.016 + H + 0.017, -(front - 0.001), 0.024, C('#3a2717'), MARK_INK, -1);
   }
-  // Plank door with a little gabled canopy and a stone step.
+  // Plank oak door with iron hinges, gabled porch canopy on timber corbels & stone threshold step.
   b.surfaceId = SURFACE.timber;
-  add(box(0.024, 0.038, 0.006, 0.002), compose(W * 0.18, 0.016 + 0.019, front), C('#3b2616'));
-  add(box(0.003, 0.034, 0.007, 0.001), compose(W * 0.18, 0.016 + 0.019, front + 0.001), C('#2a1a0e'));
+  add(box(0.024, 0.038, 0.006, 0.002), compose(W * 0.18, 0.016 + 0.019, front), C('#4d321d'));
+  add(new THREE.BoxGeometry(0.003, 0.034, 0.007), compose(W * 0.18, 0.016 + 0.019, front + 0.001), C('#352112'));
+  for (const s2 of [-1, 1]) add(new THREE.BoxGeometry(0.0035, 0.013, 0.0035), compose(W * 0.18 + s2 * 0.014, 0.016 + 0.037, front + 0.004, 0.65, 0, 0), beam);
+  b.surfaceId = SURFACE.metal;
+  for (const hy of [0.026, 0.044]) add(new THREE.BoxGeometry(0.011, 0.0022, 0.0018), compose(W * 0.18 - 0.005, hy, front + 0.0032), iron);
   b.surfaceId = SURFACE.roof;
-  add(gable(0.032, 0.014, 0.012, 0.003, 0.004), compose(W * 0.18, 0.016 + 0.041, front + 0.006, 0, Math.PI / 2, 0), roof);
+  add(gable(0.034, 0.016, 0.012, 0.003, 0.004), compose(W * 0.18, 0.016 + 0.041, front + 0.006, 0, Math.PI / 2, 0), roof);
   b.surfaceId = SURFACE.stone;
-  add(box(0.032, 0.006, 0.014, 0.002), compose(W * 0.18, 0.003, front + 0.008), stone.clone().offsetHSL(0, 0, 0.06));
-  b.surfaceId = SURFACE.plain;
-  // Front window: frame, mullion cross, green shutters and a flower box.
+  add(box(0.034, 0.0065, 0.016, 0.002), compose(W * 0.18, 0.0032, front + 0.009), stone.clone().offsetHSL(0, 0, 0.06));
+  // Front window: glowing glass, timber mullions, stone sill, painted shutters & flower box.
   const wy = 0.016 + H * 0.58;
+  b.surfaceId = SURFACE.plain;
   mk.lit(() => add(box(0.02, 0.018, 0.005, 0.0015), compose(-W * 0.18, wy, front), C('#ffcf7a')));
-  add(box(0.0022, 0.019, 0.006, 0.0008), compose(-W * 0.18, wy, front + 0.001), beam);
-  add(box(0.021, 0.0022, 0.006, 0.0008), compose(-W * 0.18, wy, front + 0.001), beam);
-  for (const s2 of [-1, 1]) add(box(0.009, 0.02, 0.003, 0.001), compose(-W * 0.18 + s2 * 0.016, wy, front + 0.002), C(pal.dark).offsetHSL(0, -0.1, -0.05));
-  mk.swaying(wy - 0.008, 0.01, 0.25, () => flowerBox(add, -W * 0.18, wy - 0.013, front + 0.006, 0.024, rnd));
-  // Side windows.
+  b.surfaceId = SURFACE.timber;
+  add(new THREE.BoxGeometry(0.0022, 0.019, 0.006), compose(-W * 0.18, wy, front + 0.001), beam);
+  add(new THREE.BoxGeometry(0.021, 0.0022, 0.006), compose(-W * 0.18, wy, front + 0.001), beam);
+  for (const s2 of [-1, 1]) add(new THREE.BoxGeometry(0.009, 0.02, 0.003), compose(-W * 0.18 + s2 * 0.016, wy, front + 0.002), C(pal.dark).offsetHSL(0, -0.1, -0.05));
+  b.surfaceId = SURFACE.stone;
+  add(new THREE.BoxGeometry(0.026, 0.0035, 0.008), compose(-W * 0.18, wy - 0.01, front + 0.002), stone);
+  b.surfaceId = SURFACE.plain;
+  mk.swaying(wy - 0.008, 0.01, 0.25, () => flowerBox(add, -W * 0.18, wy - 0.014, front + 0.0065, 0.024, rnd));
+  // Side windows with timber mullions & stone sills.
   mk.lit(() => {
     add(box(0.005, 0.018, 0.02, 0.0015), compose(W / 2 + 0.002, wy, 0), C('#ffcf7a'));
     add(box(0.005, 0.018, 0.02, 0.0015), compose(-W / 2 - 0.002, wy, 0), C('#ffcf7a'));
   });
-  // Lantern by the door, lit at dusk (forged iron bracket).
+  for (const sx of [-1, 1]) {
+    b.surfaceId = SURFACE.timber;
+    add(new THREE.BoxGeometry(0.006, 0.019, 0.0022), compose(sx * (W / 2 + 0.0025), wy, 0), beam);
+    add(new THREE.BoxGeometry(0.006, 0.0022, 0.021), compose(sx * (W / 2 + 0.0025), wy, 0), beam);
+    b.surfaceId = SURFACE.stone;
+    add(new THREE.BoxGeometry(0.008, 0.0035, 0.025), compose(sx * (W / 2 + 0.003), wy - 0.01, 0), stone);
+  }
+  // Lantern by the door, lit at dusk (forged iron bracket & cap).
   b.surfaceId = SURFACE.metal;
-  add(box(0.0025, 0.012, 0.0025, 0.0008), compose(W * 0.18 + 0.02, 0.016 + 0.046, front + 0.004), C('#2c2420'));
+  add(new THREE.BoxGeometry(0.0025, 0.012, 0.0025), compose(W * 0.18 + 0.02, 0.016 + 0.046, front + 0.004), iron);
   b.surfaceId = SURFACE.plain;
   mk.lit(() => lantern(add, W * 0.18 + 0.02, 0.016 + 0.036, front + 0.006));
-  // Woodpile under the eave and a water barrel.
+  // Stacked timber firewood under the eave & an iron-hooped oak water barrel.
+  b.surfaceId = SURFACE.timber;
   for (let i = 0; i < 6; i++) {
     const log = new THREE.CylinderGeometry(0.0045, 0.0045, 0.034, 6);
-    add(log, compose(-W / 2 - 0.01, 0.006 + Math.floor(i / 3) * 0.0085, -0.02 + (i % 3) * 0.0095 + Math.floor(i / 3) * 0.0045, Math.PI / 2, 0, 0), C(i % 2 ? '#7a5434' : '#8d6640'));
+    add(log, compose(-W / 2 - 0.01, 0.006 + Math.floor(i / 3) * 0.0085, -0.02 + (i % 3) * 0.0095 + Math.floor(i / 3) * 0.0045, Math.PI / 2, 0, 0), C(i % 2 ? '#835b3a' : '#986e46'));
   }
-  add(new THREE.CylinderGeometry(0.009, 0.0085, 0.02, 10), compose(W / 2 + 0.012, 0.01, D / 2 - 0.012), (_x, y, _z, o) => o.set(Math.abs(y - 0.01) > 0.006 ? '#3d3a36' : '#7b5636'));
-  // Kitchen garden behind a picket fence, with a laundry line on two posts.
+  add(new THREE.CylinderGeometry(0.009, 0.0086, 0.02, 10), compose(W / 2 + 0.012, 0.01, D / 2 - 0.012), C('#855e3c'));
+  b.surfaceId = SURFACE.metal;
+  for (const hy of [0.0045, 0.0155]) add(new THREE.TorusGeometry(0.0091, 0.001, 4, 10).rotateX(Math.PI / 2), compose(W / 2 + 0.012, hy, D / 2 - 0.012), iron);
+  // Kitchen garden behind a white timber picket fence, with cabbages, two plump pumpkins & swaying linen laundry.
   const gz = -D / 2 - 0.035;
-  for (let i = 0; i < 7; i++) add(box(0.003, 0.016, 0.003, 0.0008), compose(-0.05 + i * 0.017, 0.008, gz - 0.025), C('#e9dcc2'));
-  add(box(0.105, 0.0025, 0.0025, 0.0008), compose(0.001, 0.012, gz - 0.025), C('#e9dcc2'));
+  b.surfaceId = SURFACE.timber;
+  for (let i = 0; i < 7; i++) add(new THREE.BoxGeometry(0.003, 0.016, 0.003), compose(-0.05 + i * 0.017, 0.008, gz - 0.025), C('#ebe0c8'));
+  add(new THREE.BoxGeometry(0.105, 0.0025, 0.0025), compose(0.001, 0.012, gz - 0.025), C('#ebe0c8'));
+  add(new THREE.BoxGeometry(0.092, 0.004, 0.028), compose(0, 0.002, gz - 0.012), C('#6d5034'));
+  b.surfaceId = SURFACE.plain;
   for (let r = 0; r < 2; r++)
     for (let i = 0; i < 5; i++) {
-      const g = new THREE.IcosahedronGeometry(0.0055, 0);
-      add(g, compose(-0.04 + i * 0.02, 0.005, gz - 0.006 - r * 0.012), C(r ? '#5f8f3a' : '#7aa346'));
+      const pumpkin = r === 1 && (i === 1 || i === 4);
+      const g = new THREE.IcosahedronGeometry(pumpkin ? 0.0062 : 0.0055, 0);
+      if (pumpkin) g.scale(1.1, 0.82, 1.1);
+      add(g, compose(-0.04 + i * 0.02, 0.006, gz - 0.006 - r * 0.012), C(pumpkin ? '#e28832' : r ? '#5f8f3a' : '#7aa346'));
     }
-  for (const x of [-0.05, 0.05]) add(box(0.0025, 0.05, 0.0025, 0.0008), compose(x, 0.025, gz + 0.012), beam);
-  add(box(0.1, 0.0008, 0.0008, 0.0003), compose(0, 0.048, gz + 0.012), C('#d8cbb0'));
+  b.surfaceId = SURFACE.timber;
+  for (const x of [-0.05, 0.05]) add(new THREE.BoxGeometry(0.0025, 0.05, 0.0025), compose(x, 0.025, gz + 0.012), beam);
+  b.surfaceId = SURFACE.canvas;
+  add(new THREE.BoxGeometry(0.1, 0.0008, 0.0008), compose(0, 0.048, gz + 0.012), C('#d8cbb0'));
   const cloths = ['#f2ece0', pal.base, '#a9c2d6', '#e8d27a'];
   mk.swaying(0.048, 0.022, 1, () => {
     cloths.forEach((c, i) => {
@@ -490,6 +528,7 @@ export function makeScaffold(): THREE.BufferGeometry {
   const timber = C('#8a6a44'), board = C('#b08a5a'), rope = C('#c9b48a');
   const X = 0.088, Z = 0.074, H = 0.13;
   const poles: [number, number][] = [[-X, -Z], [X, -Z], [-X, Z], [X, Z], [0, -Z], [0, Z], [-X, 0], [X, 0]];
+  b.surfaceId = SURFACE.timber;
   for (const [x, z] of poles) {
     const pole = new THREE.CylinderGeometry(0.0022, 0.0026, H, 5);
     b.addGeometry(pole, compose(x, H / 2, z), timber);
@@ -509,13 +548,25 @@ export function makeScaffold(): THREE.BufferGeometry {
       deck.dispose();
     }
   }
-  // Braces corner to corner across the long faces, and a lashing at each top.
+  // Braces corner to corner across the long faces, and a builder's ladder leaning against the front lift.
   for (const s of [-1, 1]) {
     const len = Math.hypot(X * 2, 0.09);
     const brace = new THREE.BoxGeometry(len, 0.0022, 0.0022);
     b.addGeometry(brace, compose(0, 0.05 + 0.045, s * (Z + 0.0025), 0, 0, Math.atan2(0.09, X * 2) * s), timber);
     brace.dispose();
   }
+  for (const lx of [0.025, 0.045]) {
+    const rail = new THREE.BoxGeometry(0.0022, 0.105, 0.0022);
+    b.addGeometry(rail, compose(lx, 0.051, Z + 0.018, -0.18, 0, 0), board);
+    rail.dispose();
+  }
+  for (let r = 0; r < 6; r++) {
+    const u = (r + 0.6) / 6;
+    const rung = new THREE.BoxGeometry(0.022, 0.0018, 0.0018);
+    b.addGeometry(rung, compose(0.035, u * 0.094, Z + 0.027 - u * 0.018), board);
+    rung.dispose();
+  }
+  b.surfaceId = SURFACE.canvas;
   for (const [x, z] of poles) {
     const tie = new THREE.CylinderGeometry(0.0032, 0.0032, 0.004, 5);
     b.addGeometry(tie, compose(x, H - 0.006, z), rope);
@@ -527,16 +578,18 @@ export function makeScaffold(): THREE.BufferGeometry {
 export function makeCity(color: PlayerColor, seat = -1): THREE.BufferGeometry {
   const pal = PLAYER_PALETTE[color];
   const b = new MeshBuilder();
-  const stone = C('#9a958d');
-  const stoneDark = C('#7b766f');
+  const stone = C('#9c978f');
+  const stoneDark = C('#7c7770');
+  const brick = C('#a8593c');
+  const iron = C('#45413e');
+  const brass = C('#deb764');
   const wall = C(pal.light);
   const roof = C(pal.dark);
-  const beam = isPaleColor(color) ? C('#6b5440') : C('#4a3322');
+  const beam = isPaleColor(color) ? C('#745c46') : C('#543a27');
   const add = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color | ((x: number, y: number, z: number, o: THREE.Color) => void)) => {
     b.addGeometry(g, m, c);
     g.dispose();
   };
-  // Coursed stone (blocks and joints in the shader) and tiled roofs.
   const masonry = (fn: () => void) => {
     b.surfaceId = SURFACE.stone;
     fn();
@@ -548,88 +601,154 @@ export function makeCity(color: PlayerColor, seat = -1): THREE.BufferGeometry {
     b.surfaceId = SURFACE.plain;
   };
   const stoneMid = stone.clone().lerp(stoneDark, 0.2);
-  // Plinth.
-  masonry(() => add(box(0.21, 0.018, 0.16, 0.005), compose(0, 0.009, 0), stoneMid));
-  // Main hall (limewash stucco walls, tiled roof, heavy timber corner beams).
+  // Ashlar stone plinth & main threshold step.
+  masonry(() => {
+    add(box(0.21, 0.018, 0.16, 0.005), compose(0, 0.009, 0), stoneMid);
+    add(box(0.044, 0.007, 0.016, 0.002), compose(-0.015, 0.0035, 0.01 + 0.055 + 0.012), stone);
+  });
+  // Main hall (limewash stucco walls, tiled gable roof with ridge cap, full 4-wall timber frame).
   const HW = 0.15, HD = 0.11, HH = 0.08;
   b.surfaceId = SURFACE.plaster;
   add(box(HW, HH, HD, 0.003), compose(-0.015, 0.018 + HH / 2, 0.01), wall);
   add(gableWall(HW, HD - 0.002, 0.06), compose(-0.015, 0.018 + HH, 0.01), wall);
-  b.surfaceId = SURFACE.plain;
-  tiled(() => add(gable(HW, HD, 0.065), compose(-0.015, 0.018 + HH - 0.002, 0.01), roof));
+  tiled(() => {
+    add(gable(HW, HD, 0.065), compose(-0.015, 0.018 + HH - 0.002, 0.01), roof);
+    add(box(0.013, 0.01, HD + 0.032, 0.003), compose(-0.015, 0.018 + HH + 0.062, 0.01), roof.clone().offsetHSL(0, 0, -0.06));
+  });
   b.surfaceId = SURFACE.timber;
-  for (const sx of [-1, 1]) add(box(0.009, HH, 0.009, 0.002), compose(-0.015 + sx * (HW / 2 - 0.002), 0.018 + HH / 2, 0.01 + HD / 2 - 0.002), beam);
-  add(box(HW + 0.004, 0.008, 0.008, 0.002), compose(-0.015, 0.018 + HH - 0.004, 0.01 + HD / 2), beam);
-  b.surfaceId = SURFACE.plain;
-  // Tower (stone) with crenellated band and conical roof.
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) add(box(0.009, HH, 0.009, 0.002), compose(-0.015 + sx * (HW / 2 - 0.002), 0.018 + HH / 2, 0.01 + sz * (HD / 2 - 0.002)), beam);
+  for (const sz of [-1, 1]) {
+    add(box(HW + 0.004, 0.008, 0.008, 0.002), compose(-0.015, 0.018 + HH - 0.004, 0.01 + sz * (HD / 2)), beam);
+    add(box(HW + 0.004, 0.006, 0.007, 0.0015), compose(-0.015, 0.021, 0.01 + sz * (HD / 2)), beam);
+  }
+  // Coursed stone tower with corbelled crenellated parapet & bell-cast flared shingled spire.
   const tx = 0.055, tz = -0.035, TR = 0.034, TH = 0.17;
-  masonry(() => add(new THREE.CylinderGeometry(TR, TR * 1.08, TH, 18, 6), compose(tx, 0.018 + TH / 2, tz), stoneMid));
-  add(new THREE.CylinderGeometry(TR * 1.18, TR * 1.18, 0.012, 18, 1), compose(tx, 0.018 + TH, tz), stoneDark);
-  tiled(() => add(new THREE.ConeGeometry(TR * 1.32, 0.085, 18, 2), compose(tx, 0.018 + TH + 0.048, tz), roof));
-  // Flag pole.
+  masonry(() => {
+    add(new THREE.CylinderGeometry(TR, TR * 1.09, TH, 18, 6), compose(tx, 0.018 + TH / 2, tz), stoneMid);
+    add(new THREE.CylinderGeometry(TR * 1.19, TR * 1.15, 0.013, 18, 1), compose(tx, 0.018 + TH, tz), stoneDark);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      add(box(0.009, 0.011, 0.007, 0.0015), compose(tx + Math.cos(a) * TR * 1.13, 0.018 + TH + 0.0105, tz + Math.sin(a) * TR * 1.13, 0, -a, 0), stoneDark);
+      add(new THREE.BoxGeometry(0.006, 0.009, 0.006), compose(tx + Math.cos(a) * TR * 1.06, 0.018 + TH - 0.009, tz + Math.sin(a) * TR * 1.06, 0, -a, 0), stone);
+    }
+  });
+  const cone = new THREE.ConeGeometry(TR * 1.32, 0.088, 18, 4);
+  const cp = cone.getAttribute('position');
+  for (let i = 0; i < cp.count; i++) {
+    const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i);
+    const u = (y + 0.044) / 0.088;
+    const flare = 1 + (1 - u) * (1 - u) * 0.14;
+    cp.setXYZ(i, x * flare, y, z * flare);
+  }
+  cone.computeVertexNormals();
+  tiled(() => add(cone, compose(tx, 0.018 + TH + 0.049, tz), roof));
+  // Brushed-brass finial ball + timber flag pole.
+  b.surfaceId = SURFACE.metal;
+  add(new THREE.SphereGeometry(0.005, 8, 6), compose(tx, 0.018 + TH + 0.094, tz), brass);
   b.surfaceId = SURFACE.timber;
-  add(new THREE.CylinderGeometry(0.0018, 0.0018, 0.06, 5), compose(tx, 0.018 + TH + 0.11, tz), C('#3d2b1c'));
-  // Annex cottage.
+  add(new THREE.CylinderGeometry(0.0018, 0.0018, 0.06, 5), compose(tx, 0.018 + TH + 0.11, tz), C('#4a3423'));
+  // Annex cottage with timber corner framing & shingled gable.
   b.surfaceId = SURFACE.plaster;
   add(box(0.06, 0.05, 0.06, 0.003), compose(-0.07, 0.018 + 0.025, -0.045), wall);
-  b.surfaceId = SURFACE.plain;
+  b.surfaceId = SURFACE.timber;
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) add(new THREE.BoxGeometry(0.006, 0.05, 0.006), compose(-0.07 + sx * 0.029, 0.018 + 0.025, -0.045 + sz * 0.029), beam);
   tiled(() => add(gable(0.06, 0.06, 0.035, 0.008), compose(-0.07, 0.018 + 0.049, -0.045, 0, Math.PI / 2, 0), roof));
-  // Chimney on the hall.
-  masonry(() => add(box(0.016, 0.04, 0.016, 0.003), compose(-0.06, 0.018 + HH + 0.04, 0.0), stone));
+  // Running-bond brick hall chimney with stone cap & twin pots.
+  b.surfaceId = SURFACE.brick;
+  add(box(0.016, 0.04, 0.016, 0.0025), compose(-0.06, 0.018 + HH + 0.04, 0.0), brick);
+  masonry(() => add(box(0.021, 0.0055, 0.021, 0.0015), compose(-0.06, 0.018 + HH + 0.061, 0.0), stoneDark));
+  b.surfaceId = SURFACE.brick;
+  for (const dz of [-0.0036, 0.0036]) add(new THREE.CylinderGeometry(0.0026, 0.0032, 0.008, 7), compose(-0.06, 0.018 + HH + 0.067, dz), C('#b86848'));
   const mk = new Marks(b);
   const rnd = seeded(11);
   const front = 0.01 + HD / 2 + 0.002;
-  if (seat >= 0) seatPlaque(add, seat, -0.015, 0.018 + HH + 0.021, front - 0.001, 0.028, C('#3a2717'), MARK_INK);
-  // Arched double door with a canopy and forged-iron lanterns either side.
   b.surfaceId = SURFACE.timber;
-  add(box(0.03, 0.045, 0.006, 0.002), compose(-0.015, 0.018 + 0.0225, front), C('#3b2616'));
-  add(new THREE.CylinderGeometry(0.015, 0.015, 0.006, 12, 1, false, 0, Math.PI), compose(-0.015, 0.018 + 0.045, front, Math.PI / 2, 0, Math.PI / 2), C('#3b2616'));
+  if (seat >= 0) seatPlaque(add, seat, -0.015, 0.018 + HH + 0.021, front - 0.001, 0.028, C('#3a2717'), MARK_INK);
+  // Arched double oak door with iron hinges, canopy & flanking forged-iron lanterns.
+  b.surfaceId = SURFACE.timber;
+  add(box(0.03, 0.045, 0.006, 0.002), compose(-0.015, 0.018 + 0.0225, front), C('#4d321d'));
+  add(new THREE.CylinderGeometry(0.015, 0.015, 0.006, 12, 1, false, 0, Math.PI), compose(-0.015, 0.018 + 0.045, front, Math.PI / 2, 0, Math.PI / 2), C('#4d321d'));
+  add(new THREE.BoxGeometry(0.0022, 0.044, 0.0068), compose(-0.015, 0.018 + 0.0225, front + 0.0008), C('#322012'));
+  b.surfaceId = SURFACE.metal;
+  for (const s2 of [-1, 1]) for (const hy of [0.03, 0.05]) add(new THREE.BoxGeometry(0.009, 0.002, 0.0018), compose(-0.015 + s2 * 0.009, hy, front + 0.0032), iron);
   tiled(() => add(gable(0.04, 0.016, 0.014, 0.003, 0.004), compose(-0.015, 0.018 + 0.064, front + 0.007, 0, Math.PI / 2, 0), roof));
   for (const s2 of [-1, 1]) {
     b.surfaceId = SURFACE.metal;
-    add(box(0.0025, 0.012, 0.0025, 0.0008), compose(-0.015 + s2 * 0.026, 0.018 + 0.05, front + 0.004), C('#2c2420'));
+    add(new THREE.BoxGeometry(0.0025, 0.012, 0.0025), compose(-0.015 + s2 * 0.026, 0.018 + 0.05, front + 0.004), iron);
     b.surfaceId = SURFACE.plain;
     mk.lit(() => lantern(add, -0.015 + s2 * 0.026, 0.018 + 0.04, front + 0.006));
   }
-  // Hall windows with shutters and flower boxes; tower arrow slits; annex window.
+  // Hall windows with timber mullions, shutters, stone sills & flower boxes; tower slits & annex window.
   for (const wx of [-0.05, 0.02]) {
+    b.surfaceId = SURFACE.plain;
     mk.lit(() => add(box(0.018, 0.022, 0.005, 0.0015), compose(wx, 0.018 + HH * 0.6, front), C('#ffcf7a')));
-    add(box(0.0022, 0.023, 0.006, 0.0008), compose(wx, 0.018 + HH * 0.6, front + 0.001), beam);
-    for (const s2 of [-1, 1]) add(box(0.008, 0.023, 0.003, 0.001), compose(wx + s2 * 0.0145, 0.018 + HH * 0.6, front + 0.002), C(pal.dark).offsetHSL(0, -0.1, -0.05));
-    mk.swaying(0.018 + HH * 0.6 - 0.012, 0.01, 0.25, () => flowerBox(add, wx, 0.018 + HH * 0.6 - 0.016, front + 0.006, 0.022, rnd));
+    b.surfaceId = SURFACE.timber;
+    add(new THREE.BoxGeometry(0.0022, 0.023, 0.006), compose(wx, 0.018 + HH * 0.6, front + 0.001), beam);
+    add(new THREE.BoxGeometry(0.019, 0.0022, 0.006), compose(wx, 0.018 + HH * 0.6, front + 0.001), beam);
+    for (const s2 of [-1, 1]) add(new THREE.BoxGeometry(0.008, 0.023, 0.003), compose(wx + s2 * 0.0145, 0.018 + HH * 0.6, front + 0.002), C(pal.dark).offsetHSL(0, -0.1, -0.05));
+    b.surfaceId = SURFACE.stone;
+    add(new THREE.BoxGeometry(0.024, 0.0035, 0.008), compose(wx, 0.018 + HH * 0.6 - 0.012, front + 0.002), stone);
+    b.surfaceId = SURFACE.plain;
+    mk.swaying(0.018 + HH * 0.6 - 0.012, 0.01, 0.25, () => flowerBox(add, wx, 0.018 + HH * 0.6 - 0.016, front + 0.0065, 0.022, rnd));
   }
+  b.surfaceId = SURFACE.plain;
   mk.lit(() => {
     for (const h of [0.45, 0.72]) add(box(0.006, 0.02, 0.005, 0.0015), compose(tx, 0.018 + TH * h, tz + TR + 0.001), C('#ffcf7a'));
     add(box(0.005, 0.016, 0.014, 0.0015), compose(-0.07 - 0.031, 0.018 + 0.027, -0.045), C('#ffcf7a'));
   });
-  // Merlons around the tower top.
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    add(box(0.009, 0.01, 0.007, 0.0015), compose(tx + Math.cos(a) * TR * 1.12, 0.018 + TH + 0.01, tz + Math.sin(a) * TR * 1.12, 0, -a, 0), stoneDark);
-  }
-  // A long banner hanging down the tower face in the player's colour.
+  // Woven canvas swallowtail banner hanging down the stone tower face.
+  b.surfaceId = SURFACE.canvas;
   mk.swaying(0.018 + TH * 0.88, 0.07, 0.6, () => {
-    add(new THREE.BoxGeometry(0.018, 0.06, 0.0015, 1, 6, 1), compose(tx + TR * 0.72, 0.018 + TH * 0.68, tz + TR * 0.72, 0, -Math.PI / 4, 0), (_x, y, _z, o) => o.set(Math.abs(y - (0.018 + TH * 0.68)) < 0.006 ? pal.trim : pal.base));
+    const bGeo = new THREE.BoxGeometry(0.018, 0.062, 0.0015, 2, 6, 1);
+    const bp = bGeo.getAttribute('position');
+    for (let i = 0; i < bp.count; i++) {
+      // Swallowtail notch at the bottom centre of the banner.
+      if (bp.getY(i) < -0.025 && Math.abs(bp.getX(i)) < 0.004) bp.setY(i, bp.getY(i) + 0.012);
+    }
+    bGeo.computeVertexNormals();
+    add(bGeo, compose(tx + TR * 0.72, 0.018 + TH * 0.68, tz + TR * 0.72, 0, -Math.PI / 4, 0), (_x, y, _z, o) => o.set(Math.abs(y - (0.018 + TH * 0.68)) < 0.006 ? pal.trim : pal.base));
   });
-  // Market stall: posts, a striped awning in the player's colour, crates of produce.
+  // Market stall: timber posts, woven striped sagged canvas awning, plank counter & produce.
   const mx = 0.075, mz = 0.07;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(box(0.003, 0.04, 0.003, 0.0008), compose(mx + sx * 0.022, 0.02, mz + sz * 0.014), beam);
+  b.surfaceId = SURFACE.timber;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(new THREE.BoxGeometry(0.0032, 0.04, 0.0032), compose(mx + sx * 0.022, 0.02, mz + sz * 0.014), beam);
+  b.surfaceId = SURFACE.canvas;
   mk.swaying(0.042, 0.012, 0.3, () => {
-    for (let i = 0; i < 6; i++) add(new THREE.BoxGeometry(0.0085, 0.002, 0.036), compose(mx - 0.021 + i * 0.0084, 0.043 - (i % 2) * 0.0005, mz, 0.18, 0, 0), C(i % 2 ? pal.trim : pal.base));
+    for (let i = 0; i < 6; i++) {
+      const strip = new THREE.BoxGeometry(0.0085, 0.002, 0.036, 1, 1, 4);
+      const sp = strip.getAttribute('position');
+      for (let k = 0; k < sp.count; k++) {
+        const u = (sp.getZ(k) + 0.018) / 0.036;
+        sp.setY(k, sp.getY(k) - Math.sin(u * Math.PI) * 0.0024);
+      }
+      strip.computeVertexNormals();
+      add(strip, compose(mx - 0.021 + i * 0.0084, 0.043 - (i % 2) * 0.0005, mz, 0.18, 0, 0), C(i % 2 ? pal.trim : pal.base));
+    }
   });
-  add(box(0.046, 0.014, 0.024, 0.002), compose(mx, 0.007, mz), C('#8a6440'));
-  const produce = ['#d24a3a', '#f0b43a', '#7aa346', '#c78a4a'];
+  b.surfaceId = SURFACE.timber;
+  add(box(0.046, 0.014, 0.024, 0.002), compose(mx, 0.007, mz), C('#946e48'));
+  b.surfaceId = SURFACE.plain;
+  const produce = ['#d64c3a', '#f2b83a', '#7aa346', '#d68a3e'];
   for (let i = 0; i < 8; i++) {
     const g = new THREE.IcosahedronGeometry(0.0042, 0);
     add(g, compose(mx - 0.018 + (i % 4) * 0.012, 0.017, mz - 0.006 + Math.floor(i / 4) * 0.012), C(produce[i % 4]));
   }
-  // A stone well with glossy still water and a little roof.
+  // Stone well with glossy still water, timber windlass roller, crank & little hanging bucket.
   const wx2 = -0.085, wz2 = 0.065;
-  masonry(() => add(new THREE.CylinderGeometry(0.014, 0.015, 0.016, 12, 1, true), compose(wx2, 0.008, wz2), stoneMid));
+  masonry(() => {
+    add(new THREE.CylinderGeometry(0.014, 0.0155, 0.016, 12, 1, true), compose(wx2, 0.008, wz2), stoneMid);
+    add(new THREE.TorusGeometry(0.0142, 0.0024, 5, 12).rotateX(Math.PI / 2), compose(wx2, 0.016, wz2), stone);
+  });
   b.surfaceId = SURFACE.water;
   add(new THREE.CircleGeometry(0.0125, 12), compose(wx2, 0.012, wz2, -Math.PI / 2, 0, 0), C('#2c4452'));
   b.surfaceId = SURFACE.timber;
-  for (const s2 of [-1, 1]) add(box(0.0025, 0.03, 0.0025, 0.0008), compose(wx2 + s2 * 0.013, 0.031, wz2), beam);
+  for (const s2 of [-1, 1]) add(new THREE.BoxGeometry(0.0028, 0.03, 0.0028), compose(wx2 + s2 * 0.013, 0.031, wz2), beam);
+  add(new THREE.CylinderGeometry(0.0024, 0.0024, 0.026, 6).rotateZ(Math.PI / 2), compose(wx2, 0.033, wz2), C('#a37b4d'));
+  add(new THREE.CylinderGeometry(0.0038, 0.0032, 0.007, 7), compose(wx2 + 0.003, 0.022, wz2), C('#7c5737'));
+  b.surfaceId = SURFACE.metal;
+  add(new THREE.BoxGeometry(0.005, 0.0018, 0.0018), compose(wx2 + 0.0165, 0.033, wz2), iron);
   tiled(() => add(gable(0.032, 0.02, 0.012, 0.003, 0.003), compose(wx2, 0.045, wz2), roof));
   const g = b.build(false);
   return mk.apply(g);
@@ -759,19 +878,25 @@ export function makeRoad(color: PlayerColor): THREE.BufferGeometry {
     b.addGeometry(kerb, compose(0, 0.015, s * (W / 2 - 0.0085)), (_x, y, _z, o) => o.set(pal.base).offsetHSL(0, 0, y > 0.028 ? 0.05 : 0));
     kerb.dispose();
   }
-  b.surfaceId = SURFACE.plain;
-  // Bollards at the four corners, capped in the trim colour.
+  // Turned stone corner bollards with neck collar and domed trim finial.
+  const bollardPts = [
+    new THREE.Vector2(0.0074, 0),
+    new THREE.Vector2(0.0068, 0.004),
+    new THREE.Vector2(0.0062, 0.024),
+    new THREE.Vector2(0.0052, 0.027),
+    new THREE.Vector2(0.0065, 0.03),
+    new THREE.Vector2(0.0058, 0.033),
+    new THREE.Vector2(0.0034, 0.037),
+    new THREE.Vector2(0, 0.0385),
+  ];
+  const bollard = new THREE.LatheGeometry(bollardPts, 10);
+  b.surfaceId = SURFACE.stone;
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      // On the kerb's outer edge, leaving the full width between them for carts.
-      const post = new THREE.CylinderGeometry(0.0058, 0.0066, 0.032, 8, 1, true);
-      b.addGeometry(post, compose(sx * (L / 2 - 0.011), 0.03 + 0.016, sz * (W / 2 - 0.0055)), C(pal.base));
-      post.dispose();
-      const cap = new THREE.SphereGeometry(0.006, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2);
-      b.addGeometry(cap, compose(sx * (L / 2 - 0.011), 0.062, sz * (W / 2 - 0.0055)), C(pal.trim));
-      cap.dispose();
+      b.addGeometry(bollard, compose(sx * (L / 2 - 0.011), 0.03, sz * (W / 2 - 0.0055)), (_x, y, _z, o) => o.set(y > 0.059 ? pal.trim : pal.base));
     }
   }
+  bollard.dispose();
   const out = b.build(false);
   if (!out.getAttribute('surface')) out.setAttribute('surface', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count), 1));
   return out;
@@ -909,21 +1034,22 @@ export function makeRobber(): THREE.BufferGeometry {
   const noise = new Noise(77);
   const pts: THREE.Vector2[] = [];
   const profile: [number, number][] = [
-    [0.0, 0.0], [0.074, 0.0], [0.079, 0.012], [0.072, 0.05], [0.064, 0.1], [0.056, 0.15], [0.05, 0.19],
-    [0.052, 0.215], [0.058, 0.232], [0.05, 0.248], [0.03, 0.258], [0.0, 0.26],
+    [0.0, 0.0], [0.082, 0.0], [0.084, 0.008], [0.078, 0.016], [0.072, 0.022],
+    [0.073, 0.055], [0.064, 0.105], [0.055, 0.155], [0.051, 0.192],
+    [0.056, 0.215], [0.062, 0.232], [0.052, 0.249], [0.03, 0.258], [0.0, 0.26],
   ];
   for (const [r, y] of profile) pts.push(new THREE.Vector2(r, y));
   const body = new THREE.LatheGeometry(pts, 48);
   const p = body.getAttribute('position');
-  // Cloak folds that deepen towards the hem; slightly squared shoulders.
+  // Cloak folds that deepen towards the hem above the bevelled cast-pewter plinth; broad shoulder mantle.
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const a = Math.atan2(z, x);
     const r = Math.hypot(x, z);
-    if (r < 1e-5) continue;
-    const hem = Math.max(0, 1 - y / 0.2);
-    const folds = Math.sin(a * 7 + Math.sin(a * 3) * 0.8) * 0.07 * hem + noise.noise2(a * 3, y * 18) * 0.025 * hem;
-    const shoulder = y > 0.2 && y < 0.25 ? 1 + 0.12 * Math.abs(Math.cos(a)) : 1;
+    if (r < 1e-5 || y < 0.021) continue;
+    const hem = Math.max(0, 1 - (y - 0.02) / 0.19);
+    const folds = Math.sin(a * 7 + Math.sin(a * 3) * 0.8) * 0.075 * hem + noise.noise2(a * 3, y * 18) * 0.025 * hem;
+    const shoulder = y > 0.195 && y < 0.252 ? 1 + 0.14 * Math.abs(Math.cos(a)) : 1;
     const k = (1 + folds) * shoulder;
     p.setXYZ(i, x * k, y, z * k);
   }
@@ -931,27 +1057,44 @@ export function makeRobber(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   // Lifted pewter tones (vertexAlbedo squares vertex colour, so darker hexes collapse to pure black
   // and lose the sculpted cloak folds and patina sheen).
-  const cloak = C('#5a5e68');
-  const deep = C('#323640');
+  const cloak = C('#5d616b');
+  const deep = C('#353943');
+  const bronze = C('#847259');
   b.addGeometry(body, new THREE.Matrix4(), (x, y, z, o) => {
     const a = Math.atan2(z, x);
     const crease = Math.sin(a * 7 + Math.sin(a * 3) * 0.8);
-    o.copy(cloak).lerp(deep, Math.max(0, -crease) * 0.45 * Math.max(0, 1 - y / 0.2) + (y < 0.01 ? 0.3 : 0));
+    if (y < 0.02) o.copy(deep).lerp(bronze, y > 0.012 ? 0.35 : 0.12);
+    else o.copy(cloak).lerp(deep, Math.max(0, -crease) * 0.45 * Math.max(0, 1 - y / 0.2));
   });
   body.dispose();
-  // Hood: a sphere pulled into a peak, with a dark recessed opening facing +z.
-  const hood = new THREE.SphereGeometry(0.045, 32, 24);
+  // Knotted waist rope cord cinching the heavy cloak.
+  const cord = new THREE.TorusGeometry(0.056, 0.0055, 7, 24);
+  b.addGeometry(cord, compose(0, 0.145, 0, Math.PI / 2, 0, 0.12), C('#746450'));
+  cord.dispose();
+  // Bulging burlap loot sack slung over the robber's back shoulder.
+  const sack = new THREE.SphereGeometry(0.036, 14, 10);
+  const sp = sack.getAttribute('position');
+  for (let i = 0; i < sp.count; i++) {
+    const sx = sp.getX(i), sy = sp.getY(i), sz = sp.getZ(i);
+    const bulge = 1 + Math.sin(sx * 90 + sy * 70) * 0.08 + (sy < 0 ? 0.15 : -0.1);
+    sp.setXYZ(i, sx * 0.92 * bulge, sy * 1.28, sz * 0.84 * bulge);
+  }
+  sack.computeVertexNormals();
+  b.addGeometry(sack, compose(-0.028, 0.185, -0.048, -0.32, 0.25, 0.35), C('#7d6c56'));
+  sack.dispose();
+  // Hood: a sphere pulled into a peak, with a dark recessed opening facing +z and subtle glinting eyes.
+  const hood = new THREE.SphereGeometry(0.046, 32, 24);
   const hp = hood.getAttribute('position');
   for (let i = 0; i < hp.count; i++) {
     let x = hp.getX(i), y = hp.getY(i), z = hp.getZ(i);
     if (y > 0) {
-      const t = y / 0.045;
-      z -= t * t * 0.02; // peak sweeps back
-      y += t * t * 0.012;
+      const t = y / 0.046;
+      z -= t * t * 0.022; // peak sweeps back
+      y += t * t * 0.013;
     }
     if (z > 0.015) {
       const open = Math.max(0, 1 - Math.hypot(x / 0.03, (y + 0.004) / 0.032));
-      z -= open * 0.03;
+      z -= open * 0.032;
     }
     hp.setXYZ(i, x, y, z);
   }
@@ -961,32 +1104,35 @@ export function makeRobber(): THREE.BufferGeometry {
     o.copy(inOpening ? C('#0b0c0e') : cloak);
   });
   hood.dispose();
+  // Mischievous subtle amber glint eyes peeking from deep inside the hood shadow.
+  for (const s of [-1, 1]) {
+    const eye = new THREE.SphereGeometry(0.0042, 6, 4);
+    b.addGeometry(eye, compose(s * 0.011, 0.284, 0.02), C('#c8b074'));
+    eye.dispose();
+  }
   const g = b.build(false);
   return withGlow(g, () => 0);
 }
 
 export function robberMaterial(night: FloatUniform): THREE.MeshStandardNodeMaterial {
-  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.42, metalness: 0.35 });
-  // Cast-metal patina: broad, low-contrast mottling, a little duller in the hollows, fine cast
-  // pitting close up, and the upper folds rubbed brighter and smoother from years of play.
+  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.42, metalness: 0.48 });
+  // Cast-pewter patina: mipmapped micro-cast grain, rubbed glossy upper folds & wet rain sheen.
   const p = positionGeometry;
   const patina = mx_noise_float(p.mul(24)).mul(0.5).add(0.5);
   const rubbed = smoothstep(0.45, 0.9, normalGeometry.y).mul(smoothstep(0.35, 0.75, mx_noise_float(p.mul(11).add(4.2)).mul(0.5).add(0.5)));
   const upWet = weatherWet.mul(smoothstep(0.25, 0.85, normalWorld.y));
-  const pitFade = detailFade(120).toVar();
-  m.normalNode = Fn(() => {
-    const h = float(0).toVar();
-    If(pitFade.greaterThan(0.002), () => {
-      const castPit = mx_noise_float(p.mul(160)).mul(0.0018);
-      const weave = mx_noise_float(vec3(p.x.mul(220), p.y.mul(90), p.z.mul(220))).mul(0.0012);
-      h.assign(castPit.add(weave).mul(rubbed.mul(0.6).oneMinus()).mul(pitFade));
-    });
-    return bumpedNormal(h, 1);
+  const castTex = pbrTextures().ashlarStone;
+  const castDN = Fn(() => {
+    const dpx = dFdx(p).toVar();
+    const dpy = dFdy(p).toVar();
+    const s = sampleTriplanarLocal(castTex, p, normalGeometry, 11.0, dpx, dpy);
+    return s.dN.mul(0.32).mul(rubbed.mul(0.55).oneMinus());
   })();
+  m.normalNode = perturbModelNormal(castDN, worldScale, 0.48);
   const albedo = vertexAlbedo().mul(patina.mul(0.12).add(0.94)).mul(rubbed.mul(0.35).add(1)).mul(upWet.mul(0.14).oneMinus());
   m.colorNode = vec4(albedo, 1);
-  const dryRough = mix(float(0.55), float(0.3), patina).mul(rubbed.mul(-0.3).add(1));
-  m.roughnessNode = mix(dryRough, float(0.16), upWet);
+  const dryRough = mix(float(0.52), float(0.26), patina).mul(rubbed.mul(-0.32).add(1));
+  m.roughnessNode = mix(dryRough, float(0.15), upWet);
   // Subtle cool moonlit rim on the hooded silhouette at night + bright-pieces lift.
   m.emissiveNode = Fn(() => {
     const view = normalize(cameraPosition.sub(positionWorld));

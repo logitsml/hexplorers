@@ -12,7 +12,7 @@
 
 import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { float, max, mix, positionWorld, select, smoothstep, texture, uniform, uv, vec3, vec4 } from 'three/tsl';
+import { abs, float, max, mix, positionGeometry, positionWorld, select, smoothstep, texture, uniform, uv, vec3, vec4 } from 'three/tsl';
 import type { TileEffects } from '../board/materials';
 import { bumpedNormal, pooled } from '../board/materials';
 import { SEA_LEVEL } from '../board/layout';
@@ -102,12 +102,31 @@ function faceAtlas(pip: string, kind: 'ivory' | 'red' | 'event' = 'ivory') {
     cx.restore();
     if (kind === 'event') {
       const face = VALUE_EVENT[f.v - 1];
-      paintEvent(cx, face, ox + S * 0.16, oy + S * 0.13, S * 0.68);
-      paintEvent(hx, face, ox + S * 0.16, oy + S * 0.13, S * 0.68, '#1a1a1a');
+      // Carved medallion bezel framing each event symbol like an heirloom engraved ivory die.
+      cx.strokeStyle = 'rgba(130, 104, 66, 0.32)';
+      cx.lineWidth = S * 0.018;
+      cx.beginPath();
+      cx.arc(ox + S / 2, oy + S / 2, S * 0.38, 0, Math.PI * 2);
+      cx.stroke();
+      hx.strokeStyle = '#707070';
+      hx.lineWidth = S * 0.024;
+      hx.beginPath();
+      hx.arc(ox + S / 2, oy + S / 2, S * 0.38, 0, Math.PI * 2);
+      hx.stroke();
+      paintEvent(cx, face, ox + S * 0.19, oy + S * 0.17, S * 0.62);
+      paintEvent(hx, face, ox + S * 0.19, oy + S * 0.17, S * 0.62, '#1a1a1a');
       return;
     }
     for (const [px, py] of PIPS[f.v]) {
-      const x = ox + px * S, y = oy + py * S, r = S * 0.086;
+      const x = ox + px * S, y = oy + py * S, r = S * (f.v === 1 ? 0.098 : 0.086);
+      if (f.v === 1) {
+        // Subtle inlaid gilded ring crowning the ace pip on heirloom European dice.
+        cx.strokeStyle = kind === 'red' ? 'rgba(246, 206, 128, 0.55)' : 'rgba(188, 146, 70, 0.45)';
+        cx.lineWidth = S * 0.014;
+        cx.beginPath();
+        cx.arc(x, y, r * 1.45, 0, Math.PI * 2);
+        cx.stroke();
+      }
       // Subtle recessed rim shadow ring around the drilled pip lip.
       cx.fillStyle = kind === 'red' ? 'rgba(50, 10, 8, 0.25)' : 'rgba(78, 56, 36, 0.22)';
       cx.beginPath();
@@ -144,7 +163,8 @@ function faceAtlas(pip: string, kind: 'ivory' | 'red' | 'event' = 'ivory') {
 
 /** A rounded cube whose UVs address the atlas cell of whichever face each vertex lies on. */
 function dieGeometry() {
-  const g = new RoundedBoxGeometry(1, 1, 1, 4, 0.12);
+  // Generous 0.16 corner bevel catches crisp specular rim highlights like hand-tumbled ivory dice.
+  const g = new RoundedBoxGeometry(1, 1, 1, 4, 0.16);
   const pos = g.getAttribute('position'), uvs = g.getAttribute('uv');
   const p = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -489,7 +509,9 @@ export class Dice3D {
     m.opacityNode = dieFade;
     m.alphaHash = true;
     m.normalNode = bumpedNormal(depth, 0.042);
-    const pipFaceRough = mix(float(0.68), float(0.19), smoothstep(0.35, 0.86, depth));
+    // Hand-polished corners stay slightly glossier than face centres; drilled pips read matte lacquer.
+    const edgePolish = smoothstep(0.55, 0.72, abs(positionGeometry).length());
+    const pipFaceRough = mix(float(0.66), mix(float(0.22), float(0.12), edgePolish), smoothstep(0.35, 0.86, depth));
     m.roughnessNode = mix(pipFaceRough, float(0.06), seaWet);
     // Pips flare cleanly on settle; night self-glow extinguishes smoothly as dice submerge so
     // sunken cubes never gleam underwater before vanishing.
