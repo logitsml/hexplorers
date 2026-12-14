@@ -150,13 +150,17 @@ export class ContactMap {
       for (let i = x0; i <= x1; i++) {
         const d = Math.hypot(i + 0.5 - cx, j + 0.5 - cz) / r;
         if (d >= 1) continue;
-        // Full strength over the inner part, then a soft edge.
+        // Two-scale contact profile: crisp dark seam directly under the footing (d < 0.52)
+        // blending into a soft ambient penumbra out to the rim (wear & canopy use the soft disk).
         const e = Math.min(1, Math.max(0, (d - 0.4) / 0.6));
-        const f = 1 - e * e * (3 - 2 * e);
+        const soft = 1 - e * e * (3 - 2 * e);
+        const cCore = Math.min(1, Math.max(0, (d - 0.18) / 0.42));
+        const sharp = 1 - cCore * cCore * (3 - 2 * cCore);
+        const aoF = sharp * 0.62 + soft * 0.38;
         const o = j * S + i;
-        if (ao * f > A[o]) A[o] = ao * f;
-        if (wear * f > W[o]) W[o] = wear * f;
-        if (canopy * f > K[o]) K[o] = canopy * f;
+        if (ao * aoF > A[o]) A[o] = ao * aoF;
+        if (wear * soft > W[o]) W[o] = wear * soft;
+        if (canopy * soft > K[o]) K[o] = canopy * soft;
       }
     }
   }

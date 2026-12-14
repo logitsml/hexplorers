@@ -9,18 +9,18 @@ import type { Terrain } from '../../engine';
 import { Noise } from '../util/noise';
 
 const TOP_COLOR: Record<Terrain, string> = {
-  forest: '#4f7d2c',
-  pasture: '#76aa36',
-  fields: '#8fae45',
-  hills: '#a8613a',
-  mountains: '#8e8c88',
+  forest: '#5f8734',
+  pasture: '#7eb23a',
+  fields: '#97b842',
+  hills: '#ab704f',
+  mountains: '#98948e',
   desert: '#dcc189',
-  // (The expansions' looks as their tiles' rims are coloured: see terrain.ts.)
-  bounty: '#d3ba82',
-  swamp: '#7c8f5d',
+  // (The expansions' looks matched to each tile rim's sqrt-linear PALETTE entry in terrain.ts.)
+  bounty: '#d7b277',
+  swamp: '#a49d75',
   lake: '#6fa259',
   oasis: '#dcc189',
-  castle: '#7c885d',
+  castle: '#8a9666',
   sea: '#2f6f8f',
 };
 
@@ -136,8 +136,11 @@ export function makeHeadland(spec: HeadlandSpec): { top: THREE.BufferGeometry; w
       const y = y0 + dy;
       wp.push(ox + dx * bulge, y, oz + dz * bulge);
       if (li <= 1) c.copy(soil).lerp(base, li === 0 ? 0.5 : 0);
-      else if (y > -0.45) c.copy(strata[(li + j) % 3]);
-      else c.copy(rock).lerp(rockDark, 0.5 + noise.noise2(x0 * 5, li) * 0.5).lerp(algae, y < -0.52 ? 0.35 : 0);
+      else if (y > -0.45) {
+        // Smooth horizontal sedimentary rock bands warped by noise (no angular checkerboard step).
+        const band = Math.sin(y * 36 + noise.noise2(x0 * 4.5, z0 * 4.5) * 2.2) * 0.5 + 0.5;
+        c.copy(strata[0]).lerp(band > 0.5 ? strata[2] : strata[1], Math.abs(band - 0.5) * 1.4);
+      } else c.copy(rock).lerp(rockDark, 0.5 + noise.noise2(x0 * 5, li) * 0.5).lerp(algae, y < -0.52 ? 0.35 : 0);
       wc.push(c.r, c.g, c.b);
     }
   });
@@ -176,8 +179,16 @@ export function makeHeadlandRocks(spec: HeadlandSpec): THREE.BufferGeometry {
       p.setXYZ(k, x * d, y * d * 0.7, z * d);
     }
     g.translate(Math.cos(a) * r + spec.dirX * spec.radius * 0.35, -0.4 + s * 0.15, Math.sin(a) * r + spec.dirZ * spec.radius * 0.35);
+    // Match terrain cliffRock's sqrt(linear) palette so headland boulders don't square to black lumps.
+    const rockA = new THREE.Color('#77716a'), rockB = new THREE.Color('#544e48');
     const col = new Float32Array(p.count * 3);
-    for (let k = 0; k < p.count; k++) col.set([0.25, 0.22, 0.2], k * 3);
+    const rc = new THREE.Color();
+    for (let k = 0; k < p.count; k++) {
+      const py = p.getY(k);
+      const t = THREE.MathUtils.clamp((py + 0.44) / 0.14, 0, 1);
+      rc.copy(rockB).lerp(rockA, t * 0.75 + (noise.noise2(p.getX(k) * 18 + i, p.getZ(k) * 18) * 0.5 + 0.5) * 0.25);
+      col.set([rc.r, rc.g, rc.b], k * 3);
+    }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     parts.push(g);
   }

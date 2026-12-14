@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu';
 import { CORNER_OFFSETS } from '../../../engine/board';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose, displace, smoothSphere, softenNormals, v3 } from '../geom';
+import { SURFACE } from '../surfaces';
 import { propMaterial, tilePropMaterial } from '../materials';
 import type { TileInfo } from '../tiles';
 import type { Decor, Reserved } from '../decor';
@@ -125,6 +126,7 @@ const HIPS: [number, number][] = [
 
 function makePost(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
   const g = new THREE.CylinderGeometry(0.0075, 0.009, 0.07, 6);
   b.addGeometry(g, compose(0, 0.035, 0), (_x, y, _z, o) => o.set(y > 0.066 ? '#b08a5c' : '#7a5636'));
   g.dispose();
@@ -136,6 +138,7 @@ function makePost(): THREE.BufferGeometry {
 
 function makeRail(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
   for (const y of [0.028, 0.054]) {
     const g = new THREE.BoxGeometry(1, 0.007, 0.006);
     b.addGeometry(g, compose(0.5, y, 0), C('#8f6a44'));
@@ -146,12 +149,15 @@ function makeRail(): THREE.BufferGeometry {
 
 function makeTrough(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
   const box = new THREE.BoxGeometry(0.08, 0.022, 0.032);
   b.addGeometry(box, compose(0, 0.016, 0), C('#7a5636'));
   box.dispose();
+  b.surfaceId = SURFACE.water;
   const water = new THREE.BoxGeometry(0.07, 0.002, 0.024);
   b.addGeometry(water, compose(0, 0.026, 0), C('#5d9fb0'));
   water.dispose();
+  b.surfaceId = SURFACE.timber;
   for (const x of [-0.034, 0.034]) {
     const leg = new THREE.BoxGeometry(0.006, 0.012, 0.03);
     b.addGeometry(leg, compose(x, 0.005, 0), C('#5e4128'));
@@ -291,7 +297,7 @@ export class PastureLife implements LifeModule {
     ];
     variants.forEach((v) => this.disposables.push(v.body, v.head, v.leg));
     for (const t of this.tiles) {
-      const woodMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85 });
+      const woodMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85, surfaces: true });
       this.disposables.push(woodMat);
       const loop = this.loops.get(t.hex.id)!;
       const gate = this.gates.get(t.hex.id)!;

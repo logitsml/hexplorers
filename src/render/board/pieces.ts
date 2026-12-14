@@ -3,11 +3,11 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, attribute, vec2, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, normalWorld, cameraPosition, dot, max, pow, normalize, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying } from 'three/tsl';
+import { Fn, If, attribute, vec2, vec3, vec4, uniform, sin, time, positionLocal, positionGeometry, positionWorld, normalGeometry, normalWorld, cameraPosition, dot, max, min, pow, normalize, mx_noise_float, smoothstep, mix, float, floor, fract, step, abs, vertexColor, mat3, varying } from 'three/tsl';
 import { batchMatrix } from '../core/batchMatrix';
 import { bumpedNormal, detailFade, globalSunDir, globalSunTint, vertexAlbedo, weatherWet } from './materials';
 import { WINDOW_LIGHT, lampColor, lampLevelNode } from '../fx/lamps';
-import { SURFACE, hash2, surfacePBR, surfaceShade, worldScale } from './surfaces';
+import { SURFACE, hash2, surfacePBR, worldScale } from './surfaces';
 import { cloudShadeHere } from '../env/clouds';
 import type { PlayerColor } from '../../engine';
 import { MeshBuilder, compose } from './geom';
@@ -163,16 +163,17 @@ export function pieceMaterial(night: FloatUniform, opts: { bright?: boolean } = 
   const sway = attribute<'float'>('sway', 'float');
   const surfId = attribute<'float'>('surface', 'float');
   const own = batch ? batchMatrix(batch) : null;
-  // Roof courses, masonry, kerb joints, planking and sailcloth PBR in each piece's own space.
+  // Roof courses, masonry, plaster, timber, metal, kerb joints, planking and sailcloth PBR in each piece's own space.
   const pbr = surfacePBR(surfId, positionGeometry, normalGeometry, own ? worldScale.mul(varying(mat3(own).mul(vec3(1, 0, 0)).length())) : worldScale);
   const upWet = weatherWet.mul(smoothstep(0.32, 0.84, normalWorld.y));
   const albedo = vertexAlbedo().mul(pbr.x).mul(upWet.mul(0.14).oneMinus());
   m.colorNode = vec4(albedo, 1);
   m.normalNode = bumpedNormal(pbr.y, 0.007);
-  // Glossy glass windows by day (0.10), per-surface satin roof / rough stone / oiled deck / matte sail, slicker in rain.
+  // Glossy glass windows by day (0.10), per-surface roof/stone/plaster/timber/metal/water, slicker in rain.
   const isGlass = smoothstep(0.45, 0.75, glow);
   const baseRough = mix(pbr.z, float(0.1), isGlass);
-  m.roughnessNode = mix(baseRough, float(0.18), upWet.mul(isGlass.oneMinus()));
+  m.roughnessNode = mix(baseRough, min(baseRough, float(0.18)), upWet.mul(isGlass.oneMinus()));
+  m.metalnessNode = pbr.w.mul(isGlass.oneMinus());
   // Cloth, banners and sails move in the breeze (world-pos desynced so neighbouring flags wave independently).
   m.positionNode = Fn(() => {
     const p = positionLocal.toVar();
@@ -391,12 +392,12 @@ export function makeSettlement(color: PlayerColor, seat = -1): THREE.BufferGeome
   // Footing of coursed stone.
   b.surfaceId = SURFACE.stone;
   add(box(W + 0.014, 0.016, D + 0.014, 0.004), compose(0, 0.008, 0), stone);
-  b.surfaceId = SURFACE.plain;
-  // Walls.
+  // Hand-troweled limewash stucco walls and gable ends.
+  b.surfaceId = SURFACE.plaster;
   add(box(W, H, D, 0.003), compose(0, 0.016 + H / 2, 0), wall);
-  // Gable ends.
   add(gableWall(W, D - 0.002, 0.05), compose(0, 0.016 + H, 0), wall);
   // Timber frame: corner posts, sill and lintel band, cross braces on the front.
+  b.surfaceId = SURFACE.timber;
   for (const sx of [-1, 1])
     for (const sz of [-1, 1]) add(box(0.009, H, 0.009, 0.002), compose(sx * (W / 2 - 0.002), 0.016 + H / 2, sz * (D / 2 - 0.002)), beam);
   for (const sz of [-1, 1]) add(box(W + 0.004, 0.008, 0.008, 0.002), compose(0, 0.016 + H - 0.004, sz * (D / 2)), beam);
@@ -420,10 +421,14 @@ export function makeSettlement(color: PlayerColor, seat = -1): THREE.BufferGeome
     seatPlaque(add, seat, 0, 0.016 + H + 0.017, -(front - 0.001), 0.024, C('#3a2717'), MARK_INK, -1);
   }
   // Plank door with a little gabled canopy and a stone step.
+  b.surfaceId = SURFACE.timber;
   add(box(0.024, 0.038, 0.006, 0.002), compose(W * 0.18, 0.016 + 0.019, front), C('#3b2616'));
   add(box(0.003, 0.034, 0.007, 0.001), compose(W * 0.18, 0.016 + 0.019, front + 0.001), C('#2a1a0e'));
+  b.surfaceId = SURFACE.roof;
   add(gable(0.032, 0.014, 0.012, 0.003, 0.004), compose(W * 0.18, 0.016 + 0.041, front + 0.006, 0, Math.PI / 2, 0), roof);
+  b.surfaceId = SURFACE.stone;
   add(box(0.032, 0.006, 0.014, 0.002), compose(W * 0.18, 0.003, front + 0.008), stone.clone().offsetHSL(0, 0, 0.06));
+  b.surfaceId = SURFACE.plain;
   // Front window: frame, mullion cross, green shutters and a flower box.
   const wy = 0.016 + H * 0.58;
   mk.lit(() => add(box(0.02, 0.018, 0.005, 0.0015), compose(-W * 0.18, wy, front), C('#ffcf7a')));
@@ -436,8 +441,10 @@ export function makeSettlement(color: PlayerColor, seat = -1): THREE.BufferGeome
     add(box(0.005, 0.018, 0.02, 0.0015), compose(W / 2 + 0.002, wy, 0), C('#ffcf7a'));
     add(box(0.005, 0.018, 0.02, 0.0015), compose(-W / 2 - 0.002, wy, 0), C('#ffcf7a'));
   });
-  // Lantern by the door, lit at dusk.
+  // Lantern by the door, lit at dusk (forged iron bracket).
+  b.surfaceId = SURFACE.metal;
   add(box(0.0025, 0.012, 0.0025, 0.0008), compose(W * 0.18 + 0.02, 0.016 + 0.046, front + 0.004), C('#2c2420'));
+  b.surfaceId = SURFACE.plain;
   mk.lit(() => lantern(add, W * 0.18 + 0.02, 0.016 + 0.036, front + 0.006));
   // Woodpile under the eave and a water barrel.
   for (let i = 0; i < 6; i++) {
@@ -541,22 +548,29 @@ export function makeCity(color: PlayerColor, seat = -1): THREE.BufferGeometry {
   const stoneMid = stone.clone().lerp(stoneDark, 0.2);
   // Plinth.
   masonry(() => add(box(0.21, 0.018, 0.16, 0.005), compose(0, 0.009, 0), stoneMid));
-  // Main hall.
+  // Main hall (limewash stucco walls, tiled roof, heavy timber corner beams).
   const HW = 0.15, HD = 0.11, HH = 0.08;
+  b.surfaceId = SURFACE.plaster;
   add(box(HW, HH, HD, 0.003), compose(-0.015, 0.018 + HH / 2, 0.01), wall);
   add(gableWall(HW, HD - 0.002, 0.06), compose(-0.015, 0.018 + HH, 0.01), wall);
+  b.surfaceId = SURFACE.plain;
   tiled(() => add(gable(HW, HD, 0.065), compose(-0.015, 0.018 + HH - 0.002, 0.01), roof));
+  b.surfaceId = SURFACE.timber;
   for (const sx of [-1, 1]) add(box(0.009, HH, 0.009, 0.002), compose(-0.015 + sx * (HW / 2 - 0.002), 0.018 + HH / 2, 0.01 + HD / 2 - 0.002), beam);
   add(box(HW + 0.004, 0.008, 0.008, 0.002), compose(-0.015, 0.018 + HH - 0.004, 0.01 + HD / 2), beam);
+  b.surfaceId = SURFACE.plain;
   // Tower (stone) with crenellated band and conical roof.
   const tx = 0.055, tz = -0.035, TR = 0.034, TH = 0.17;
   masonry(() => add(new THREE.CylinderGeometry(TR, TR * 1.08, TH, 18, 6), compose(tx, 0.018 + TH / 2, tz), stoneMid));
   add(new THREE.CylinderGeometry(TR * 1.18, TR * 1.18, 0.012, 18, 1), compose(tx, 0.018 + TH, tz), stoneDark);
   tiled(() => add(new THREE.ConeGeometry(TR * 1.32, 0.085, 18, 2), compose(tx, 0.018 + TH + 0.048, tz), roof));
   // Flag pole.
+  b.surfaceId = SURFACE.timber;
   add(new THREE.CylinderGeometry(0.0018, 0.0018, 0.06, 5), compose(tx, 0.018 + TH + 0.11, tz), C('#3d2b1c'));
   // Annex cottage.
+  b.surfaceId = SURFACE.plaster;
   add(box(0.06, 0.05, 0.06, 0.003), compose(-0.07, 0.018 + 0.025, -0.045), wall);
+  b.surfaceId = SURFACE.plain;
   tiled(() => add(gable(0.06, 0.06, 0.035, 0.008), compose(-0.07, 0.018 + 0.049, -0.045, 0, Math.PI / 2, 0), roof));
   // Chimney on the hall.
   masonry(() => add(box(0.016, 0.04, 0.016, 0.003), compose(-0.06, 0.018 + HH + 0.04, 0.0), stone));
@@ -564,12 +578,15 @@ export function makeCity(color: PlayerColor, seat = -1): THREE.BufferGeometry {
   const rnd = seeded(11);
   const front = 0.01 + HD / 2 + 0.002;
   if (seat >= 0) seatPlaque(add, seat, -0.015, 0.018 + HH + 0.021, front - 0.001, 0.028, C('#3a2717'), MARK_INK);
-  // Arched double door with a canopy and lanterns either side.
+  // Arched double door with a canopy and forged-iron lanterns either side.
+  b.surfaceId = SURFACE.timber;
   add(box(0.03, 0.045, 0.006, 0.002), compose(-0.015, 0.018 + 0.0225, front), C('#3b2616'));
   add(new THREE.CylinderGeometry(0.015, 0.015, 0.006, 12, 1, false, 0, Math.PI), compose(-0.015, 0.018 + 0.045, front, Math.PI / 2, 0, Math.PI / 2), C('#3b2616'));
-  add(gable(0.04, 0.016, 0.014, 0.003, 0.004), compose(-0.015, 0.018 + 0.064, front + 0.007, 0, Math.PI / 2, 0), roof);
+  tiled(() => add(gable(0.04, 0.016, 0.014, 0.003, 0.004), compose(-0.015, 0.018 + 0.064, front + 0.007, 0, Math.PI / 2, 0), roof));
   for (const s2 of [-1, 1]) {
+    b.surfaceId = SURFACE.metal;
     add(box(0.0025, 0.012, 0.0025, 0.0008), compose(-0.015 + s2 * 0.026, 0.018 + 0.05, front + 0.004), C('#2c2420'));
+    b.surfaceId = SURFACE.plain;
     mk.lit(() => lantern(add, -0.015 + s2 * 0.026, 0.018 + 0.04, front + 0.006));
   }
   // Hall windows with shutters and flower boxes; tower arrow slits; annex window.
@@ -604,12 +621,14 @@ export function makeCity(color: PlayerColor, seat = -1): THREE.BufferGeometry {
     const g = new THREE.IcosahedronGeometry(0.0042, 0);
     add(g, compose(mx - 0.018 + (i % 4) * 0.012, 0.017, mz - 0.006 + Math.floor(i / 4) * 0.012), C(produce[i % 4]));
   }
-  // A stone well with a little roof.
+  // A stone well with glossy still water and a little roof.
   const wx2 = -0.085, wz2 = 0.065;
   masonry(() => add(new THREE.CylinderGeometry(0.014, 0.015, 0.016, 12, 1, true), compose(wx2, 0.008, wz2), stoneMid));
-  add(new THREE.CircleGeometry(0.0125, 12), compose(wx2, 0.012, wz2, -Math.PI / 2, 0, 0), C('#1e2a33'));
+  b.surfaceId = SURFACE.water;
+  add(new THREE.CircleGeometry(0.0125, 12), compose(wx2, 0.012, wz2, -Math.PI / 2, 0, 0), C('#2c4452'));
+  b.surfaceId = SURFACE.timber;
   for (const s2 of [-1, 1]) add(box(0.0025, 0.03, 0.0025, 0.0008), compose(wx2 + s2 * 0.013, 0.031, wz2), beam);
-  add(gable(0.032, 0.02, 0.012, 0.003, 0.003), compose(wx2, 0.045, wz2), roof);
+  tiled(() => add(gable(0.032, 0.02, 0.012, 0.003, 0.003), compose(wx2, 0.045, wz2), roof));
   const g = b.build(false);
   return mk.apply(g);
 }
@@ -668,22 +687,39 @@ export function makePennant(color: PlayerColor): THREE.BufferGeometry {
  * matches its city's banners), and lit like them at night and with "Bright pieces".
  */
 export function flagMaterial(night: FloatUniform): THREE.MeshStandardNodeMaterial {
-  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.8, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.84, side: THREE.DoubleSide });
   // A flag flies downwind (BoardView turns each to the wind, see windward) and ripples along its
-  // length: harder and quicker as the wind rises, and in fair weather drooping a little at the fly.
+  // length with per-flag world-position phase desync so neighbouring towers never flutter in lockstep.
   m.positionNode = Fn(() => {
     const p = positionLocal.toVar();
     const u = positionGeometry.x.div(0.05);
-    const w = windTravel.mul(6.4);
+    const seed = dot(floor(positionWorld.xz.mul(2)), vec2(13.7, 29.1));
+    const w = windTravel.mul(6.4).add(seed);
     const reach = windStrength.mul(0.5).add(0.5);
     p.z.addAssign(sin(w.sub(u.mul(6))).mul(0.006).mul(u).mul(reach));
     const droop = u.mul(u).mul(0.004).mul(float(1.6).sub(windStrength).max(0));
     p.y.addAssign(sin(w.mul(0.72).sub(u.mul(4))).mul(0.002).mul(u).sub(droop));
     return p;
   })();
-  const albedo = vertexAlbedo();
+  const weaveFade = detailFade(220).toVar();
+  m.normalNode = Fn(() => {
+    const h = float(0).toVar();
+    If(weaveFade.greaterThan(0.002), () => {
+      h.assign(mx_noise_float(positionGeometry.mul(280)).mul(0.0018).mul(weaveFade));
+    });
+    return bumpedNormal(h, 1);
+  })();
+  const albedo = vertexAlbedo().mul(weatherWet.mul(0.18).oneMinus());
   m.colorNode = vec4(albedo, 1);
-  m.emissiveNode = brightLight(albedo, night);
+  m.roughnessNode = mix(float(0.84), float(0.45), weatherWet);
+  m.emissiveNode = Fn(() => {
+    // Warm sunlit translucency filtering through woven city pennants when backlit.
+    const view = normalize(cameraPosition.sub(positionWorld));
+    const sDir = normalize(globalSunDir);
+    const back = pow(max(dot(view, sDir.negate().add(normalWorld.mul(0.3)).normalize()), 0), 2.5);
+    const sss = albedo.mul(globalSunTint).mul(back.mul(0.42).add(0.05)).mul(cloudShadeHere);
+    return brightLight(albedo, night).add(sss);
+  })();
   return m;
 }
 
@@ -774,6 +810,15 @@ export function roadMaterial(night: FloatUniform): THREE.MeshStandardNodeMateria
   const ez = smoothstep(0, 0.07, fz).mul(smoothstep(1, 0.93, fz));
   const stone = ex.mul(ez);
   const fade = detailFade(1 / cw).mul(strip);
+  const kerbPbr = surfacePBR(surface, positionGeometry, normalGeometry, worldScale);
+  const cobbleGrainFade = detailFade(140).toVar();
+  const cobbleGrain = Fn(() => {
+    const g = float(0).toVar();
+    If(fade.mul(cobbleGrainFade).greaterThan(0.002), () => {
+      g.assign(mx_noise_float(positionGeometry.mul(240)).mul(0.055).mul(cobbleGrainFade));
+    });
+    return g;
+  })();
   m.colorNode = Fn(() => {
     const vc = vertexColor().rgb;
     // The stones: a quarter lighter, a quarter darker, the rest the road's own
@@ -781,16 +826,21 @@ export function roadMaterial(night: FloatUniform): THREE.MeshStandardNodeMateria
     const own = h1.lessThan(0.25).select(light, h1.lessThan(0.5).select(dark, vc));
     const weathered = mix(own, WEATHERED, h2.mul(0.1).add(0.12));
     const joint = dark.mul(0.78);
-    const laid = mix(joint, weathered, stone);
+    const laid = mix(joint, weathered.mul(cobbleGrain.add(1)), stone);
     // Afar, the stones' average.
     const average = mix(mix(vc, mix(light, dark, 0.5), 0.5), WEATHERED, 0.17).mul(0.92);
     const c = mix(mix(vc, average, strip), laid, fade);
     // (Vertex colours are stored as square roots of what they render as: see vertexAlbedo.)
-    return vec4(c.mul(c).mul(surfaceShade(surface, positionGeometry, normalGeometry, worldScale)).mul(weatherWet.mul(0.14).oneMinus()), 1);
+    return vec4(c.mul(c).mul(kerbPbr.x).mul(weatherWet.mul(0.16).oneMinus()), 1);
   })();
-  // Raised, rounded stones: a dome inside each, sunk at the joints (clamped non-negative before sqrt).
-  m.normalNode = bumpedNormal(stone.max(0).sqrt().mul(0.0028).add(h2.mul(0.0005)).mul(fade), 1);
-  m.roughnessNode = mix(mix(float(0.66), float(0.5), stone.mul(fade)), float(0.16), weatherWet);
+  // Raised, rounded stones + chiseled kerb joints + close-up stone micro-grain.
+  const cobbleBump = stone.max(0).sqrt().mul(0.0028).add(h2.mul(0.0005)).add(cobbleGrain.mul(0.006)).mul(fade);
+  const kerbBump = kerbPbr.y.mul(0.006).mul(strip.oneMinus());
+  m.normalNode = bumpedNormal(cobbleBump.add(kerbBump), 1);
+  // Rainwater pools glassily inside the recessed mortar joints between wet cobbles (0.07) while crowns glisten (0.18).
+  const dryRough = mix(kerbPbr.z, mix(float(0.74), float(0.5), stone), fade);
+  const wetJoint = weatherWet.mul(stone.oneMinus()).mul(fade);
+  m.roughnessNode = mix(mix(dryRough, float(0.18), weatherWet), float(0.07), wetJoint);
   // The longest route (its holder's route that wins the award) shimmers faintly gold, a slow glint
   // running along it, so the award's road can be told on the board (`aGlow` per instance, 0..1).
   const glow = attribute<'float'>('aGlow', 'float');
@@ -902,15 +952,31 @@ export function makeRobber(): THREE.BufferGeometry {
 
 export function robberMaterial(night: FloatUniform): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.42, metalness: 0.35 });
-  // Cast-metal patina: broad, low-contrast mottling, a little duller in the hollows, and the
-  // upper folds rubbed brighter and smoother as if handled through many games.
+  // Cast-metal patina: broad, low-contrast mottling, a little duller in the hollows, fine cast
+  // pitting close up, and the upper folds rubbed brighter and smoother from years of play.
   const p = positionGeometry;
   const patina = mx_noise_float(p.mul(24)).mul(0.5).add(0.5);
   const rubbed = smoothstep(0.45, 0.9, normalGeometry.y).mul(smoothstep(0.35, 0.75, mx_noise_float(p.mul(11).add(4.2)).mul(0.5).add(0.5)));
-  const albedo = vertexAlbedo().mul(patina.mul(0.12).add(0.94)).mul(rubbed.mul(0.35).add(1));
+  const upWet = weatherWet.mul(smoothstep(0.25, 0.85, normalWorld.y));
+  const pitFade = detailFade(120).toVar();
+  m.normalNode = Fn(() => {
+    const h = float(0).toVar();
+    If(pitFade.greaterThan(0.002), () => {
+      const castPit = mx_noise_float(p.mul(160)).mul(0.0018);
+      const weave = mx_noise_float(vec3(p.x.mul(220), p.y.mul(90), p.z.mul(220))).mul(0.0012);
+      h.assign(castPit.add(weave).mul(rubbed.mul(0.6).oneMinus()).mul(pitFade));
+    });
+    return bumpedNormal(h, 1);
+  })();
+  const albedo = vertexAlbedo().mul(patina.mul(0.12).add(0.94)).mul(rubbed.mul(0.35).add(1)).mul(upWet.mul(0.14).oneMinus());
   m.colorNode = vec4(albedo, 1);
-  m.roughnessNode = mix(float(0.55), float(0.3), patina).mul(rubbed.mul(-0.3).add(1));
-  // (The robber is near black: it brightens to a dark slate, still clearly the robber.)
-  m.emissiveNode = brightLight(albedo.add(0.05), night);
+  const dryRough = mix(float(0.55), float(0.3), patina).mul(rubbed.mul(-0.3).add(1));
+  m.roughnessNode = mix(dryRough, float(0.16), upWet);
+  // Subtle cool moonlit rim on the hooded silhouette at night + bright-pieces lift.
+  m.emissiveNode = Fn(() => {
+    const view = normalize(cameraPosition.sub(positionWorld));
+    const rim = pow(float(1).sub(max(dot(normalWorld, view), 0)), 3.2).mul(night).mul(0.14);
+    return brightLight(albedo.add(0.05), night).add(vec3(0.45, 0.58, 0.82).mul(rim));
+  })();
   return m;
 }

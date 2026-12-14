@@ -1689,6 +1689,7 @@ export class BoardView {
     this.robber.rotation.y = 0.5;
     this.robberHex = hexId;
     this.blightHex = hexId;
+    this.contactsDirty = true;
   }
 
   /** The hex the robber's blight settles on (eased in update, and only while he is on show); -1: none. */
@@ -1707,6 +1708,7 @@ export class BoardView {
     this.anim.cancel(this.robberTween);
     this.robber.scale.setScalar(ROBBER_SCALE);
     this.blightHex = -1;
+    this.contactsDirty = true;
     this.crows(null);
     this.smokePuff(from, 18);
     const a = this.anim;
@@ -1730,6 +1732,7 @@ export class BoardView {
       sfx.play('step', { volume: 0.52, rate: 0.72, at: { x: target.x, z: target.z } });
       this.world.rig.addShake(0.05);
       this.blightHex = to;
+      this.contactsDirty = true;
       this.crows(to);
       const squash = a.tween({
         duration: 0.32,
@@ -2156,6 +2159,18 @@ export class BoardView {
           for (let u = lo + 0.01; u <= hi - 0.01; u += 0.04) {
             for (const side of [-1, 1]) map.splat('live', f.x + dx * u - dz * side * 0.056, f.z + dz * u + dx * side * 0.056, 0.035, 0.3, 0.25);
           }
+        },
+      });
+    }
+    // Ground the hooded robber with a tight dark contact shadow wherever he stands on land.
+    if (this.robberHex >= 0 && this.robber.visible && this.blightHex === this.robberHex) {
+      const rp = this.robber.position;
+      const reach = 0.22;
+      want.set('robber', {
+        sig: `${rp.x.toFixed(2)},${rp.z.toFixed(2)}`,
+        box: [rp.x - reach, rp.z - reach, rp.x + reach, rp.z + reach],
+        splat: () => {
+          map.splat('live', rp.x, rp.z, 0.16, 0.56, 0.25);
         },
       });
     }

@@ -13,12 +13,12 @@ import type { SeaLift } from './seaLift';
 import { MeshBuilder, compose, smoothSphere } from './geom';
 import { headlandReach, type HeadlandSpec } from './headland';
 import { Rand } from '../util/noise';
-import { Fn, attribute, cameraPosition, clamp, dot, float, int, max, normalize, normalWorld, positionLocal, positionGeometry, positionWorld, pow, sin, uniformArray, uniform, vec2, vec3, vec4, mix, smoothstep, vertexColor, mx_noise_float, texture, uv } from 'three/tsl';
+import { Fn, If, attribute, cameraPosition, clamp, dot, float, int, max, normalize, normalLocal, normalWorld, positionLocal, positionGeometry, positionWorld, pow, sin, uniformArray, uniform, vec2, vec3, vec4, mix, smoothstep, vertexColor, mx_noise_float, texture, uv } from 'three/tsl';
 import type { Animator } from '../util/tween';
 import { ease } from '../util/tween';
 import { release } from './release';
 import { piecesBright } from './pieces';
-import { globalSunDir, globalSunTint, weatherWet } from './materials';
+import { bumpedNormal, detailFade, globalSunDir, globalSunTint, weatherWet } from './materials';
 import { cloudShadeHere } from '../env/clouds';
 import { withUnderwaterCaustics } from '../env/surf';
 import { WIND, windStrength, windTravel } from '../env/wind';
@@ -636,9 +636,18 @@ function harbourParts(): HarbourParts {
     const c = layer.lessThan(1.5).select(edge, layer.lessThan(2.5).select(rim, layer.lessThan(3.5).select(face, layer.lessThan(4.5).select(tail, ribbon))));
     return vec4(c, 1);
   })();
-  // Hulls: worn paint, green waterline grime, and rain wetness sheen on upward deck faces.
+  // Hulls: worn paint, plank wood grain close up, green waterline grime, and rain wetness sheen.
   const woodMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.72 });
   const hullWet = weatherWet.mul(smoothstep(0.3, 0.85, normalWorld.y));
+  const hullDetail = detailFade(120).toVar();
+  woodMat.normalNode = Fn(() => {
+    const h = float(0).toVar();
+    If(hullDetail.greaterThan(0.002), () => {
+      const p = positionGeometry;
+      h.assign(mx_noise_float(vec3(p.x.mul(70), p.y.mul(240), p.z.mul(240))).mul(0.0024).mul(hullDetail));
+    });
+    return bumpedNormal(h, 1);
+  })();
   woodMat.colorNode = Fn(() => {
     const p = positionGeometry;
     const worn = mx_noise_float(p.mul(90)).mul(0.07).add(1);
@@ -651,9 +660,18 @@ function harbourParts(): HarbourParts {
     const p = positionGeometry;
     const weather = mx_noise_float(p.mul(40)).mul(0.05).add(smoothstep(0.08, 0.28, p.y).mul(0.04)).add(1);
     const foot = smoothstep(0.1, 0.078, p.y).mul(0.12);
-    return vertexColor().rgb.mul(weather).mul(foot.oneMinus());
+    return vertexColor().rgb.mul(weather).mul(foot.oneMinus()).mul(weatherWet.mul(0.16).oneMinus());
   })();
   sailMat.colorNode = vec4(sailAlbedo, 1);
+  sailMat.roughnessNode = mix(float(0.92), float(0.55), weatherWet);
+  const sailWeave = detailFade(180).toVar();
+  sailMat.normalNode = Fn(() => {
+    const h = float(0).toVar();
+    If(sailWeave.greaterThan(0.002), () => {
+      h.assign(mx_noise_float(positionGeometry.mul(260)).mul(0.0018).mul(sailWeave));
+    });
+    return bumpedNormal(h, 1);
+  })();
   // Warm backlit sunlight filtering through woven harbour sails (cooled naturally by clouds).
   sailMat.emissiveNode = Fn(() => {
     const view = normalize(cameraPosition.sub(positionWorld));
@@ -662,8 +680,8 @@ function harbourParts(): HarbourParts {
     return sailAlbedo.mul(globalSunTint).mul(back.mul(0.4).add(0.05)).mul(cloudShadeHere);
   })();
   // Live breeze billowing in the gaff sail belly and crisp flutter in the masthead pennant,
-  // pinned cleanly at the mast luff (x ≈ 0.0525). (Where on the sail a point is, from the boat's
-  // own geometry: batched, as on WebGPU, positionLocal already stands on the board.)
+  // pinned cleanly at the mast luff (x ≈ 0.0525). Push along normalLocal (already rotated into
+  // each boat's heading on WebGPU BatchedMesh) so every moored harbour boat billows across its beam.
   sailMat.positionNode = Fn(() => {
     const p = positionLocal.toVar();
     const g = positionGeometry;
@@ -673,7 +691,7 @@ function harbourParts(): HarbourParts {
     const billow = sin(windTravel.mul(2.1).add(positionWorld.x.mul(1.7)).add(positionWorld.z.mul(1.3)).add(g.y.mul(11))).mul(0.5).add(0.5);
     const flutter = sin(windTravel.mul(7.5).add(aft.mul(75)).add(positionWorld.x.mul(5)));
     const push = billow.mul(0.011).add(flutter.mul(pennant.mul(0.007).add(0.0018))).mul(loose).mul(windStrength);
-    p.z.addAssign(push);
+    p.addAssign(normalLocal.mul(push));
     return p;
   })();
   // A boat sailing in from open water fades in as it comes (and out as it puts out to sea):
@@ -695,6 +713,15 @@ function harbourParts(): HarbourParts {
   const short = uniformArray(shortValues, 'float');
   const dockMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
   const wetBand = max(smoothstep(SEA_LEVEL + 0.035, SEA_LEVEL + 0.004, positionWorld.y), weatherWet.mul(smoothstep(0.3, 0.85, normalWorld.y)));
+  const dockDetail = detailFade(95).toVar();
+  dockMat.normalNode = Fn(() => {
+    const h = float(0).toVar();
+    If(dockDetail.greaterThan(0.002), () => {
+      const p = positionWorld;
+      h.assign(mx_noise_float(vec3(p.x.mul(85), p.y.mul(160), p.z.mul(85))).mul(0.0028).mul(dockDetail));
+    });
+    return bumpedNormal(h, 1);
+  })();
   dockMat.colorNode = Fn(() => {
     const weed = smoothstep(SEA_LEVEL + 0.014, SEA_LEVEL - 0.008, positionWorld.y).mul(mx_noise_float(positionWorld.mul(36)).mul(0.5).add(0.5));
     const c = vertexColor().rgb.mul(wetBand.mul(0.38).oneMinus());

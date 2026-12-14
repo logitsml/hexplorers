@@ -22,6 +22,7 @@ import { Seagrass } from './env/seagrass';
 import { Weather } from './env/weather';
 import { sfx } from '../audio/sfx';
 import { DETAIL_LAYER, HEX_APOTHEM, buildSdfField, type SdfField, SEA_LEVEL } from './board/layout';
+import { discSpots } from './board/discSpots';
 import { TileSet, terrainRings } from './board/tiles';
 import { TerrainPool } from './board/terrainPool';
 import { TileEffects, globalSunDir, globalSunTint, skyReflTint, weatherWet } from './board/materials';
@@ -696,15 +697,20 @@ export class World {
     if (this.ext) (life as LifeModule[]).push(new this.ext.RiversLife(ctx), new this.ext.WellsLife(ctx));
     for (const m of life) reserved.push(...m.plan(this.tiles.tiles));
     this.decor = new Decor(this.tiles, this.effects, this.noise, this.stage.quality.foliage, reserved);
-    // Stamp soft grounding AO under tile landmarks (windmills, kilns, mines) and number discs.
+    // Stamp two-scale grounding AO under dry land landmarks (windmills, kilns, mines) and every number disc spot.
     for (const t of this.tiles.tiles) {
       const a = t.shape.features.anchor;
-      if (a) {
+      if (a && t.shape.height(a.x, a.z) > SEA_LEVEL + 0.02) {
         const ax = t.hex.x + a.x, az = t.hex.z + a.z;
-        this.effects.contact.splat('base', ax, az, 0.28, 0.45, 0.55);
+        this.effects.contact.splat('base', ax, az, 0.28, 0.46, 0.55);
       }
       if (t.hex.numbers.length) {
-        this.effects.contact.splat('base', t.hex.x, t.hex.z, 0.24, 0.34, 0);
+        const spots = discSpots(t.hex.numbers.length, t.shape.terrain);
+        for (const sp of spots) {
+          if (t.shape.height(sp.x, sp.z) > SEA_LEVEL + 0.01) {
+            this.effects.contact.splat('base', t.hex.x + sp.x, t.hex.z + sp.z, 0.24 * sp.s, 0.36, 0);
+          }
+        }
       }
     }
     this.effects.contact.commit();

@@ -7,6 +7,7 @@ import { easeAngle, follow } from '../../util/angle';
 import * as THREE from 'three/webgpu';
 import { Rand } from '../../util/noise';
 import { MeshBuilder, compose, displace, smoothSphere } from '../geom';
+import { SURFACE } from '../surfaces';
 import { pooled, tilePropMaterial } from '../materials';
 import type { TileInfo } from '../tiles';
 import type { Reserved } from '../decor';
@@ -35,6 +36,7 @@ function makeMineEntrance(): THREE.BufferGeometry {
   b.addGeometry(back, compose(0, 0.018, -0.03), C('#0d0a08'));
   back.dispose();
   // Timber frame: posts, lintel, braces.
+  b.surfaceId = SURFACE.timber;
   for (const x of [-0.036, 0.036]) {
     const post = new THREE.BoxGeometry(0.009, 0.06, 0.009);
     b.addGeometry(post, compose(x, 0.03, 0.012), timber);
@@ -48,12 +50,14 @@ function makeMineEntrance(): THREE.BufferGeometry {
     b.addGeometry(brace, compose(s * 0.026, 0.05, 0.014, 0, 0, s * 0.8), timber);
     brace.dispose();
   }
-  // Rail stub.
+  // Forged steel rail stub on timber sleepers.
+  b.surfaceId = SURFACE.metal;
   for (const z of [-0.012, 0.012]) {
     const rail = new THREE.BoxGeometry(0.004, 0.004, RAIL_LEN + 0.04);
     b.addGeometry(rail, compose(z, 0.004, RAIL_LEN / 2 - 0.02), C('#55504c'));
     rail.dispose();
   }
+  b.surfaceId = SURFACE.timber;
   for (let i = 0; i < 7; i++) {
     const tie = new THREE.BoxGeometry(0.04, 0.004, 0.008);
     b.addGeometry(tie, compose(0, 0.001, -0.01 + i * 0.028), timber);
@@ -63,6 +67,7 @@ function makeMineEntrance(): THREE.BufferGeometry {
   const lp = new THREE.BoxGeometry(0.004, 0.05, 0.004);
   b.addGeometry(lp, compose(0.05, 0.025, 0.03), timber);
   lp.dispose();
+  b.surfaceId = SURFACE.metal;
   const arm = new THREE.BoxGeometry(0.018, 0.003, 0.003);
   b.addGeometry(arm, compose(0.044, 0.05, 0.03), timber);
   arm.dispose();
@@ -72,6 +77,7 @@ function makeMineEntrance(): THREE.BufferGeometry {
 /** A timber headframe: two raked legs, a cross-beam and a platform; the wheel is separate. */
 function makeHeadframe(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
   const timber = C('#5d4129');
   const light = C('#7c5a3a');
   for (const x of [-0.016, 0.016])
@@ -89,6 +95,7 @@ function makeHeadframe(): THREE.BufferGeometry {
   const top = new THREE.BoxGeometry(0.03, 0.005, 0.026);
   b.addGeometry(top, compose(0, 0.1, 0), light);
   top.dispose();
+  b.surfaceId = SURFACE.plain;
   // Hoist rope down into the shaft.
   const rope = new THREE.CylinderGeometry(0.0009, 0.0009, 0.1, 4);
   b.addGeometry(rope, compose(0.012, 0.06, 0), C('#c9b48a'));
@@ -98,6 +105,7 @@ function makeHeadframe(): THREE.BufferGeometry {
 
 function makeWheel(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.metal;
   const iron = C('#3d3a38');
   const rim = new THREE.TorusGeometry(0.014, 0.0018, 6, 18);
   b.addGeometry(rim, compose(0, 0, 0), iron);
@@ -113,6 +121,7 @@ function makeWheel(): THREE.BufferGeometry {
 /** A little ore shed with a plank roof. */
 function makeShed(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
   const wall = new THREE.BoxGeometry(0.05, 0.034, 0.038);
   b.addGeometry(wall, compose(0, 0.017, 0), C('#8a6a48'));
   wall.dispose();
@@ -150,9 +159,11 @@ function makeMiner(): THREE.BufferGeometry {
 
 function makePick(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.timber;
   const handle = new THREE.BoxGeometry(0.0016, 0.0016, 0.016);
   b.addGeometry(handle, compose(0, 0, 0.008), C('#7c5a3a'));
   handle.dispose();
+  b.surfaceId = SURFACE.metal;
   const head = new THREE.BoxGeometry(0.0016, 0.011, 0.002);
   b.addGeometry(head, compose(0, 0, 0.016), C('#55504c'));
   head.dispose();
@@ -215,9 +226,11 @@ function makeCart(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const iron = C('#4c4744');
   const wood = C('#6f4d31');
+  b.surfaceId = SURFACE.timber;
   const tub = new THREE.BoxGeometry(0.036, 0.022, 0.05);
   b.addGeometry(tub, compose(0, 0.02, 0), wood);
   tub.dispose();
+  b.surfaceId = SURFACE.metal;
   for (const y of [0.012, 0.028]) {
     const band = new THREE.BoxGeometry(0.038, 0.003, 0.052);
     b.addGeometry(band, compose(0, y, 0), iron);
@@ -229,6 +242,7 @@ function makeCart(): THREE.BufferGeometry {
       b.addGeometry(w, compose(x, 0.008, z, 0, 0, Math.PI / 2), iron);
       w.dispose();
     }
+  b.surfaceId = SURFACE.plain;
   // Heap of ore.
   for (let i = 0; i < 6; i++) {
     const o = smoothSphere(0.009, 1);
@@ -343,15 +357,16 @@ export class MountainsLife implements LifeModule {
     for (const t of this.tiles) {
       const sp = this.spots.get(t.hex.id)!;
       const mat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85 });
+      const surfMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.85, surfaces: true });
       const crystalMat = tilePropMaterial(effects, t.hex.id, { roughness: 0.15, metalness: 0.2, emissive: [0.1, 0.25, 0.5] });
-      this.disposables.push(mat, crystalMat);
+      this.disposables.push(mat, surfMat, crystalMat);
       const root = new THREE.Group();
       const y = t.shape.height(sp.x, sp.z) - 0.004;
       root.position.set(t.hex.x + sp.x, y, t.hex.z + sp.z);
       // Local +z points out of the tunnel along the rails.
       root.rotation.y = Math.PI / 2 - sp.yaw;
       root.scale.setScalar(2.1);
-      const ent = props.mesh(entranceGeo, mat);
+      const ent = props.mesh(entranceGeo, surfMat);
       ent.castShadow = ent.receiveShadow = true;
       root.add(ent);
       // Its colour is this mine's lamp: one batched glow on WebGPU, else a material of the tile's own
@@ -382,20 +397,20 @@ export class MountainsLife implements LifeModule {
         root.add(c);
         crystals.push(c);
       }
-      const cart = props.mesh(cartGeo, mat);
+      const cart = props.mesh(cartGeo, surfMat);
       cart.castShadow = true;
       root.add(cart);
       // Headframe with a turning hoist wheel beside the portal, an ore shed opposite.
-      const frame = props.mesh(frameGeo, mat);
+      const frame = props.mesh(frameGeo, surfMat);
       frame.position.set(0.075, 0, 0.02);
       frame.castShadow = frame.receiveShadow = true;
       root.add(frame);
-      const wheel = props.mesh(wheelGeo, mat);
+      const wheel = props.mesh(wheelGeo, surfMat);
       wheel.position.set(0.075, 0.108, 0.02);
       wheel.rotation.y = Math.PI / 2;
       wheel.castShadow = true;
       root.add(wheel);
-      const shed = props.mesh(shedGeo, mat);
+      const shed = props.mesh(shedGeo, surfMat);
       shed.position.set(-0.085, 0, 0.035);
       shed.rotation.y = 0.35;
       shed.castShadow = shed.receiveShadow = true;
@@ -407,7 +422,7 @@ export class MountainsLife implements LifeModule {
       miner.add(body);
       const pick = new THREE.Group();
       pick.position.set(0.004, 0.022, 0);
-      const pickMesh = props.mesh(pickGeo, mat);
+      const pickMesh = props.mesh(pickGeo, surfMat);
       pick.add(pickMesh);
       miner.add(pick);
       miner.position.set(-0.02, 0, RAIL_LEN + 0.012);

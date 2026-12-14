@@ -2,11 +2,12 @@
 // probability pips (6 and 8 in red).
 
 import * as THREE from 'three/webgpu';
-import { Fn, texture, uv, vec2, vec3, vec4, float, attribute, sin, time } from 'three/tsl';
+import { Fn, If, texture, uv, vec2, vec3, vec4, float, attribute, sin, time, max, mix, smoothstep, positionGeometry, normalWorld, mx_noise_float } from 'three/tsl';
 import { PIPS } from '../../engine/constants';
 import { DETAIL_LAYER } from './layout';
 import { capacity } from './instancing';
 import { brightLift } from './pieces';
+import { bumpedNormal, detailFade, weatherWet } from './materials';
 import { writeMatrix, writeValue } from '../util/matrices';
 
 import type { Terrain } from '../../engine';
@@ -112,14 +113,16 @@ function tokenParts(): TokenParts {
     }
     return shared;
   }
-  // Lathe profile: bevelled edge and a slightly domed top.
+  // Lathe profile: bevelled antique brass rim with a subtle raised bezel framing the recessed ivory face.
   const pts = [
     new THREE.Vector2(0, 0),
     new THREE.Vector2(TOKEN_RADIUS - 0.012, 0),
     new THREE.Vector2(TOKEN_RADIUS, 0.01),
-    new THREE.Vector2(TOKEN_RADIUS, THICK - 0.012),
-    new THREE.Vector2(TOKEN_RADIUS - 0.01, THICK),
-    new THREE.Vector2(0, THICK + 0.003),
+    new THREE.Vector2(TOKEN_RADIUS, THICK - 0.01),
+    new THREE.Vector2(TOKEN_RADIUS - 0.008, THICK + 0.0024),
+    new THREE.Vector2(TOKEN_RADIUS - 0.0155, THICK + 0.0024),
+    new THREE.Vector2(TOKEN_RADIUS - 0.0165, THICK - 0.0004),
+    new THREE.Vector2(0, THICK - 0.0004),
   ];
   const canvas = document.createElement('canvas');
   canvas.width = CELL * COLS;
@@ -132,21 +135,46 @@ function tokenParts(): TokenParts {
   // and how strongly it glows.
   const cell = attribute<'vec2'>('aCell', 'vec2');
   const highlight = attribute<'float'>('aGlow', 'float');
-  const faceMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.84, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const faceMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.42, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   // (The canvas is flipped: its first row is the texture's top.)
   const tex = texture(atlas, vec2(uv().x.add(cell.x).div(COLS), uv().y.add(float(ROWS - 1).sub(cell.y)).div(ROWS)));
-  faceMaterial.colorNode = Fn(() => vec4(tex.rgb, 1))();
+  // Detect recessed dark charcoal & crimson engraved ink + border rings directly from face contrast.
+  const inkMask = smoothstep(0.16, 0.44, max(tex.r, max(tex.g, tex.b)).oneMinus().add(max(tex.r.sub(tex.g), 0).mul(1.15))).clamp(0, 1);
+  const upWet = weatherWet.mul(smoothstep(0.3, 0.85, normalWorld.y));
+  faceMaterial.colorNode = Fn(() => vec4(tex.rgb.mul(upWet.mul(0.08).oneMinus()), 1))();
+  const faceDetail = detailFade(120).toVar();
+  faceMaterial.normalNode = Fn(() => {
+    const r = uv().sub(vec2(0.5, 0.5)).length();
+    const lathe = sin(r.mul(180)).mul(0.0005).mul(faceDetail);
+    // Physically recessed engraved numerals, pips and inner hairline ring.
+    const engrave = inkMask.negate().mul(0.0038).mul(detailFade(35));
+    return bumpedNormal(engrave.add(lathe), 1);
+  })();
+  // Satin turned resin-ivory face (0.38) contrasting against matte ink inside the engraved wells (0.78).
+  faceMaterial.roughnessNode = mix(mix(float(0.38), float(0.78), inkMask), float(0.14), upWet);
   faceMaterial.emissiveNode = Fn(() => {
     const pulse = sin(time.mul(6)).mul(0.3).add(0.7);
     // (With "Bright pieces" the discs light themselves as the pieces do, so a number reads at night.)
     return vec3(1.0, 0.75, 0.3).mul(highlight.mul(pulse).mul(0.5)).add(tex.rgb.mul(float(0.02))).add(brightLift(tex.rgb));
   })();
-  const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#d8b77a', roughness: 0.5, metalness: 0 });
-  const rim = new THREE.Color('#d8b77a');
+  // Turned antique brushed brass bezel & rim.
+  const rimMaterial = new THREE.MeshStandardNodeMaterial({ color: '#d4b06a', roughness: 0.34, metalness: 0.72 });
+  const rim = new THREE.Color('#d4b06a');
+  const rimDetail = detailFade(110).toVar();
+  rimMaterial.normalNode = Fn(() => {
+    const h = float(0).toVar();
+    If(rimDetail.greaterThan(0.002), () => {
+      const pg = positionGeometry;
+      const brush = sin(pg.y.mul(420)).mul(0.0007).add(mx_noise_float(pg.mul(180)).mul(0.001));
+      h.assign(brush.mul(rimDetail));
+    });
+    return bumpedNormal(h, 1);
+  })();
+  rimMaterial.roughnessNode = mix(float(0.34), float(0.16), weatherWet);
   rimMaterial.emissiveNode = brightLift(vec3(rim.r, rim.g, rim.b));
   shared = {
     geometry: new THREE.LatheGeometry(pts, 64),
-    faceGeometry: new THREE.CircleGeometry(TOKEN_RADIUS - 0.014, 64),
+    faceGeometry: new THREE.CircleGeometry(TOKEN_RADIUS - 0.0155, 64),
     rimMaterial,
     faceMaterial,
     canvas,
@@ -289,7 +317,7 @@ export class TokenFactory {
     face.userData.cell = cell;
     face.userData.highlight = highlight;
     face.rotation.x = -Math.PI / 2;
-    face.position.y = THICK + 0.005;
+    face.position.y = THICK + 0.0005;
     group.add(face);
     this.stands.push({ body, face });
     this.reserve(this.stands.length);

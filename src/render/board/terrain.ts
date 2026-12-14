@@ -692,7 +692,7 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
   switch (shape.terrain) {
     case 'forest':
       out.copy(PALETTE.forestFloorA).lerp(PALETTE.forestFloorB, n);
-      if (fine > 0.7) out.lerp(PALETTE.moss, 0.45);
+      out.lerp(PALETTE.moss, smoothstep(0.62, 0.82, fine) * 0.45);
       out.lerp(PALETTE.grassB, (1 - m) * 0.35);
       break;
     case 'pasture':
@@ -710,7 +710,7 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
     case 'hills': {
       // Bare clay country: no turf. Dusty, sun-bleached patches and darker damp hollows.
       out.copy(PALETTE.clay).lerp(PALETTE.clayLight, n);
-      if (h < 0.02) out.lerp(PALETTE.clayDark, 0.35);
+      out.lerp(PALETTE.clayDark, smoothstep(0.05, -0.01, h) * 0.35);
       const dust = smoothstep(0.55, 0.85, fine * 0.6 + n * 0.5) * (1 - smoothstep(0.08, 0.2, h));
       out.lerp(PALETTE.clayLight, dust * 0.4 + (1 - m) * 0.2);
       // Freshly cut clay in the pit: bright benches, darker cut faces, wet clay at the bottom.
@@ -719,8 +719,8 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
         const pd = Math.hypot(x - pit.x, z - pit.z) / pit.r;
         if (pd < 1.1) {
           const bench = Math.floor((0.05 - h) / 0.04);
-          tmp2.copy(PALETTE.clayCut).lerp(PALETTE.clayDark, (bench % 2) * 0.18 + (slope > 0.45 ? 0.32 : 0));
-          if (pd < 0.28) tmp2.lerp(PALETTE.clayWet, 0.75);
+          tmp2.copy(PALETTE.clayCut).lerp(PALETTE.clayDark, (bench % 2) * 0.18 + smoothstep(0.32, 0.62, slope) * 0.32);
+          tmp2.lerp(PALETTE.clayWet, smoothstep(0.36, 0.18, pd) * 0.75);
           out.lerp(tmp2, smoothstep(1.1, 0.92, pd));
         }
       }
@@ -731,18 +731,18 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
       // Banded strata, lighter on the ledges and darker in between.
       const band = Math.sin(h * 58 + n * 4) * 0.5 + 0.5;
       out.lerp(band > 0.5 ? PALETTE.rockLight : PALETTE.rockDark, Math.abs(band - 0.5) * 0.45);
-      // A little rust staining and lichen; mostly cool grey stone.
-      if (noise.noise2(wx * 3.1, wz * 3.1) > 0.58) out.lerp(PALETTE.iron, 0.2);
-      if (fine > 0.82 && h < 0.45) out.lerp(PALETTE.lichen, 0.25);
-      if (slope > 0.6) out.lerp(PALETTE.rockDark, 0.3);
+      // Smooth rust staining, lichen and steep-face darkening so vertices never step abruptly.
+      out.lerp(PALETTE.iron, smoothstep(0.46, 0.72, noise.noise2(wx * 3.1, wz * 3.1)) * 0.2);
+      out.lerp(PALETTE.lichen, smoothstep(0.74, 0.9, fine) * smoothstep(0.52, 0.36, h) * 0.25);
+      out.lerp(PALETTE.rockDark, smoothstep(0.45, 0.82, slope) * 0.3);
       // Scree aprons below the cliffs.
-      const scree = smoothstep(0.06, 0.12, h) * (1 - smoothstep(0.22, 0.34, h)) * (slope < 1.3 ? 1 : 0.4);
+      const scree = smoothstep(0.06, 0.12, h) * (1 - smoothstep(0.22, 0.34, h)) * lerp(1, 0.4, smoothstep(1.0, 1.55, slope));
       out.lerp(PALETTE.scree, scree * 0.6);
       // The floor is slate and gravel with only sparse tufts of alpine grass.
       const low = 1 - smoothstep(0.06, 0.16, h);
       const tuft = smoothstep(0.62, 0.82, fine * 0.5 + n * 0.6);
       out.lerp(PALETTE.gravel, low * 0.9);
-      if (fine < 0.3) out.lerp(PALETTE.rockDark, low * 0.3);
+      out.lerp(PALETTE.rockDark, smoothstep(0.38, 0.2, fine) * low * 0.3);
       out.lerp(PALETTE.alpine, low * tuft * 0.5);
       const snowLine = 0.55 + 0.12 * (n - 0.5);
       const snow = smoothstep(snowLine, snowLine + 0.09, h) * (1 - smoothstep(1.0, 1.8, slope) * 0.6);
@@ -783,7 +783,7 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
       const d = shape.features.water!.depth(x, z);
       const pool = shape.features.sites!.pool;
       out.copy(PALETTE.sand).lerp(PALETTE.sandLight, n);
-      if (slope > 0.22) out.lerp(PALETTE.sandShadow, 0.3);
+      out.lerp(PALETTE.sandShadow, smoothstep(0.14, 0.34, slope) * 0.3);
       const pd = Math.hypot(x - pool.x, z - pool.z) - pool.r!;
       const green = smoothstep(0.2, 0.05, pd + (fine - 0.5) * 0.06 + (n - 0.5) * 0.05);
       out.lerp(PALETTE.oasisGrass, green * 0.9);
@@ -804,7 +804,7 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
       out.lerp(PALETTE.goldStreak, smoothstep(0.42, 0.78, bar) * 0.85);
       out.lerp(PALETTE.ironRed, smoothstep(0.25, 0.6, noise.noise2(wx * 3.4 + 11, wz * 3.4)) * 0.55);
       out.lerp(PALETTE.earthDark, smoothstep(0.3, 0.8, slope) * 0.5);
-      if (fine > 0.84 && slope > 0.2) out.lerp(PALETTE.quartz, 0.6);
+      out.lerp(PALETTE.quartz, smoothstep(0.76, 0.92, fine) * smoothstep(0.14, 0.32, slope) * 0.6);
       tmp2.copy(PALETTE.spoil).lerp(PALETTE.spoilRust, smoothstep(0.35, 0.75, Math.sin(h * 140 + n * 5) * 0.5 + 0.5) * 0.7);
       out.lerp(tmp2, spoilAt(shape, x, z));
       out.lerp(PALETTE.wetGravel, smoothstep(0.05, 0.4, shape.features.water!.basin(x, z)) * 0.85);
@@ -817,12 +817,12 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
       const pl = shape.features.plateau!;
       const r = Math.hypot(x, z);
       out.copy(PALETTE.heath).lerp(PALETTE.turf, n * 0.8 + fine * 0.2);
-      if (noise.noise2(wx * 5.3, wz * 5.3) > 0.35) out.lerp(PALETTE.heather, 0.5);
-      const rock = smoothstep(0.14, 0.45, slope) * (r > pl.r ? 1 : 0);
+      out.lerp(PALETTE.heather, smoothstep(0.22, 0.5, noise.noise2(wx * 5.3, wz * 5.3)) * 0.5);
+      const rock = smoothstep(0.14, 0.45, slope) * smoothstep(pl.r - 0.02, pl.r + 0.04, r);
       tmp2.copy(PALETTE.crag).lerp(PALETTE.cragWarm, n);
       const band = Math.sin(h * 70 + n * 3) * 0.5 + 0.5;
       tmp2.lerp(band > 0.5 ? PALETTE.rockLight : PALETTE.cragDark, Math.abs(band - 0.5) * 0.5);
-      if (fine > 0.8) tmp2.lerp(PALETTE.lichen, 0.3);
+      tmp2.lerp(PALETTE.lichen, smoothstep(0.72, 0.88, fine) * 0.3);
       out.lerp(tmp2, rock);
       const scree = smoothstep(0.05, 0.1, h) * (1 - smoothstep(0.14, 0.2, h)) * smoothstep(0.15, 0.4, slope) * (1 - rock * 0.5);
       out.lerp(PALETTE.scree, scree * 0.55);
@@ -835,7 +835,7 @@ export function topColor(shape: TileShape, x: number, z: number, h: number, slop
     case 'desert':
     default:
       out.copy(PALETTE.sand).lerp(PALETTE.sandLight, n);
-      if (slope > 0.22) out.lerp(PALETTE.sandShadow, 0.3);
+      out.lerp(PALETTE.sandShadow, smoothstep(0.14, 0.34, slope) * 0.3);
       break;
   }
   // A river's wet banks and silty bed, over whatever the terrain coloured (see riverCourse.ts).
@@ -981,7 +981,9 @@ export function buildTileGeometry(shape: TileShape, noise: Noise, rings = 36, ba
       occ /= 12;
       const cavity = y - avg / 12;
       const shade = 1 - Math.min(0.5, occ * 0.42) + Math.max(-0.08, Math.min(0.1, cavity * 1.6));
-      tmp.multiplyScalar(shade);
+      // Vertex colours are stored as sqrt(linear) and squared by vertexAlbedo(), so take sqrt(shade)
+      // here to apply true linear horizon AO without double-crushing mountain creases.
+      tmp.multiplyScalar(Math.sqrt(Math.max(0.04, shade)));
       colors[v * 3] = tmp.r;
       colors[v * 3 + 1] = tmp.g;
       colors[v * 3 + 2] = tmp.b;
