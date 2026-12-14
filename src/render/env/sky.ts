@@ -165,11 +165,11 @@ export class IslandSky extends THREE.Mesh {
     const tShell = this.shellDist(direction, H);
     const cloudUV = direction.xz.mul(tShell).mul(this.cloudScale).add(cloudTravel).toVar();
     const base = fbm(cloudUV.mul(1000.0), cloudEvolve).toVar();
-    // Ultra adds a crisp billowed cauliflower octave (1 - |noise|) that sculpts cloud silhouettes.
-    If(ultraTier.greaterThan(0.5).and(this.detail.greaterThan(0.75)), () => {
+    // Crisp billowed cauliflower octave (1 - |noise|) sculpts cloud silhouettes on High & Ultra.
+    If(this.detail.greaterThan(0.75), () => {
       const p5 = cloudUV.mul(16000.0).add(cloudEvolve.mul(4.0));
       const billow5 = float(1.0).sub(abs(noise(p5))).sub(0.55);
-      base.addAssign(billow5.mul(0.13));
+      base.addAssign(billow5.mul(mix(float(0.08), float(0.13), ultraTier)));
     });
     const cloudNoise = base.mul(0.7).add(0.5).clamp(0.0, 1.0).toVar();
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5);
@@ -398,9 +398,10 @@ export class IslandSky extends THREE.Mesh {
           const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0);
           const thinRim = exp(depth.mul(-3.2)).mul(edge.add(0.22));
 
-          // Base shading + silver lining + warm sea/horizon bounce on cloud undersides.
+          // Base shading + cool azure-slate cumulus shadow depth + silver lining + warm horizon bounce.
           const underBounce = mix(this.horizonColor.mul(0.28), vec3(0.48, 0.22, 0.14), twilightWarm).mul(float(1.0).sub(beer)).mul(0.22);
-          const cloudColor = skyAmbient.mul(mix(float(1.0), float(0.62), this.storm)).add(sunColor.mul(directLit)).add(underBounce).toVar();
+          const shadedBelly = skyAmbient.mul(mix(vec3(0.76, 0.85, 1.04), vec3(0.62, 0.65, 0.72), this.storm));
+          const cloudColor = mix(shadedBelly, skyAmbient, sunTrans).add(sunColor.mul(directLit)).add(underBounce).toVar();
           cloudColor.addAssign(sunColor.mul(phase).mul(thinRim).mul(0.32));
           // Twilight underlighting catches golden-rose on cloud bottoms while tops stay deep violet-blue.
           cloudColor.addAssign(vec3(0.55, 0.18, 0.12).mul(twilightWarm).mul(powder).mul(dirY.mul(3.5).clamp(0.0, 1.0).oneMinus().mul(0.55).add(0.35)).mul(this.overcast.mul(0.65).oneMinus()).mul(0.32));
@@ -448,12 +449,22 @@ export class IslandSky extends THREE.Mesh {
         });
       });
 
-      // On the PMREM environment bake sky (detail < 0.25), darken the lower hemisphere into a
-      // realistic ocean/ground bounce so ambient IBL never washes out underside shadows.
+      // On the PMREM environment bake sky (detail < 0.25): add a smooth clamped solar aureole so
+      // brass, iron, windows, ceramic dice and glossy eyes catch a real warm sun reflection without
+      // fireflies, and paint the lower hemisphere with warm sunlit island bounce grading to coastal
+      // sea near the horizon so underside shadows stay warm and naturalistic.
       If(this.detail.lessThan(0.25), () => {
+        const dayK = smoothstep(-0.04, 0.14, vSunDirection.y);
+        const sunAureole = pow(max(dot(direction, vSunDirection), 0.0), 36.0).mul(2.4).mul(dayK).mul(this.overcast.mul(0.7).oneMinus());
+        const sunWarm = mix(vec3(1.0, 0.62, 0.34), vec3(1.0, 0.96, 0.88), smoothstep(0.02, 0.35, vSunDirection.y));
+        texColor.assign(min(texColor.add(sunWarm.mul(sunAureole)), vec3(4.2)));
         const lowerK = smoothstep(0.02, -0.38, direction.y);
+        const downK = smoothstep(-0.08, -0.65, direction.y);
         const nightK = smoothstep(0.06, -0.18, vSunDirection.y);
-        const seaBounce = mix(vec3(this.horizonColor.r, this.horizonColor.g, this.horizonColor.b).mul(vec3(0.24, 0.32, 0.40)), vec3(0.012, 0.018, 0.032), nightK);
+        const coastTint = vec3(this.horizonColor.r, this.horizonColor.g, this.horizonColor.b).mul(vec3(0.26, 0.36, 0.42));
+        const islandWarm = vec3(0.26, 0.24, 0.14);
+        const dayBounce = mix(coastTint, islandWarm, downK).mul(this.overcast.mul(0.35).oneMinus());
+        const seaBounce = mix(dayBounce, vec3(0.012, 0.018, 0.032), nightK);
         texColor.assign(mix(texColor, seaBounce, lowerK));
       });
 

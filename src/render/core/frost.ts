@@ -33,6 +33,8 @@ export class Frost {
   /** Each panel's corner radius (canvas pixels) and how much of it shows (its opacity). */
   readonly looks = uniformArray(Array.from({ length: FROST_MAX }, () => new THREE.Vector4()), 'vec4');
   readonly count = uniform(0, 'int');
+  /** Inner HUD-free canvas rectangle (left, top, right, bottom) where no frosted panel lies. */
+  readonly safeRect = uniform(new THREE.Vector4(0, 0, 0, 0));
   /** The CSS filter's contrast and brightness, as app/glassLight.ts sets them from the sky. */
   readonly contrast = uniform(0.25);
   readonly brightness = uniform(1.65);
@@ -64,16 +66,22 @@ export class Frost {
       blurNode.updateBefore = (f) => (this.active || frameState.dry ? origBlur(f) : undefined);
     }
     const blurred = blurNode.getTextureNode();
-    const { boxes, looks, count } = this;
+    const { boxes, looks, count, safeRect } = this;
     const cover = Fn(() => {
       const m = float(0).toVar();
-      Loop({ start: int(0), end: count, type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
-        const box = boxes.element(i) as unknown as Node<'vec4'>;
-        const look = looks.element(i) as unknown as Node<'vec4'>;
-        const half = box.zw.sub(box.xy).mul(0.5);
-        const q = abs(screenCoordinate.sub(box.xy.add(half))).sub(half.sub(look.x));
-        const d = length(max(q, 0)).add(min(max(q.x, q.y), 0)).sub(look.x);
-        m.assign(max(m, clamp(float(0.5).sub(d), 0, 1).mul(look.y)));
+      const insideSafe = screenCoordinate.x.greaterThan(safeRect.x)
+        .and(screenCoordinate.x.lessThan(safeRect.z))
+        .and(screenCoordinate.y.greaterThan(safeRect.y))
+        .and(screenCoordinate.y.lessThan(safeRect.w));
+      If(insideSafe.not(), () => {
+        Loop({ start: int(0), end: count, type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
+          const box = boxes.element(i) as unknown as Node<'vec4'>;
+          const look = looks.element(i) as unknown as Node<'vec4'>;
+          const half = box.zw.sub(box.xy).mul(0.5);
+          const q = abs(screenCoordinate.sub(box.xy.add(half))).sub(half.sub(look.x));
+          const d = length(max(q, 0)).add(min(max(q.x, q.y), 0)).sub(look.x);
+          m.assign(max(m, clamp(float(0.5).sub(d), 0, 1).mul(look.y)));
+        });
       });
       return m;
     })();

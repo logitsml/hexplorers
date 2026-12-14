@@ -986,7 +986,9 @@ export class Ocean {
         // Layer 1 of two-layer foam: submerged aerated turquoise bubble veil under surf, whitecaps and waterfall plumes.
         const subBubble = max(bubbleCloud, max(foam.mul(0.52), plumeF.mul(0.75)));
         const aerated = mix(clear, vec3(0.16, 0.45, 0.47), plumeF.mul(0.52)).add(vec3(0.055, 0.21, 0.22).mul(subBubble).mul(0.14));
-        const col = mix(aerated, silt.xyz, muddy.mul(0.85));
+        // Subtle waterline contact meniscus occlusion right where pier pilings, cliff toes and hulls enter the sea.
+        const meniscus = mix(float(0.84), float(1.0), smoothstep(0.008, 0.14, thickness));
+        const col = mix(aerated, silt.xyz, muddy.mul(0.85)).mul(meniscus);
         // The swell seen from above: modulate water body subtly by wave facet orientation before SSS.
         const swellLit = dot(swellNormal, this.sunDir);
         const facet = swellLit.sub(this.sunDir.y).add(dot(worldNormal, this.sunDir).sub(swellLit).mul(0.4)).mul(mix(float(1.8), float(0.7), farFade));
@@ -1198,7 +1200,8 @@ export class Ocean {
         }
       }
       const prevDetail = opts.skyDetail?.value ?? 1;
-      if (opts.skyDetail) opts.skyDetail.value = 0;
+      // 0.5 skips cirrus & sun-march while keeping unified horizon mist so reflected sky meets the horizon seamlessly.
+      if (opts.skyDetail) opts.skyDetail.value = 0.5;
       try {
         return renderMirror(frame);
       } finally {

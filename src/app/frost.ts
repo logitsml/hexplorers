@@ -124,6 +124,7 @@ export function frostPanels(world: World) {
     for (const el of panels) release(el);
     panels = [];
     frost.count.value = 0;
+    frost.safeRect.value.set(0, 0, 0, 0);
     frost.setActive(false);
     treeDirty = true;
   };
@@ -169,6 +170,7 @@ export function frostPanels(world: World) {
     const layerStyle = getComputedStyle(layer);
     if (layerStyle.visibility === 'hidden' || layerStyle.display === 'none' || Number(layerStyle.opacity) <= 0.01) {
       frost.count.value = 0;
+      frost.safeRect.value.set(0, 0, 0, 0);
       frost.setActive(false);
       return;
     }
@@ -204,6 +206,23 @@ export function frostPanels(world: World) {
       (frost.looks.array[n] as import('three').Vector4).set(Math.min(corner, r.width / 2, r.height / 2) * kx, shown, 0, 0);
       n++;
     }
+    const cw = stage.canvas.width, ch = stage.canvas.height;
+    let sL = 0, sT = 0, sR = cw, sB = ch;
+    for (let i = 0; i < n; i++) {
+      const b = frost.boxes.array[i] as import('three').Vector4;
+      // Push whichever edge of the central HUD-free inset rectangle requires the smallest cut so
+      // the majority of the island viewport skips the 20-box SDF loop completely.
+      const pad = 2;
+      const cutL = b.z + pad - sL, cutR = sR - (b.x - pad), cutT = b.w + pad - sT, cutB = sB - (b.y - pad);
+      if (cutL <= 0 || cutR <= 0 || cutT <= 0 || cutB <= 0) continue;
+      const m = Math.min(cutL, cutR, cutT, cutB);
+      if (m === cutT) sT = b.w + pad;
+      else if (m === cutB) sB = b.y - pad;
+      else if (m === cutL) sL = b.z + pad;
+      else sR = b.x - pad;
+    }
+    if (n > 0 && sR - sL > 16 && sB - sT > 16) frost.safeRect.value.set(sL, sT, sR, sB);
+    else frost.safeRect.value.set(0, 0, 0, 0);
     frost.count.value = n;
     frost.setActive(n > 0);
   });

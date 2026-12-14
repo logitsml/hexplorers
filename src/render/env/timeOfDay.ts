@@ -6,6 +6,7 @@ import { keepNormals } from '../util/mrt';
 import { uniform, vec4, vec3, Fn, abs, float, max, mix, pow, sin, time, attribute, smoothstep, step, cameraProjectionMatrix, modelViewMatrix, positionGeometry, screenSize, normalize, positionWorld, cameraPosition } from 'three/tsl';
 import type { Stage } from '../core/stage';
 import { frameState } from '../util/frame';
+import { envSpecularBoost } from '../core/prepassLighting';
 
 export type TimeMode = 'dynamic' | 'daytime' | 'morning' | 'noon' | 'golden' | 'dusk' | 'night';
 
@@ -48,12 +49,12 @@ interface Key {
 
 // Keyframes around the day (azimuth in degrees, clockwise from north).
 const KEYS: Key[] = [
-  { t: 0.0, elev: 4, az: 80, sun: '#ffb07a', sunI: 2.0, hemiSky: '#b4b2d6', hemiGround: '#5b4a3a', hemiI: 0.4, fog: '#e3c9b8', exposure: 1.12, env: 0.28, turbidity: 6, rayleigh: 2.2, night: 0.15, wb: [1.05, 1.0, 0.96], shadow: ['#6f78b8', 0.1], light: ['#ffc9a0', 0.08], sat: 1.04 },
-  { t: 0.12, elev: 24, az: 120, sun: '#ffe2bd', sunI: 3.35, hemiSky: '#aac6ee', hemiGround: '#6f6a45', hemiI: 0.52, fog: '#c7dbe6', exposure: 1.0, env: 0.32, turbidity: 3.2, rayleigh: 1.4, night: 0, wb: [1.03, 1.0, 0.97], shadow: ['#6b8cc4', 0.08], light: ['#ffe6c8', 0.05], sat: 1.08 },
-  { t: 0.25, elev: 52, az: 200, sun: '#fff6ea', sunI: 3.75, hemiSky: '#a8c4ea', hemiGround: '#6f6a45', hemiI: 0.45, fog: '#bcd6e6', exposure: 0.96, env: 0.34, turbidity: 2.6, rayleigh: 1.2, night: 0, wb: [1.02, 1.0, 0.97], shadow: ['#6e88aa', 0.06], light: ['#fff4e0', 0.03], sat: 1.08 },
-  { t: 0.36, elev: 36, az: 268, sun: '#fff1de', sunI: 3.75, hemiSky: '#a9c5ec', hemiGround: '#6f6a45', hemiI: 0.52, fog: '#bfd5e2', exposure: 1.02, env: 0.32, turbidity: 3.2, rayleigh: 1.35, night: 0, wb: [1.03, 1.0, 0.965], shadow: ['#6d8cc2', 0.07], light: ['#ffeed6', 0.04], sat: 1.08 },
-  { t: 0.45, elev: 13, az: 292, sun: '#ffcf96', sunI: 3.35, hemiSky: '#a9bcd6', hemiGround: '#766a45', hemiI: 0.5, fog: '#e8cdb0', exposure: 1.15, env: 0.3, turbidity: 4.8, rayleigh: 2.0, night: 0.05, wb: [1.06, 1.0, 0.93], shadow: ['#576697', 0.12], light: ['#ffcf96', 0.08], sat: 1.12 },
-  { t: 0.52, elev: 3, az: 300, sun: '#ff9a5c', sunI: 2.0, hemiSky: '#a99ac6', hemiGround: '#4a3a30', hemiI: 0.34, fog: '#8a6a62', exposure: 1.18, env: 0.24, turbidity: 8, rayleigh: 3.0, night: 0.45, wb: [1.07, 0.99, 0.94], shadow: ['#594a82', 0.14], light: ['#ffa070', 0.08], sat: 1.08 },
+  { t: 0.0, elev: 4, az: 80, sun: '#ffb07a', sunI: 2.0, hemiSky: '#b4b2d6', hemiGround: '#7d644b', hemiI: 0.42, fog: '#e3c9b8', exposure: 1.12, env: 0.28, turbidity: 6, rayleigh: 2.2, night: 0.15, wb: [1.05, 1.0, 0.96], shadow: ['#6f78b8', 0.1], light: ['#ffc9a0', 0.08], sat: 1.04 },
+  { t: 0.12, elev: 24, az: 120, sun: '#ffe2bd', sunI: 3.35, hemiSky: '#aac6ee', hemiGround: '#968a52', hemiI: 0.55, fog: '#c7dbe6', exposure: 1.0, env: 0.32, turbidity: 3.2, rayleigh: 1.4, night: 0, wb: [1.03, 1.0, 0.97], shadow: ['#6b8cc4', 0.08], light: ['#ffe6c8', 0.05], sat: 1.08 },
+  { t: 0.25, elev: 52, az: 200, sun: '#fff6ea', sunI: 3.75, hemiSky: '#a8c4ea', hemiGround: '#928c50', hemiI: 0.48, fog: '#bcd6e6', exposure: 0.96, env: 0.34, turbidity: 2.6, rayleigh: 1.2, night: 0, wb: [1.02, 1.0, 0.97], shadow: ['#6e88aa', 0.06], light: ['#fff4e0', 0.03], sat: 1.08 },
+  { t: 0.36, elev: 36, az: 268, sun: '#fff1de', sunI: 3.75, hemiSky: '#a9c5ec', hemiGround: '#99884e', hemiI: 0.55, fog: '#bfd5e2', exposure: 1.02, env: 0.32, turbidity: 3.2, rayleigh: 1.35, night: 0, wb: [1.03, 1.0, 0.965], shadow: ['#6d8cc2', 0.07], light: ['#ffeed6', 0.04], sat: 1.08 },
+  { t: 0.45, elev: 13, az: 292, sun: '#ffcf96', sunI: 3.35, hemiSky: '#a9bcd6', hemiGround: '#a67d46', hemiI: 0.53, fog: '#e8cdb0', exposure: 1.15, env: 0.3, turbidity: 4.8, rayleigh: 2.0, night: 0.05, wb: [1.06, 1.0, 0.93], shadow: ['#576697', 0.12], light: ['#ffcf96', 0.08], sat: 1.12 },
+  { t: 0.52, elev: 3, az: 300, sun: '#ff9a5c', sunI: 2.0, hemiSky: '#a99ac6', hemiGround: '#6b5140', hemiI: 0.36, fog: '#8a6a62', exposure: 1.18, env: 0.24, turbidity: 8, rayleigh: 3.0, night: 0.45, wb: [1.07, 0.99, 0.94], shadow: ['#594a82', 0.14], light: ['#ffa070', 0.08], sat: 1.08 },
   // Civil twilight (blue hour): rose-violet horizon and cobalt fill before deep moonlight settles in.
   { t: 0.555, elev: -4, az: 310, sun: '#c098c8', sunI: 1.35, hemiSky: '#6874b4', hemiGround: '#322b38', hemiI: 0.42, fog: '#524664', exposure: 1.24, env: 0.22, turbidity: 4.5, rayleigh: 1.8, night: 0.78, wb: [0.99, 0.98, 1.03], shadow: ['#423c74', 0.15], light: ['#d8a2b4', 0.04], sat: 0.96 },
   { t: 0.6, elev: -12, az: 320, sun: '#9fb3ff', sunI: 1.3, hemiSky: '#5b6a9c', hemiGround: '#2a2833', hemiI: 0.44, fog: '#2a3552', exposure: 1.2, env: 0.2, turbidity: 2, rayleigh: 1, night: 0.95, wb: [0.95, 0.98, 1.05], shadow: ['#2a3558', 0.14], light: ['#ffffff', 0], sat: 0.88 },
@@ -61,7 +62,7 @@ const KEYS: Key[] = [
   { t: 0.9, elev: -10, az: 60, sun: '#9fb3ff', sunI: 1.3, hemiSky: '#5b6a9c', hemiGround: '#2a2833', hemiI: 0.44, fog: '#2f3a5a', exposure: 1.2, env: 0.2, turbidity: 2, rayleigh: 1, night: 0.9, wb: [0.95, 0.98, 1.05], shadow: ['#2a3558', 0.14], light: ['#ffffff', 0], sat: 0.88 },
   // Pre-dawn civil twilight: soft mauve-indigo horizon warming ahead of sunrise.
   { t: 0.95, elev: -3, az: 70, sun: '#d4a6b4', sunI: 1.45, hemiSky: '#7d84b8', hemiGround: '#3e3539', hemiI: 0.42, fog: '#665c78', exposure: 1.18, env: 0.24, turbidity: 4.5, rayleigh: 1.8, night: 0.62, wb: [1.01, 0.99, 1.01], shadow: ['#53568c', 0.13], light: ['#e8b6a4', 0.05], sat: 0.97 },
-  { t: 1.0, elev: 4, az: 80, sun: '#ffb07a', sunI: 2.0, hemiSky: '#b4b2d6', hemiGround: '#5b4a3a', hemiI: 0.4, fog: '#e3c9b8', exposure: 1.12, env: 0.28, turbidity: 6, rayleigh: 2.2, night: 0.15, wb: [1.05, 1.0, 0.96], shadow: ['#6f78b8', 0.1], light: ['#ffc9a0', 0.08], sat: 1.04 },
+  { t: 1.0, elev: 4, az: 80, sun: '#ffb07a', sunI: 2.0, hemiSky: '#b4b2d6', hemiGround: '#7d644b', hemiI: 0.42, fog: '#e3c9b8', exposure: 1.12, env: 0.28, turbidity: 6, rayleigh: 2.2, night: 0.15, wb: [1.05, 1.0, 0.96], shadow: ['#6f78b8', 0.1], light: ['#ffc9a0', 0.08], sat: 1.04 },
 ];
 
 /** Where the moon hangs: the night's key light comes from it (see apply). */
@@ -317,14 +318,16 @@ export class TimeOfDay {
     st.hemi.intensity = L(a.hemiI, b.hemiI) + 0.12 * crossBell;
     if (st.scene.fog instanceof THREE.Fog) lerpColor(a.fog, b.fog, u, st.scene.fog.color);
     st.renderer.toneMappingExposure = L(a.exposure, b.exposure);
-    // The sky environment is mostly a reflection source: as diffuse fill it flattens the sun's
-    // shading and shadows, so only a fraction lights surfaces (the hemisphere light is the fill).
-    // Glossy materials (the sea) take the full level through `reflections`.
+    // The sky environment stays subdued as diffuse fill (`DIFFUSE_ENV`) so shadows remain sculpted,
+    // while `envSpecularBoost` restores true physical specular/clearcoat reflections on brass, iron,
+    // windows, wet stone, ceramic dice and glossy eyes.
     this.reflections = L(a.env, b.env);
     st.scene.environmentIntensity = this.reflections * DIFFUSE_ENV;
     st.sky.turbidity.value = L(a.turbidity, b.turbidity);
     st.sky.rayleigh.value = L(a.rayleigh, b.rayleigh);
     this.night.value = L(a.night, b.night);
+    envSpecularBoost.value = (3.4 + 2.3 * (1 - this.night.value)) * (1 - 0.22 * st.sky.overcast.value);
+    st.setShadowSoftness(elev, st.sky.overcast.value);
     // The moon rises into view as the night deepens; stars and moon hide behind thick cloud.
     moonGlow.value = THREE.MathUtils.smoothstep(this.night.value, 0.45, 0.9) * (1 - sunUp);
     st.sky.moonLight.value = moonGlow.value;

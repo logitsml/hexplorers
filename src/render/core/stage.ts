@@ -5,10 +5,11 @@ import type { Node } from 'three/webgpu';
 import { shareInstanceShaders } from './instanceShaders';
 import { keepLastMatrices, shareInstanceBuilds } from './instanceBuilds';
 import { keepNodeBuilds, shareScreenUniforms } from './buildCache';
-import { setPrepassMRT, skipPrepassLighting } from './prepassLighting';
+import { setPrepassMRT, skipPrepassLighting, splitEnvironmentIBL } from './prepassLighting';
 import { beginUniformFrame, skipUnchangedUniformArrays } from './uniformUploads';
 import { carryDisplacementToMotion } from './motionVectors';
 import { ReprojectAANode } from './reprojectAA';
+import { tiltShiftDof } from './tiltShiftDof';
 import { Frost } from './frost';
 import { Bundles } from './bundles';
 import { probedGpu } from './gpuProbe';
@@ -64,7 +65,6 @@ import {
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { DETAIL_LAYER, SEA_LEVEL } from '../board/layout';
 import { setTerrainRings } from '../board/tiles';
@@ -140,17 +140,17 @@ export interface QualitySettings {
 }
 
 export const QUALITY: Record<Quality, QualitySettings> = {
-  low: { pixelRatio: 1, shadowMap: 1024, ao: false, aoPrepass: false, dof: false, bloom: false, aa: 'reproject', motionBlur: false, foliage: 0.35, terrainRings: 28, reflections: 0, pointLights: false, supersample: 1, shadowEvery: 2, seaLow: true, cap60: true, cap60At90: true, displayRatio: 1 },
+  low: { pixelRatio: 1, shadowMap: 1024, ao: false, aoPrepass: false, dof: false, bloom: false, aa: 'reproject', motionBlur: false, foliage: 0.35, terrainRings: 28, reflections: 0, pointLights: false, supersample: 1, shadowEvery: 3, seaLow: true, cap60: true, cap60At90: true, displayRatio: 1 },
   medium: { pixelRatio: 1.25, shadowMap: 2048, ao: true, aoPrepass: false, dof: false, bloom: true, aa: 'reproject', motionBlur: false, foliage: 0.6, terrainRings: 36, reflections: 0, pointLights: false, supersample: 1, shadowEvery: 2, seaLow: false, cap60: true, cap60At90: false, displayRatio: 2 },
-  high: { pixelRatio: 1.5, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1, terrainRings: 36, reflections: 0.5, pointLights: true, supersample: 1, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
-  ultra: { pixelRatio: 2, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1.4, terrainRings: 36, reflections: 0.48, pointLights: true, supersample: 1.5, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
+  high: { pixelRatio: 1.5, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1, terrainRings: 36, reflections: 0.4, pointLights: true, supersample: 1, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
+  ultra: { pixelRatio: 2, shadowMap: 4096, ao: true, aoPrepass: true, dof: true, bloom: true, aa: 'taa', motionBlur: true, foliage: 1.4, terrainRings: 36, reflections: 0.36, pointLights: true, supersample: 1.5, shadowEvery: 1, seaLow: false, cap60: false, cap60At90: false, displayRatio: 1 },
 };
 
 /**
- * Shadow blur radius in texels for a map size, so the soft edge is the same width in the world
- * on every preset (a fixed radius made it four times wider on Low than on High).
+ * Shadow blur radius in texels for a map size, scaled by sun elevation/overcast softness and
+ * shadow frustum span so soft penumbras stay physically proportional across presets and maps.
  */
-const shadowRadius = (mapSize: number) => (3 * mapSize) / 4096;
+const shadowRadius = (mapSize: number, softness = 1, span = 7.5) => (3 * softness * mapSize) / 4096 * (7.5 / Math.max(7.5, span));
 
 /**
  * Contrast-adaptive sharpening (RCAS, from AMD's FSR 1) of the texel under the pixel: the temporal
@@ -362,8 +362,8 @@ export class Stage {
     sc.far = 40;
     this.sun.shadow.mapSize.set(this.quality.shadowMap, this.quality.shadowMap);
     this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.02;
-    this.sun.shadow.radius = shadowRadius(this.quality.shadowMap);
+    this.sun.shadow.normalBias = 0.013;
+    this.sun.shadow.radius = shadowRadius(this.quality.shadowMap, this.shadowSoftness, this.shadowSpan);
     this.scene.add(this.sun, this.sun.target);
 
     this.hemi = new THREE.HemisphereLight(0xcfe6ff, 0x6b5a3c, 0.26);
@@ -400,14 +400,16 @@ export class Stage {
     shareScreenUniforms();
     keepNodeBuilds(this.renderer);
     skipPrepassLighting();
+    splitEnvironmentIBL();
     skipUnchangedUniformArrays(this.renderer);
     carryDisplacementToMotion();
     cloudField.init(this.renderer);
     await step?.('Mixing the inks', 0.26);
     this.plainLighting = this.renderer.lighting;
     // Clustered lighting needs compute shaders: WebGPU only (the WebGL fallback keeps glowing lamps).
+    // 64×64×16 tiles × 16 lamps (~1 MB) fits cleanly in GPU L2 cache while covering every harbour & town.
     const backend = (this.renderer as unknown as { backend: { isWebGPUBackend?: boolean } }).backend;
-    if (backend.isWebGPUBackend) this.lampLighting = new IslandLighting(128, 32, 24, 32);
+    if (backend.isWebGPUBackend) this.lampLighting = new IslandLighting(128, 64, 16, 16);
     this.applyLighting();
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     // The bake's shaders compile first, asynchronously: built in the bake itself they would hold
@@ -426,6 +428,7 @@ export class Stage {
   /** The shadow frustum's centre on the sea plane (follows the framed island). */
   private shadowCentre = new THREE.Vector3(0, 0, 0);
   private shadowSpan = 7.5;
+  private shadowSoftness = 1;
   private shadowRight = new THREE.Vector3();
   private shadowUp = new THREE.Vector3();
   private shadowSnap = new THREE.Vector3();
@@ -472,8 +475,18 @@ export class Stage {
     sc.near = 1;
     sc.far = Math.max(40, 22 + span * 1.6);
     sc.updateProjectionMatrix();
-    this.sun.shadow.normalBias = 0.02 * (span / 7.5);
+    this.sun.shadow.normalBias = 0.013 * (span / 7.5);
+    this.sun.shadow.radius = shadowRadius(this.quality.shadowMap, this.shadowSoftness, span);
     this.placeSun();
+  }
+
+  /** Widen shadow penumbra gently at low sun angles and under overcast cloud cover. */
+  setShadowSoftness(elevationDeg: number, overcast: number) {
+    const lowSun = 1 - THREE.MathUtils.smoothstep(Math.max(0, elevationDeg), 6, 42);
+    const s = 0.85 + lowSun * 0.6 + overcast * 0.55;
+    if (Math.abs(s - this.shadowSoftness) < 0.02) return;
+    this.shadowSoftness = s;
+    this.sun.shadow.radius = shadowRadius(this.quality.shadowMap, s, this.shadowSpan);
   }
 
   setSun(elevation: number, azimuth: number, skyElevation = elevation, skyAzimuth = azimuth) {
@@ -521,9 +534,9 @@ export class Stage {
     sky.rayleigh.value = this.sky.rayleigh.value;
     sky.mieCoefficient.value = this.sky.mieCoefficient.value;
     sky.mieDirectionalG.value = this.sky.mieDirectionalG.value;
-    // Weather's extra cloud goes into the bake, so overcast skies light and reflect softly (the
-    // fair-weather clouds stay out: they would wash the island with white sky light).
-    sky.cloudCoverage.value = Math.max(0, this.sky.cloudCoverage.value - 0.38) * 1.6;
+    // Keep soft fair-weather clouds in the PMREM bake so brass rims, window panes, ceramic dice,
+    // wet stone and Low/Med water reflect genuine sky clouds while overcast deepens softly.
+    sky.cloudCoverage.value = Math.max(0.22, this.sky.cloudCoverage.value * 0.72);
     sky.cloudDensity.value = this.sky.cloudDensity.value;
     sky.cloudScale.value = this.sky.cloudScale.value;
     sky.cloudElevation.value = this.sky.cloudElevation.value;
@@ -732,8 +745,8 @@ export class Stage {
         const preDepth = this.prePass.getTextureNode('depth');
         const aoPass = ao(preDepth, sample((uv) => unpackRGBToNormal(preNormal.sample(uv).rgb)), this.camera);
         tuneAO(aoPass, q.aa === 'taa');
-        // Screen-space micro contact shadows (4 taps High / 6 taps Ultra at aoScale) reconnect fine
-        // shadows detached by shadow-map normalBias around building eaves, bollards, sheep, and trees.
+        // Screen-space micro contact shadows (quadratic stepping: 4 taps High / 6 taps Ultra at aoScale)
+        // concentrate taps in the 0.005..0.05u crevice zone to ground eaves, sheep hooves and token rims.
         const contactMat = new THREE.NodeMaterial();
         contactMat.depthTest = contactMat.depthWrite = false;
         contactMat.colorNode = Fn(() => {
@@ -745,15 +758,16 @@ export class Stage {
             const dist = vPos.z.negate();
             const distFade = smoothstep(26.0, 14.0, dist);
             If(distFade.greaterThan(0.01), () => {
-              const rayLen = clamp(dist.mul(0.018), 0.08, 0.28);
+              const rayLen = clamp(dist.mul(0.014), 0.06, 0.20);
               const steps = ultraTier.greaterThan(0.5).select(int(6), int(4));
               const fSteps = ultraTier.greaterThan(0.5).select(float(6.0), float(4.0));
               const jit = fract(interleavedGradientNoise(screenCoordinate.xy).add(this.contactJitter));
-              const thickness = rayLen.mul(0.52);
-              const bias = float(0.009).add(dist.mul(0.0008));
+              const thickness = rayLen.mul(0.46);
+              const bias = float(0.0045).add(dist.mul(0.0004));
               const occ = float(0.0).toVar();
               Loop({ start: int(0), end: steps, type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
-                const frac = float(i).add(jit.mul(0.75).add(0.25)).div(fSteps);
+                const t = float(i).add(jit.mul(0.75).add(0.25)).div(fSteps);
+                const frac = t.mul(t);
                 const sampleV = vPos.add(this.contactSunView.mul(rayLen.mul(frac)));
                 const clip = this.camProjU.mul(vec4(sampleV, 1.0));
                 const suv = getScreenPositionFromClip(clip);
@@ -761,12 +775,12 @@ export class Stage {
                   const sd = preDepth.sample(suv).r;
                   const hitV = getViewPosition(suv, sd, this.camProjInvU);
                   const delta = hitV.z.sub(sampleV.z);
-                  const hit = smoothstep(bias, bias.mul(2.4), delta).mul(smoothstep(thickness, thickness.mul(0.45), delta));
-                  const endFade = float(1.0).sub(frac.mul(0.55));
+                  const hit = smoothstep(bias, bias.mul(2.2), delta).mul(smoothstep(thickness, thickness.mul(0.42), delta));
+                  const endFade = float(1.0).sub(t.mul(0.5));
                   occ.assign(max(occ, hit.mul(endFade)));
                 });
               });
-              vis.assign(float(1.0).sub(occ.mul(distFade).mul(0.56)));
+              vis.assign(float(1.0).sub(occ.mul(distFade).mul(0.62)));
             });
           });
           return vec4(vis, 0, 0, 1);
@@ -855,36 +869,27 @@ export class Stage {
     // them into bokeh rings and white-out.
     lit = vec4(min(lit.rgb, vec3(6)), lit.a);
 
-    let dofNode: ReturnType<typeof dof> | null = null;
+    let dofNode: ReturnType<typeof tiltShiftDof> | null = null;
     let dofTex: THREE.TextureNode | null = null;
     let preDof: THREE.TextureNode | null = null;
     if (q.dof) {
       const viewZ = scenePass.getViewZNode();
-      // Tilt-shift: the board around the focus stays crisp, the horizon and extreme foreground soften.
-      preDof = this.own(convertToTexture(lit)) as unknown as THREE.TextureNode;
-      // Skip the full-res preDof copy pass too when Board Blur is turned off (traaTex is read directly).
-      const preDofRtt = preDof as unknown as { updateBefore?(frame: unknown): unknown };
-      if (traaTex && typeof preDofRtt.updateBefore === 'function') {
-        const runPre = preDofRtt.updateBefore.bind(preDofRtt);
-        preDofRtt.updateBefore = (frame: unknown) => {
-          if (this.bokeh.value < 0.005 && !frameState.dry) return;
-          return runPre(frame);
-        };
-      }
-      dofNode = this.own(dof(preDof, viewZ, this.focus, this.focalRange, this.bokeh));
-      dofTex = (dofNode as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode();
-      // Skip all 7 DoF passes when Board Blur is turned off (still runs during dry precompile frames).
+      // Tilt-shift: read TRAA directly (zero full-res preDof copy!) and early-out across the in-focus island.
+      const dofSrc = traaTex ?? (preDof = this.own(convertToTexture(lit)) as unknown as THREE.TextureNode);
+      dofNode = this.own(tiltShiftDof(dofSrc, viewZ, this.focus, this.focalRange, this.bokeh));
+      dofTex = dofNode.getTextureNode() as unknown as THREE.TextureNode;
+      // Skip all 3 DoF passes when Board Blur is turned off (still runs during dry precompile frames).
       const runDof = dofNode.updateBefore.bind(dofNode);
       dofNode.updateBefore = (frame: unknown) => {
-        if (this.bokeh.value < 0.005 && !frameState.dry) return;
-        runDof(frame as never);
+        if (this.bokeh.value < 0.005 && !frameState.dry) return undefined;
+        return runDof(frame as never);
       };
       lit = Fn(() => {
         const out = vec4(0, 0, 0, 1).toVar();
         If(this.bokeh.greaterThanEqual(0.005), () => {
           out.assign(dofNode as unknown as Node<'vec4'>);
         }).Else(() => {
-          out.assign(traaTex ? vec4(min(traaTex.sample(uv()).level(float(0)).rgb, vec3(6)), 1) : preDof!.sample(uv()).level(float(0)));
+          out.assign(vec4(min(dofSrc.sample(uv()).level(float(0)).rgb, vec3(6)), 1));
         });
         return out;
       })() as unknown as Node<'vec4'>;
@@ -1108,20 +1113,24 @@ export class Stage {
         If(this.nightToe.greaterThan(0.01), () => {
           c.assign(pow(c.max(0), vec3(mix(float(1.0), float(0.97), this.nightToe))));
         });
-        // Asymmetrical vignette: lighter along the upper sky so dawn and twilight stay wide and luminous.
+        // Gentle filmic midtone micro-contrast around 0.18 mid-grey (preserves hue & airy highlights).
+        const lm = luminance(c);
+        const microLift = mix(float(0.97), float(1.035), smoothstep(0.06, 0.42, lm));
+        c.assign(c.mul(microLift));
+        // Asymmetrical vignette: lighter along the upper sky and softened bottom corners so seas stay luminous.
         const pUV = uv();
         const d = length(pUV.sub(0.5).mul(vec2(1.0, 0.85)));
         const vig = clamp(pow(smoothstep(0.92, 0.3, d), 0.8), 0, 1);
-        const cornerFloor = mix(float(0.77), float(0.87), smoothstep(0.25, 0.85, pUV.y));
+        const cornerFloor = mix(float(0.84), float(0.92), smoothstep(0.25, 0.85, pUV.y));
         c.assign(c.mul(mix(cornerFloor, 1.0, vig)));
-        // Gentle incandescent desaturation only on extreme energy (>2.2 linear: lightning, kilns,
-        // diamond sun glints), followed by a hue-preserving C1 shoulder above 1.15 linear so
-        // sunlit water, foam, sand and clouds roll off like cinema film without clipping.
+        // Gentle incandescent desaturation only on extreme energy (>2.4 linear: lightning, kilns,
+        // diamond sun glints), plus a high safety shoulder at 2.4 linear so NeutralToneMapping
+        // performs the primary highlight roll-off without double-dulling specular sparkle.
         const peak = max(c.r, max(c.g, c.b));
-        const inc = smoothstep(2.2, 5.5, peak).mul(0.32);
+        const inc = smoothstep(2.4, 5.8, peak).mul(0.28);
         c.assign(mix(c, vec3(peak), inc));
-        const over = max(peak.sub(1.15), 0);
-        const rolled = min(peak, float(1.15)).add(over.div(over.mul(0.42).add(1)));
+        const over = max(peak.sub(2.4), 0);
+        const rolled = min(peak, float(2.4)).add(over.div(over.mul(0.35).add(1)));
         c.assign(c.mul(rolled.div(peak.max(1e-4))));
         return vec4(c, 1);
       })();
@@ -1225,7 +1234,7 @@ export class Stage {
     this.applyLighting();
     // The shadow node resizes its own map to mapSize on the next render.
     this.sun.shadow.mapSize.set(this.quality.shadowMap, this.quality.shadowMap);
-    this.sun.shadow.radius = shadowRadius(this.quality.shadowMap);
+    this.sun.shadow.radius = shadowRadius(this.quality.shadowMap, this.shadowSoftness, this.shadowSpan);
     this.sun.shadow.needsUpdate = true;
     this.buildPipeline();
     // (New lights and passes: every bundle is recorded again.)

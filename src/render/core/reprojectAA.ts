@@ -31,7 +31,7 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, float, vec2, vec3, vec4, ivec2, uv, uniform, texture, abs, max, min, mix, smoothstep, sqrt, exp, dot, getViewPosition, getScreenPosition, passTexture, context, OnBeforeRenderPipeline, OnAfterRenderPipeline } from 'three/tsl';
+import { Fn, If, float, vec2, vec3, vec4, ivec2, uv, uniform, texture, abs, max, min, mix, smoothstep, sqrt, exp, dot, getViewPosition, getScreenPosition, passTexture, context, screenCoordinate, OnBeforeRenderPipeline, OnAfterRenderPipeline } from 'three/tsl';
 import { frameState } from '../util/frame';
 
 const _size = new THREE.Vector2();
@@ -86,7 +86,7 @@ const catmullRom = (tex: THREE.TextureNode, at: Node<'vec2'>) => {
   const w12 = w1.add(w2);
   const t12 = t1.add(w2.div(w12)).div(size);
   const t0 = t1.sub(1).div(size), t3 = t1.add(2).div(size);
-  const read = (x: Node<'float'>, y: Node<'float'>) => tex.sample(vec2(x, y)).rgb;
+  const read = (x: Node<'float'>, y: Node<'float'>) => tex.sample(vec2(x, y)).level(float(0)).rgb;
   const c = read(t12.x, t0.y).mul(w12.x.mul(w0.y))
     .add(read(t0.x, t12.y).mul(w0.x.mul(w12.y)))
     .add(read(t12.x, t12.y).mul(w12.x.mul(w12.y)))
@@ -97,7 +97,8 @@ const catmullRom = (tex: THREE.TextureNode, at: Node<'vec2'>) => {
 };
 
 const historyTarget = () => {
-  const t = new THREE.RenderTarget(1, 1, { depthBuffer: false, type: THREE.HalfFloatType });
+  // History holds display-encoded 0..1 sRGB plus nonSky mask in alpha, so 8-bit halves memory bandwidth.
+  const t = new THREE.RenderTarget(1, 1, { depthBuffer: false, type: THREE.UnsignedByteType });
   t.texture.name = 'ReprojectAA.history';
   return t;
 };
@@ -125,6 +126,8 @@ export class ReprojectAANode extends THREE.TempNode {
   private lastProjection = uniform(new THREE.Matrix4());
   /** 1 for a frame with no history to blend (the first, or just resized). */
   private fresh = uniform(1);
+  /** 1 while the camera is still at native resolution, replacing 5-tap Catmull-Rom with a 1-tap load. */
+  private still = uniform(0);
   /**
    * The scene's resolution as a share of the frame's (each way): under 1 the frame is rebuilt
    * finer than the scene is drawn (temporal super-resolution: see Stage's sceneScale).
@@ -187,6 +190,18 @@ export class ReprojectAANode extends THREE.TempNode {
     this.projectionInverse.value.copy(this.projection).invert();
     this.cameraWorld.value.copy(this.camera.matrixWorld);
     this.scaleU.value = this.scale;
+    let camStill = this.fresh.value < 0.5 && this.scale >= 0.99;
+    if (camStill) {
+      const va = this.camera.matrixWorldInverse.elements, vb = this.lastView.value.elements;
+      const pa = this.projection.elements, pb = this.lastProjection.value.elements;
+      for (let i = 0; i < 16; i++) {
+        if (Math.abs(va[i] - vb[i]) > 1e-6 || Math.abs(pa[i] - pb[i]) > 1e-6) {
+          camStill = false;
+          break;
+        }
+      }
+    }
+    this.still.value = camStill ? 1 : 0;
     const utils = (THREE as unknown as { RendererUtils: RendererUtils }).RendererUtils;
     _state = utils.resetRendererState(renderer, _state);
     r.setRenderTarget(this.history[this.write]);
@@ -239,12 +254,21 @@ export class ReprojectAANode extends THREE.TempNode {
         sum.addAssign(c);
         sq.addAssign(c.mul(c));
       }
-      // Where this pixel's surface was last frame, from its depth.
+      // Where this pixel's surface was last frame, from its depth (skipped completely when the camera
+      // is stationary at 1:1 resolution, where before === here identically).
       const z: Node<'float'> = this.depth.load(tap).r;
-      const view = getViewPosition(here, z, this.projectionInverse);
-      const world = this.cameraWorld.mul(vec4(view, 1));
-      const before = getScreenPosition(this.lastView.mul(world).xyz, this.lastProjection);
-      const history = catmullRom(this.historyIn, before);
+      const history = vec3(0, 0, 0).toVar();
+      const outside = float(0).toVar();
+      If(this.still.greaterThan(0.5), () => {
+        history.assign(this.historyIn.load(ivec2(screenCoordinate.xy)).rgb);
+      }).Else(() => {
+        const view = getViewPosition(here, z, this.projectionInverse);
+        const world = this.cameraWorld.mul(vec4(view, 1));
+        const before = getScreenPosition(this.lastView.mul(world).xyz, this.lastProjection);
+        history.assign(catmullRom(this.historyIn, before));
+        const out = before.x.lessThan(0).or(before.x.greaterThan(1)).or(before.y.lessThan(0)).or(before.y.greaterThan(1)).or(this.fresh.greaterThan(0.5));
+        outside.assign(out.select(float(1), float(0)));
+      });
       // The history kept to what this frame shows round the pixel: within its colours' spread
       // about their mean where the scene is drawn as finely as the frame, but within their whole
       // range where the frame is finer (a pixel's own detail, finer than the scene's samples, often
@@ -257,8 +281,7 @@ export class ReprojectAANode extends THREE.TempNode {
       // alone, smoothly filled between its samples. Pack nonSky into alpha so the final pass
       // skips a redundant full-resolution depth lookup (and stays aligned under resolution scaling).
       const nonSky = smoothstep(0.9999, 0.9995, z);
-      const outside = before.x.lessThan(0).or(before.x.greaterThan(1)).or(before.y.lessThan(0)).or(before.y.greaterThan(1)).or(this.fresh.greaterThan(0.5));
-      return vec4(outside.select(input.sample(here).rgb, mix(clipped, current, near.mul(BLEND))), nonSky);
+      return vec4(outside.greaterThan(0.5).select(input.sample(here).rgb, mix(clipped, current, near.mul(BLEND))), nonSky);
     });
     // (The pipeline's context, as three's own passes take it.)
     this.material.contextNode = context(b.getSharedContext());

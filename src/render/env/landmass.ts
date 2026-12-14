@@ -18,6 +18,8 @@ import {
   positionWorld,
   normalWorld,
   cameraPosition,
+  dot,
+  max,
   mx_noise_float,
   mx_fractal_noise_float,
   mx_worley_noise_vec2,
@@ -25,7 +27,7 @@ import {
   color,
   vertexColor,
 } from 'three/tsl';
-import { bumpedNormal } from '../board/materials';
+import { bumpedNormal, globalSunDir } from '../board/materials';
 import { SEA_LEVEL } from '../board/layout';
 import { cloudShadeHere } from './clouds';
 
@@ -149,11 +151,15 @@ export function rangeMaterial(haze: { color: Node<'vec3'>; amount: Node<'float'>
   const beach = smoothstep(0.4, 0.18, h).mul(smoothstep(0.75, 0.88, up));
   const wet = smoothstep(0.25, 0.0, h);
   // Under the waterline, all haze: it only shows past the sea's edge, where the sea itself would
-  // be nothing but haze. Above it the haze is a little bluer than the fog, as far slopes are seen
-  // through the sky's own blue.
+  // be nothing but haze. Above it, sunlit cliff ridges cut slightly crisper through coastal air
+  // while shaded valleys and low foothills sink deeper into cool blue-violet aerial perspective.
   const under = smoothstep(0.0, -0.3, h);
-  const k = haze.amount.max(under);
-  const hazeColor = haze.color.mul(mix(vec3(0.9, 0.96, 1.06), vec3(1), under));
+  const sunLit = max(dot(normalWorld, globalSunDir), 0);
+  const foothill = smoothstep(10.0, 0.5, h);
+  const aerialK = haze.amount.mul(float(1).add(foothill.mul(0.14)).sub(sunLit.mul(0.11))).clamp(0, 1);
+  const k = aerialK.max(under);
+  const hazeTint = mix(vec3(0.86, 0.94, 1.08), vec3(1.03, 0.99, 0.96), sunLit.mul(0.45));
+  const hazeColor = haze.color.mul(mix(hazeTint, vec3(1), under));
   m.colorNode = Fn(() => {
     const ground = vertexColor().rgb.mul(patch.mul(0.14).add(crag.mul(0.08)).add(1));
     const stone = mix(color('#4a4641'), color('#8a8277'), crag.mul(0.35).add(patch.mul(0.25)).add(0.5).clamp(0, 1));
