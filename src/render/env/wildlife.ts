@@ -434,7 +434,9 @@ export class Wildlife {
       const mesh = instancedMesh(geo, mats.fish, fishPerMesh);
       mesh.count = 0;
       mesh.frustumCulled = false;
-      mesh.castShadow = true;
+      // Underwater fish need neither shadow-map draws nor planar mirror draws (saves 8 draws/frame).
+      mesh.castShadow = false;
+      mesh.layers.set(DETAIL_LAYER);
       this.fishMeshes.push(mesh);
       this.fish.push([]);
       this.group.add(mesh);
@@ -568,6 +570,7 @@ export class Wildlife {
     const { m, q, e, s, p } = this;
     // Gulls: mostly effortless soaring glides (3.5..7.5 s) punctuated by short flap bursts (1.2..2.2 s),
     // drifting gently on elliptical thermals and crabbing subtly into the wind.
+    if (dt === 0) return;
     const flapArr = this.flap.array as Float32Array;
     const windNow = windStrength.value;
     const duskQuiet = THREE.MathUtils.clamp(this.daylight.value, 0.25, 1);
@@ -727,6 +730,7 @@ export class Wildlife {
       this.rippleAlpha.needsUpdate = true;
     }
     this.rippleMesh.count = n;
+    this.rippleMesh.visible = n > 0;
 
     // Butterflies: erratic meadow flight with flower-perching pauses, frame-rate-independent drag,
     // and rain/dusk sheltering.

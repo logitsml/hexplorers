@@ -31,7 +31,7 @@
 
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
-import { Fn, float, vec2, vec3, vec4, ivec2, uv, uniform, texture, abs, max, min, mix, sqrt, exp, dot, getViewPosition, getScreenPosition, passTexture, context, OnBeforeRenderPipeline, OnAfterRenderPipeline } from 'three/tsl';
+import { Fn, float, vec2, vec3, vec4, ivec2, uv, uniform, texture, abs, max, min, mix, smoothstep, sqrt, exp, dot, getViewPosition, getScreenPosition, passTexture, context, OnBeforeRenderPipeline, OnAfterRenderPipeline } from 'three/tsl';
 import { frameState } from '../util/frame';
 
 const _size = new THREE.Vector2();
@@ -254,9 +254,11 @@ export class ReprojectAANode extends THREE.TempNode {
       const spread = sqrt(max(sq.div(n).sub(mean.mul(mean)), vec3(0))).mul(this.scaleU.lessThan(0.99).select(float(8), float(1.25)));
       const clipped = clipToBox(history, max(lo, mean.sub(spread)), min(hi, mean.add(spread)));
       // Where there is no history (the first frame, or off the last one's edge), this frame
-      // alone, smoothly filled between its samples.
+      // alone, smoothly filled between its samples. Pack nonSky into alpha so the final pass
+      // skips a redundant full-resolution depth lookup (and stays aligned under resolution scaling).
+      const nonSky = smoothstep(0.9999, 0.9995, z);
       const outside = before.x.lessThan(0).or(before.x.greaterThan(1)).or(before.y.lessThan(0)).or(before.y.greaterThan(1)).or(this.fresh.greaterThan(0.5));
-      return vec4(outside.select(input.sample(here).rgb, mix(clipped, current, near.mul(BLEND))), 1);
+      return vec4(outside.select(input.sample(here).rgb, mix(clipped, current, near.mul(BLEND))), nonSky);
     });
     // (The pipeline's context, as three's own passes take it.)
     this.material.contextNode = context(b.getSharedContext());

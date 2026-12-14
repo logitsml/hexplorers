@@ -17,6 +17,8 @@ import {
   mrt,
   output,
   normalView,
+  normalViewGeometry,
+  positionView,
   vec2,
   vec3,
   vec4,
@@ -150,15 +152,15 @@ const shadowRadius = (mapSize: number) => (3 * mapSize) / 4096;
  * Contrast-adaptive sharpening (RCAS, from AMD's FSR 1) of the texel under the pixel: the temporal
  * AA blends each pixel with history gathered round it and softens the picture a little; this
  * gives the edges back, more where an edge is faint than where it is already strong, so nothing
- * rings. RCAS works on colours in 0..1, so it runs on the colours squashed (x / (1 + x)) and the
- * result is opened out again. `amount`: 0 none, 1 RCAS's most. `centre`: the pixel itself, when it
- * should be read through a node rather than from `tex`.
+ * rings. In linear HDR (`hdr = true`), colours are squashed (x / (1 + x)) and expanded back; in
+ * display-space sRGB (`hdr = false`, reproject mode), RCAS operates directly on 0..1 values.
  */
-const sharpen = (tex: THREE.TextureNode, amount: Node<'float'>, centre?: Node<'vec4'>) =>
+const sharpen = (read: THREE.TextureNode | ((p: Node<'ivec2'>) => Node<'vec3'>), amount: Node<'float'>, centre?: Node<'vec4'>, hdr = true) =>
   Fn(() => {
     const p = ivec2(screenCoordinate.xy);
-    const squash = (c: Node<'vec3'>) => c.max(0).div(c.max(0).add(1));
-    const at = (x: number, y: number) => squash(tex.load(p.add(ivec2(x, y))).rgb);
+    const squash = (c: Node<'vec3'>) => (hdr ? c.max(0).div(c.max(0).add(1)) : c.clamp(0, 1));
+    const fetch = typeof read === 'function' ? read : (q: Node<'ivec2'>) => read.load(q).rgb;
+    const at = (x: number, y: number) => squash(fetch(p.add(ivec2(x, y))));
     const e = centre ? squash(centre.rgb) : at(0, 0), b = at(0, -1), d = at(-1, 0), f = at(1, 0), h = at(0, 1);
     const mn4 = min(min(b, d), min(f, h)), mx4 = max(max(b, d), max(f, h));
     // How much of the ring can be subtracted before the result leaves the ring's range.
@@ -166,8 +168,8 @@ const sharpen = (tex: THREE.TextureNode, amount: Node<'float'>, centre?: Node<'v
     const hitMax = vec3(1).sub(max(mx4, e)).div(mn4.mul(4).sub(4).min(-1e-5));
     const lobes = max(hitMin.negate(), hitMax);
     const lobe = max(float(-(0.25 - 1 / 16)), min(max(lobes.r, max(lobes.g, lobes.b)), float(0))).mul(amount);
-    const out = b.add(d).add(f).add(h).mul(lobe).add(e).div(lobe.mul(4).add(1)).clamp(0, 0.999);
-    return vec4(out.div(out.oneMinus()), 1);
+    const out = b.add(d).add(f).add(h).mul(lobe).add(e).div(lobe.mul(4).add(1));
+    return vec4(hdr ? out.clamp(0, 0.999).div(out.clamp(0, 0.999).oneMinus()) : out.clamp(0, 1), 1);
   })();
 
 /** The reflection in the sea's surface (y = SEA_LEVEL). */
@@ -396,6 +398,34 @@ export class Stage {
   /** The shadow frustum's centre on the sea plane (follows the framed island). */
   private shadowCentre = new THREE.Vector3(0, 0, 0);
   private shadowSpan = 7.5;
+  private shadowRight = new THREE.Vector3();
+  private shadowUp = new THREE.Vector3();
+  private shadowSnap = new THREE.Vector3();
+  /** 1 while camera motion blur is enabled AND the camera moved recently (skips full-res blur RTT when still). */
+  private blurActive = uniform(0);
+  private lastCamWorld = new THREE.Matrix4();
+  private lastCamProj = new THREE.Matrix4();
+  private blurHold = 0;
+
+  /** Snap the shadow target to whole shadow-map texels in light space so edges never shimmer as the sun moves. */
+  private placeSun() {
+    const dist = Math.max(18, this.shadowSpan * 2.2);
+    const mapSize = Math.max(512, this.sun.shadow.mapSize.x || this.quality.shadowMap);
+    const texel = (this.shadowSpan * 2) / mapSize;
+    const upRef = Math.abs(this.sunDir.y) > 0.99 ? THREE.Object3D.DEFAULT_UP.clone().set(1, 0, 0) : THREE.Object3D.DEFAULT_UP;
+    this.shadowRight.crossVectors(upRef, this.sunDir).normalize();
+    this.shadowUp.crossVectors(this.sunDir, this.shadowRight).normalize();
+    const rx = Math.round(this.shadowCentre.dot(this.shadowRight) / texel) * texel;
+    const ry = Math.round(this.shadowCentre.dot(this.shadowUp) / texel) * texel;
+    const rz = this.shadowCentre.dot(this.sunDir);
+    this.shadowSnap
+      .copy(this.shadowRight).multiplyScalar(rx)
+      .addScaledVector(this.shadowUp, ry)
+      .addScaledVector(this.sunDir, rz);
+    this.sun.target.position.copy(this.shadowSnap);
+    this.sun.position.copy(this.shadowSnap).addScaledVector(this.sunDir, dist);
+    this.sun.target.updateMatrixWorld();
+  }
 
   /**
    * Frame the sun's shadow camera around the current island or archipelago (classic maps stay at
@@ -415,9 +445,7 @@ export class Stage {
     sc.far = Math.max(40, 22 + span * 1.6);
     sc.updateProjectionMatrix();
     this.sun.shadow.normalBias = 0.02 * (span / 7.5);
-    this.sun.target.position.copy(this.shadowCentre);
-    this.sun.position.copy(this.shadowCentre).addScaledVector(this.sunDir, Math.max(18, span * 2.2));
-    this.sun.target.updateMatrixWorld();
+    this.placeSun();
   }
 
   setSun(elevation: number, azimuth: number, skyElevation = elevation, skyAzimuth = azimuth) {
@@ -427,8 +455,7 @@ export class Stage {
       return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
     };
     dir(elevation, azimuth, this.sunDir);
-    this.sun.target.position.copy(this.shadowCentre);
-    this.sun.position.copy(this.shadowCentre).addScaledVector(this.sunDir, Math.max(18, this.shadowSpan * 2.2));
+    this.placeSun();
     if (this.sky) dir(skyElevation, skyAzimuth, this.sky.sunPosition.value).multiplyScalar(400);
   }
 
@@ -604,16 +631,17 @@ export class Stage {
     if (!scenePass) {
       scenePass = pass(this.scene, this.camera);
       // Transparent effects blend into the normal target (see util/mrt.ts) instead of overwriting it.
-      // The normal target only feeds the post-process AO; skip it otherwise.
+      // The normal target only feeds the post-process AO (packed into 8-bit RGB, halving MRT bandwidth).
       const sceneMRT = postAO
         ? needVelocity
-          ? mrt({ output, normal: normalView, velocity })
-          : mrt({ output, normal: normalView })
+          ? mrt({ output, normal: packNormalToRGB(normalView), velocity })
+          : mrt({ output, normal: packNormalToRGB(normalView) })
         : needVelocity
           ? mrt({ output, velocity })
           : mrt({ output });
       if (postAO) sceneMRT.setBlendMode('normal', new THREE.BlendMode(THREE.MaterialBlending));
       scenePass.setMRT(sceneMRT);
+      if (postAO) scenePass.getTexture('normal').type = THREE.UnsignedByteType;
       this.scenePasses.set(layout, scenePass);
     }
     // Idle layouts keep their (small) render context but give back their screen-sized buffers;
@@ -633,15 +661,15 @@ export class Stage {
     let lit: Node<'vec4'> = vec4(color.rgb, float(1));
 
     const aoScale = q.pixelRatio > 1.5 ? 0.36 : q.pixelRatio > 1.25 ? 0.5 : 0.75;
-    const tuneAO = (aoPass: ReturnType<typeof ao>, temporal: boolean) => {
+    const tuneAO = (aoPass: ReturnType<typeof ao>, temporal: boolean, samples = temporal ? 8 : 10) => {
       aoPass.resolutionScale = aoScale;
       aoPass.radius.value = 0.35;
       aoPass.scale.value = 1.15;
       aoPass.thickness.value = 0.8;
-      // On TRAA tiers, temporal GTAO rotates slice directions across 6 frames (resolved by TRAA),
-      // giving 48 effective directions at 8 samples for crisp occlusion with generous GPU headroom.
+      // On temporal AA tiers, temporal GTAO rotates slice directions across frames (resolved by TRAA
+      // or ReprojectAA), giving crisp occlusion at lower sample counts.
       aoPass.useTemporalFiltering = temporal;
-      aoPass.samples.value = temporal ? 8 : 10;
+      aoPass.samples.value = samples;
       return aoPass;
     };
     let context: ReturnType<typeof builtinAOContext> | null = null;
@@ -649,7 +677,10 @@ export class Stage {
       if (!this.prePass) {
         this.prePass = pass(this.scene, this.camera);
         this.prePass.transparent = false;
-        const preMRT = mrt({ output: packNormalToRGB(normalView) });
+        // Use geometric view normals in the AO prepass so heavy procedural micro-bump shaders
+        // (terrain rockMicro, cliff 3D Worley, landmass Worley, cobbles) are dead-code eliminated
+        // from the prepass (~1ms+ GPU saving with cleaner 0.35u GTAO).
+        const preMRT = mrt({ output: packNormalToRGB(normalViewGeometry) });
         this.prePass.setMRT(preMRT);
         // (Its materials are built without their lighting, which it never draws: see prepassLighting.ts.)
         setPrepassMRT(preMRT);
@@ -663,8 +694,10 @@ export class Stage {
         tuneAO(aoPass, q.aa === 'taa');
         // The sea's mirror is rendered from a camera below the water, inside this pass, and so
         // inherits its context; the AO texture belongs to the main view (in the mirror it painted
-        // bands into the reflection), so only views from above the sea are occluded.
+        // bands into the reflection), so only views from above the sea are occluded. Also fade AO
+        // out cleanly across distant ranges (matching Medium) so coarse far depth never stripes.
         const fromAbove = step(SEA_LEVEL, cameraPosition.y);
+        const farAO = smoothstep(this.fogNear.add(30), this.fogNear.add(100), positionView.z.negate());
         // three sets the AO node up again in every material that reads it (all of the scene's,
         // through the context), and each time rebuilds its own shader: hundreds of identical
         // GTAO builds through a precompile, and one more whenever a material is built later
@@ -674,40 +707,41 @@ export class Stage {
         const setup = node.setup.bind(aoPass);
         let result: unknown = null;
         node.setup = (builder) => (result ??= setup(builder));
-        this.ambient = { ao: aoPass, context: builtinAOContext(mix(float(1), aoPass.getTextureNode().sample(screenUV).r, fromAbove)) };
+        this.ambient = { ao: aoPass, context: builtinAOContext(mix(float(1), max(aoPass.getTextureNode().sample(screenUV).r, farAO), fromAbove)) };
       }
       tuneAO(this.ambient.ao, q.aa === 'taa');
       context = this.ambient.context;
     } else {
-      // The prepass and the AO give back their screen-sized buffers while unused.
+      // The prepass and the AO give back their screen-sized buffers while unused (keep the cached
+      // GTAONode's noise texture & material alive so switching back to High/Ultra works cleanly).
       this.prePass?.renderTarget.dispose();
-      this.ambient?.ao.dispose();
+      (this.ambient?.ao as unknown as { _aoRenderTarget?: THREE.RenderTarget } | undefined)?._aoRenderTarget?.dispose();
     }
     if (scenePass.contextNode !== context) {
       scenePass.contextNode = context;
       scenePass.needsUpdate = true;
     }
 
-    // Post-process AO goes in before the temporal resolve so TRAA also smooths its noise.
+    // Post-process AO goes in before the temporal resolve (6 temporally rotated samples smoothed by ReprojectAA).
     if (postAO && normal) {
-      const aoPass = this.own(tuneAO(ao(depth, normal, this.camera), false));
+      const aoPass = this.own(tuneAO(ao(depth, sample((u) => unpackRGBToNormal(normal.sample(u).rgb)), this.camera), true, 6));
       this.scaled.push((k) => (aoPass.resolutionScale = aoScale * k));
       const aoTex = aoPass.getTextureNode();
       // Faded out with distance, gone by the far islands (in the haze): out there a pixel spans more
-      // than the AO's reach, and the depth (its near plane a tenth of a unit off) is too coarse for
-      // it, so it drew false occlusion in fine horizontal stripes across the distant mountains and
-      // the sea short of the horizon. (The fog's near end moves in with rain and out overhead.)
+      // than the AO's reach, and the depth is too coarse for it.
       const far = smoothstep(this.fogNear.add(30), this.fogNear.add(100), scenePass.getViewZNode().negate());
       const shade = mix(this.skyTint.mul(0.45), vec3(1), max(aoTex.r, far));
       lit = vec4(lit.rgb.mul(shade), lit.a);
     }
 
+    let traaTex: THREE.TextureNode | null = null;
     if (q.aa === 'taa' && vel) {
       // Straight from the scene pass unless AO was multiplied in (TRAA never reads alpha, and
       // the alpha is dropped just below), saving a full-screen copy.
       const beauty = postAO ? this.own(convertToTexture(lit)) : color;
-      const resolved = this.own(traa(beauty, depth, vel, this.camera)) as unknown as Node<'vec4'>;
-      lit = vec4(resolved.rgb, float(1));
+      const resolved = this.own(traa(beauty, depth, vel, this.camera));
+      traaTex = (resolved as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode();
+      lit = vec4((resolved as unknown as Node<'vec4'>).rgb, float(1));
     }
 
     // Clamp tiny, extremely bright pixels (sun glints) so depth of field and bloom don't smear
@@ -715,21 +749,42 @@ export class Stage {
     lit = vec4(min(lit.rgb, vec3(6)), lit.a);
 
     let dofNode: ReturnType<typeof dof> | null = null;
+    let dofTex: THREE.TextureNode | null = null;
     let preDof: THREE.TextureNode | null = null;
     if (q.dof) {
       const viewZ = scenePass.getViewZNode();
       // Tilt-shift: the board around the focus stays crisp, the horizon and extreme foreground soften.
       preDof = this.own(convertToTexture(lit)) as unknown as THREE.TextureNode;
+      // Skip the full-res preDof copy pass too when Board Blur is turned off (traaTex is read directly).
+      const preDofRtt = preDof as unknown as { updateBefore?(frame: unknown): unknown };
+      if (traaTex && typeof preDofRtt.updateBefore === 'function') {
+        const runPre = preDofRtt.updateBefore.bind(preDofRtt);
+        preDofRtt.updateBefore = (frame: unknown) => {
+          if (this.bokeh.value < 0.005 && !frameState.dry) return;
+          return runPre(frame);
+        };
+      }
       dofNode = this.own(dof(preDof, viewZ, this.focus, this.focalRange, this.bokeh));
+      dofTex = (dofNode as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode();
       // Skip all 7 DoF passes when Board Blur is turned off (still runs during dry precompile frames).
       const runDof = dofNode.updateBefore.bind(dofNode);
       dofNode.updateBefore = (frame: unknown) => {
         if (this.bokeh.value < 0.005 && !frameState.dry) return;
         runDof(frame as never);
       };
-      lit = mix(preDof as unknown as Node<'vec4'>, dofNode as unknown as Node<'vec4'>, step(0.005, this.bokeh)) as unknown as Node<'vec4'>;
+      lit = Fn(() => {
+        const out = vec4(0, 0, 0, 1).toVar();
+        If(this.bokeh.greaterThanEqual(0.005), () => {
+          out.assign(dofNode as unknown as Node<'vec4'>);
+        }).Else(() => {
+          out.assign(traaTex ? vec4(min(traaTex.sample(uv()).level(float(0)).rgb, vec3(6)), 1) : preDof!.sample(uv()).level(float(0)));
+        });
+        return out;
+      })() as unknown as Node<'vec4'>;
     }
 
+    let blurTex: THREE.TextureNode | null = null;
+    let directTaa = false;
     if (blur && vel) {
       // Subtle camera motion blur: only visible while the camera sweeps or orbits quickly.
       // A dead zone keeps slow orbits and drifting pieces crisp; only fast sweeps streak.
@@ -737,39 +792,29 @@ export class Stage {
       const len = length(raw);
       const v = raw.mul(smoothstep(0.003, 0.012, len));
       const capped = v.mul(min(float(1), float(0.012).div(length(v).add(1e-5)))).mul(this.blurOn);
-      // The depth of field's own result texture when there is one (no extra copy).
-      // (r186 has getTextureNode on the depth of field; its type declaration doesn't.)
-      const dofTex = dofNode ? (dofNode as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode() : null;
-      const src = dofTex ?? (this.own(convertToTexture(lit)) as unknown as THREE.TextureNode);
-      // three's motionBlur with 10 taps, except that with the camera still (inside the dead
-      // zone) every tap reads the same texel, so it takes one. (It averages n + 1 taps over n,
-      // so a still frame comes out 11/10 as bright: kept, as the grade was tuned with it. With
-      // the setting off a still frame is 10/10, as with no blur in the chain at all.)
-      // Explicit-level reads, as texture lookups in a per-pixel branch must be.
+      const fallbackTex = traaTex ?? preDof ?? (this.own(convertToTexture(lit)) as unknown as THREE.TextureNode);
       const blurred = Fn(() => {
-        // The centre tap from the depth of field node itself when active (keeping the node in the
-        // graph), or straight from preDof when DoF is bypassed — uniform branch avoids sampling both.
         const c = vec4(0, 0, 0, 1).toVar();
-        if (dofNode && preDof) {
+        if (dofNode && dofTex) {
           If(this.bokeh.greaterThanEqual(0.005), () => {
             c.assign(dofNode as unknown as Node<'vec4'>);
           }).Else(() => {
-            c.assign(preDof.sample(uv()).level(float(0)));
+            c.assign(vec4(min(fallbackTex.sample(uv()).level(float(0)).rgb, vec3(6)), 1));
           });
         } else {
-          c.assign(src.sample(uv()));
+          c.assign(vec4(min(fallbackTex.sample(uv()).level(float(0)).rgb, vec3(6)), 1));
         }
         If(length(capped).greaterThan(0), () => {
           Loop({ start: int(1), end: int(10), type: 'int', condition: '<=' }, ({ i }: { i: Node<'int'> }) => {
             const p = uv().add(capped.mul(float(i).div(9).sub(0.5)));
-            if (dofTex && preDof) {
+            if (dofTex) {
               If(this.bokeh.greaterThanEqual(0.005), () => {
                 c.addAssign(dofTex.sample(p).level(float(0)));
               }).Else(() => {
-                c.addAssign(preDof.sample(p).level(float(0)));
+                c.addAssign(vec4(min(fallbackTex.sample(p).level(float(0)).rgb, vec3(6)), 1));
               });
             } else {
-              c.addAssign(src.sample(p).level(float(0)));
+              c.addAssign(vec4(min(fallbackTex.sample(p).level(float(0)).rgb, vec3(6)), 1));
             }
           });
         }).Else(() => {
@@ -777,24 +822,79 @@ export class Stage {
         });
         return c.div(10);
       })() as unknown as Node<'vec4'>;
-      // With bloom after it, the blur is rendered once to a texture that both read: inline, it
-      // would run in bloom's bright pass and again in the output.
-      lit = q.bloom ? (this.own(convertToTexture(blurred)) as unknown as Node<'vec4'>) : blurred;
+      if (q.bloom) {
+        // Render motion blur into its texture ONLY when blur is on and the camera actually moved;
+        // on still frames (~90% of play) bypass the full-res 16F pass completely and read dofTex/traaTex directly.
+        const blurRtt = this.own(convertToTexture(blurred)) as unknown as THREE.TextureNode;
+        const blurCtrl = blurRtt as unknown as { updateBefore?(frame: THREE.NodeFrame): boolean | undefined };
+        if (typeof blurCtrl.updateBefore === 'function') {
+          const runBlur = blurCtrl.updateBefore.bind(blurCtrl);
+          blurCtrl.updateBefore = (frame: THREE.NodeFrame) => {
+            if (this.blurActive.value < 0.5 && !frameState.dry) return undefined;
+            return runBlur(frame);
+          };
+        }
+        blurTex = blurRtt;
+        directTaa = true;
+        // Preserve the exact 11/10 calibration when blurOn=1 so starting/stopping an orbit has zero brightness step.
+        const stillGain = float(1).add(this.blurOn.mul(0.1));
+        lit = Fn(() => {
+          const out = vec4(0, 0, 0, 1).toVar();
+          If(this.blurActive.greaterThan(0.5), () => {
+            out.assign(blurRtt.sample(uv()).level(float(0)));
+          }).Else(() => {
+            if (dofNode) {
+              If(this.bokeh.greaterThanEqual(0.005), () => {
+                out.assign((dofNode as unknown as Node<'vec4'>).mul(stillGain));
+              }).Else(() => {
+                out.assign(vec4(min(fallbackTex.sample(uv()).level(float(0)).rgb, vec3(6)).mul(stillGain), 1));
+              });
+            } else {
+              out.assign(vec4(min(fallbackTex.sample(uv()).level(float(0)).rgb, vec3(6)).mul(stillGain), 1));
+            }
+          });
+          return out;
+        })() as unknown as Node<'vec4'>;
+      } else {
+        lit = blurred;
+      }
     }
 
     // After TRAA, its softening taken back (see sharpen), masked off on sky pixels so sky
     // gradients, stars and the moon halo stay silky smooth while board geometry stays crisp.
     let out = lit;
     let frostLit = lit;
-    const nonSky = smoothstep(0.9999, 0.9995, depth.load(ivec2(screenCoordinate.xy)).r);
     if (q.aa === 'taa') {
-      const isTexture = (lit as unknown as { isTextureNode?: boolean }).isTextureNode;
-      const litTex = (isTexture ? lit : this.own(convertToTexture(lit))) as unknown as THREE.TextureNode;
-      out = sharpen(litTex, this.sharpness.mul(nonSky));
-      // Frost renders into a half/quarter-res target: sharpen's integer screenCoordinate texel
-      // loads would sample only the top-left corner of the screen there, and blur removes RCAS
-      // sharpening anyway, so frost reads the uv-sampled unsharpened texture.
-      frostLit = litTex as unknown as Node<'vec4'>;
+      const nonSky = smoothstep(0.9999, 0.9995, depth.load(ivec2(screenCoordinate.xy)).r);
+      if (directTaa && blurTex) {
+        const fallbackTex = traaTex ?? preDof!;
+        const stillGain = float(1).add(this.blurOn.mul(0.1));
+        const readLit = (qPos: Node<'ivec2'>) =>
+          Fn(() => {
+            const c = vec3(0, 0, 0).toVar();
+            If(this.blurActive.greaterThan(0.5), () => {
+              c.assign(blurTex!.load(qPos).rgb);
+            }).Else(() => {
+              if (dofTex) {
+                If(this.bokeh.greaterThanEqual(0.005), () => {
+                  c.assign(dofTex.load(qPos).rgb.mul(stillGain));
+                }).Else(() => {
+                  c.assign(min(fallbackTex.load(qPos).rgb, vec3(6)).mul(stillGain));
+                });
+              } else {
+                c.assign(min(fallbackTex.load(qPos).rgb, vec3(6)).mul(stillGain));
+              }
+            });
+            return c;
+          })();
+        out = sharpen(readLit, this.sharpness.mul(nonSky));
+        frostLit = lit;
+      } else {
+        const isTexture = (lit as unknown as { isTextureNode?: boolean }).isTextureNode;
+        const litTex = (isTexture ? lit : this.own(convertToTexture(lit))) as unknown as THREE.TextureNode;
+        out = sharpen(litTex, this.sharpness.mul(nonSky));
+        frostLit = litTex as unknown as Node<'vec4'>;
+      }
     }
     this.bloomNode = null;
     if (q.bloom) {
@@ -823,7 +923,7 @@ export class Stage {
         const mnC = min(c.r, min(c.g, c.b));
         const satEst = mxC.sub(mnC).div(mxC.add(1e-4));
         const l0 = luminance(c);
-        c.assign(mix(vec3(l0), c, float(1).add(float(1).sub(satEst).mul(0.08))));
+        c.assign(mix(vec3(l0), c, float(1).add(float(1).sub(satEst).mul(0.08))).max(0));
         // Shadows and highlights by brightness, compressed so the split holds in HDR.
         const l = luminance(c);
         const tl = l.div(l.add(0.35));
@@ -840,9 +940,12 @@ export class Stage {
         const vig = clamp(pow(smoothstep(0.92, 0.3, d), 0.8), 0, 1);
         const cornerFloor = mix(float(0.77), float(0.87), smoothstep(0.25, 0.85, pUV.y));
         c.assign(c.mul(mix(cornerFloor, 1.0, vig)));
-        // Hue-preserving C1 highlight shoulder above 1.15 linear: midtones and shadows stay
-        // untouched while sunlit water, foam, sand and clouds roll off cleanly instead of clipping.
+        // Gentle incandescent desaturation only on extreme energy (>2.2 linear: lightning, kilns,
+        // diamond sun glints), followed by a hue-preserving C1 shoulder above 1.15 linear so
+        // sunlit water, foam, sand and clouds roll off like cinema film without clipping.
         const peak = max(c.r, max(c.g, c.b));
+        const inc = smoothstep(2.2, 5.5, peak).mul(0.32);
+        c.assign(mix(c, vec3(peak), inc));
         const over = max(peak.sub(1.15), 0);
         const rolled = min(peak, float(1.15)).add(over.div(over.mul(0.42).add(1)));
         c.assign(c.mul(rolled.div(peak.max(1e-4))));
@@ -857,32 +960,28 @@ export class Stage {
     // screen's 8 bits either way, so the sky's and the fog's long gradients (dusk's and night's
     // dark ones most) don't step into bands.
     const shown = gradeAndShow(out);
-    // Frosted glass panels blur the backdrop heavily, so they only need white-balance & tone-mapping (skipping vibrance/vignette/depth-mask).
-    const frostSource = q.aa === 'taa'
-      ? renderOutput(cdl(vec4(frostLit.rgb, 1), g.balance, vec3(0), vec3(1), g.saturation), this.renderer.toneMapping, this.renderer.outputColorSpace)
-      : shown;
+    // Frosted glass panels blur the backdrop heavily, so on TRAA they only need white-balance &
+    // tone-mapping; on reproject they reuse the already-rendered 8-bit `finished` texture directly.
+    const frostSource = renderOutput(cdl(vec4(frostLit.rgb, 1), g.balance, vec3(0), vec3(1), g.saturation), this.renderer.toneMapping, this.renderer.outputColorSpace);
     const dither = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).div(255);
     pipeline.outputColorTransform = false;
-    // (The glass panels' frost goes in under them on the way to the screen: see frost.ts. Only
-    // on WebGPU, where app/frost.ts hands the panels to it: elsewhere its small frame and blur
-    // would be three passes a frame for nothing.)
     const own = <T,>(node: T) => this.own(node);
     const gpu = !!(this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
-    const frosted = (frame: Node<'vec3'>) => (gpu ? this.frost.apply(frostSource, frame, own) : frame);
+    const frosted = (src: Node<'vec4'>, frame: Node<'vec3'>) => (gpu ? this.frost.apply(src, frame, own) : frame);
     if (q.aa === 'reproject') {
-      // The finished frame (8 bits a channel), resolved over the frames, sharpened as the temporal
-      // presets are and dithered on its way to the screen. (The centre read through the resolve
-      // itself, which keeps it in the graph, drawn each frame.)
+      // The finished frame (8 bits a channel), resolved over the frames, sharpened in display-space
+      // sRGB (reading nonSky packed into resolve.a so scaled depth stays aligned) and dithered.
       const finished = this.own(convertToTexture(shown, null, null, { type: THREE.UnsignedByteType } as never)) as unknown as THREE.TextureNode & { setResolutionScale(k: number): void };
       const resolve = this.own(new ReprojectAANode(finished, depth, this.camera));
       this.scaled.push((k) => {
         finished.setResolutionScale(k);
         resolve.scale = k;
       });
-      const sharp = sharpen(resolve.getTextureNode() as unknown as THREE.TextureNode, this.sharpness.mul(nonSky), resolve as unknown as Node<'vec4'>);
-      pipeline.outputNode = vec4(frosted(sharp.rgb).add(dither), 1);
+      const resNode = resolve as unknown as Node<'vec4'>;
+      const sharp = sharpen(resolve.getTextureNode() as unknown as THREE.TextureNode, this.sharpness.mul(resNode.a), resNode, false);
+      pipeline.outputNode = vec4(frosted(finished as unknown as Node<'vec4'>, sharp.rgb).add(dither), 1);
     }
-    else pipeline.outputNode = vec4(frosted(shown.rgb).add(dither), shown.a);
+    else pipeline.outputNode = vec4(frosted(frostSource, shown.rgb).add(dither), shown.a);
     this.pipeline = pipeline;
     // (The scene drawn whole where the frame isn't rebuilt finer: see resize.)
     this.setSceneScale(q.aa === 'reproject' ? this.sceneScale : 1);
@@ -946,6 +1045,8 @@ export class Stage {
     frameState.seaLow = this.quality.seaLow;
     frameState.ultra = name === 'ultra';
     ultraTier.value = name === 'ultra' ? 1 : 0;
+    if (this.sky) this.sky.detail.value = this.quality.seaLow ? 0.5 : 1;
+    cloudField.setLow(this.quality.seaLow);
     this.sharpness.value = name === 'ultra' ? 0.42 : name === 'high' ? 0.56 : 0.66;
     this.applyLighting();
     // The shadow node resizes its own map to mapSize on the next render.
@@ -1476,6 +1577,23 @@ export class Stage {
     this.scene.updateMatrixWorld();
     for (const f of this.beforeDraw) f();
     this.camera.updateMatrixWorld();
+    if (!dry) {
+      let moved = false;
+      const cw = this.camera.matrixWorld.elements, lw = this.lastCamWorld.elements;
+      const cp = this.camera.projectionMatrix.elements, lp = this.lastCamProj.elements;
+      for (let i = 0; i < 16; i++) {
+        if (Math.abs(cw[i] - lw[i]) > 1e-5 || (i !== 8 && i !== 9 && Math.abs(cp[i] - lp[i]) > 1e-5)) {
+          moved = true;
+          break;
+        }
+      }
+      if (moved) {
+        this.lastCamWorld.copy(this.camera.matrixWorld);
+        this.lastCamProj.copy(this.camera.projectionMatrix);
+        this.blurHold = 2;
+      } else if (this.blurHold > 0) this.blurHold--;
+      this.blurActive.value = this.blurOn.value > 0.5 && this.blurHold > 0 ? 1 : 0;
+    }
     this.bundles.update(this.scene, this.bundleCameras);
     cloudField.update(this.renderer, this.camera);
     if (this.pipeline) this.pipeline.render();

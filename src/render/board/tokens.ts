@@ -7,6 +7,7 @@ import { PIPS } from '../../engine/constants';
 import { DETAIL_LAYER } from './layout';
 import { capacity } from './instancing';
 import { brightLift } from './pieces';
+import { writeMatrix, writeValue } from '../util/matrices';
 
 import type { Terrain } from '../../engine';
 import { TOKEN_RADIUS, discSpots, type DiscSpot } from './discSpots';
@@ -245,23 +246,27 @@ export class TokenFactory {
     while (root.parent) root = root.parent;
     inverse.copy(parent.matrixWorld).invert();
     const cells = this.cells!.array as Float32Array, glows = this.glows!.array as Float32Array;
+    const bArr = bodies.instanceMatrix.array as Float32Array, fArr = faces.instanceMatrix.array as Float32Array;
+    let bodyDirty = bodies.count !== n, faceDirty = faces.count !== n, cellDirty = false, glowDirty = false;
     for (let i = 0; i < n; i++) {
       const { body, face } = this.stands[i];
       if (!onShow(face, root)) {
-        bodies.setMatrixAt(i, NONE);
-        faces.setMatrixAt(i, NONE);
+        if (writeMatrix(bArr, i * 16, NONE)) bodyDirty = true;
+        if (writeMatrix(fArr, i * 16, NONE)) faceDirty = true;
         continue;
       }
-      bodies.setMatrixAt(i, place.multiplyMatrices(inverse, body.matrixWorld));
-      faces.setMatrixAt(i, place.multiplyMatrices(inverse, face.matrixWorld));
+      if (writeMatrix(bArr, i * 16, place.multiplyMatrices(inverse, body.matrixWorld))) bodyDirty = true;
+      if (writeMatrix(fArr, i * 16, place.multiplyMatrices(inverse, face.matrixWorld))) faceDirty = true;
       const cell = face.userData.cell as THREE.Vector2;
-      cells[i * 2] = cell.x;
-      cells[i * 2 + 1] = cell.y;
-      glows[i] = (face.userData.highlight as { value: number }).value;
+      if (writeValue(cells, i * 2, cell.x)) cellDirty = true;
+      if (writeValue(cells, i * 2 + 1, cell.y)) cellDirty = true;
+      if (writeValue(glows, i, (face.userData.highlight as { value: number }).value)) glowDirty = true;
     }
     bodies.count = faces.count = n;
-    bodies.instanceMatrix.needsUpdate = faces.instanceMatrix.needsUpdate = true;
-    this.cells!.needsUpdate = this.glows!.needsUpdate = true;
+    if (bodyDirty) bodies.instanceMatrix.needsUpdate = true;
+    if (faceDirty) faces.instanceMatrix.needsUpdate = true;
+    if (cellDirty) this.cells!.needsUpdate = true;
+    if (glowDirty) this.glows!.needsUpdate = true;
   }
 
   /**

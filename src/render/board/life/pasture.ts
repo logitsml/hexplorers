@@ -228,6 +228,7 @@ interface Sheep {
   z: number;
   /** Terrain height under the sheep, resampled only when it moves. */
   ground: number;
+  slopePitch: number;
   /** Radians still to turn on the spot (a grazing sheep that bumped into something). */
   turnLeft: number;
   heading: number;
@@ -426,6 +427,7 @@ export class PastureLife implements LifeModule {
           hop: 0,
           hopAmp: 0.065,
           ground: NaN,
+          slopePitch: NaN,
           turnLeft: 0,
           rnd,
           lamb,
@@ -460,7 +462,10 @@ export class PastureLife implements LifeModule {
     });
   }
 
+  private placedOnce = false;
   update(dt: number, t: number) {
+    if (dt === 0 && this.placedOnce) return;
+    this.placedOnce = true;
     for (const s of this.sheep) {
       s.timer -= dt;
       if (s.timer <= 0) this.nextState(s);
@@ -542,16 +547,17 @@ export class PastureLife implements LifeModule {
       const scar = this.ctx.effects.scarValues[s.tile.hex.id] ?? 0;
       if (s.lamb && s.hop <= 0 && scar < 0.75 && s.state !== 'rest' && this.ctx.effects.night.value < 0.4 && this.ctx.effects.rain.value < 0.3 && s.rnd.next() < dt * 0.05) {
         s.hop = 1;
-        s.hopAmp = 0.065;
         s.hopAmp = 0.044;
       }
       const hopY = s.hop > 0 ? Math.sin((1 - s.hop) * Math.PI) * s.hopAmp : 0;
       if (s.hop > 0) s.hop = Math.max(0, s.hop - dt * 2.2);
-      // Align sheep gently to terrain hillside pitch so they never float on slopes.
-      const hx = Math.cos(s.heading) * 0.035, hz = Math.sin(s.heading) * 0.035;
-      const slopePitch = Math.atan2(s.tile.shape.height(s.x + hx, s.z + hz) - s.tile.shape.height(s.x - hx, s.z - hz), 0.07);
+      // Align sheep gently to terrain hillside pitch (cached while stationary so grazing sheep skip 2 height samples/frame).
+      if (speed > 0 || Math.abs(dYaw) > 1e-3 || Number.isNaN(s.slopePitch)) {
+        const hx = Math.cos(s.heading) * 0.035, hz = Math.sin(s.heading) * 0.035;
+        s.slopePitch = Math.atan2(s.tile.shape.height(s.x + hx, s.z + hz) - s.tile.shape.height(s.x - hx, s.z - hz), 0.07);
+      }
       s.root.position.set(s.tile.hex.x + s.x, ground - 0.003 + bob + hopY - s.lie * 0.022 * k * SHEEP_SCALE, s.tile.hex.z + s.z);
-      s.root.rotation.set(Math.sin(s.gait) * 0.04 * stride, -s.heading, THREE.MathUtils.clamp(slopePitch, -0.35, 0.35), 'YXZ');
+      s.root.rotation.set(Math.sin(s.gait) * 0.04 * stride, -s.heading, THREE.MathUtils.clamp(s.slopePitch, -0.35, 0.35), 'YXZ');
       // The flock wears tracks through the grass where it walks, and flattens it where it lies.
       if (scar < 0.75 && (speed > 0.005 || s.lie > 0.5)) this.ctx.effects.trail.stamp(s.tile.hex.x + s.x, s.tile.hex.z + s.z, 0.05 * k, dt * (s.lie > 0.5 ? 0.35 : speed * 3));
       // Head: nibble bursts alternating with brief chewing pauses when grazing; saccadic attentive

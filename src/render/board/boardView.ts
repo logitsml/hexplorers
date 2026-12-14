@@ -454,9 +454,11 @@ export class BoardView {
     const { markerMat, ring, bar } = this.parts;
     this.vertexMarkers = instancedMesh(ring, markerMat, 64);
     this.vertexMarkers.count = 0;
+    this.vertexMarkers.visible = false;
     this.vertexMarkers.renderOrder = 30;
     this.edgeMarkers = instancedMesh(bar, markerMat, 80);
     this.edgeMarkers.count = 0;
+    this.edgeMarkers.visible = false;
     this.edgeMarkers.renderOrder = 30;
     this.vertexMarkers.frustumCulled = this.edgeMarkers.frustumCulled = false;
     this.group.add(this.vertexMarkers, this.edgeMarkers);
@@ -1847,8 +1849,12 @@ export class BoardView {
         this.vertexMarkers.setMatrixAt(i, m);
       });
       this.vertexMarkers.count = Math.min(64, ids.length);
+      this.vertexMarkers.visible = this.vertexMarkers.count > 0;
       this.vertexMarkers.instanceMatrix.needsUpdate = true;
-    } else this.vertexMarkers.count = 0;
+    } else {
+      this.vertexMarkers.count = 0;
+      this.vertexMarkers.visible = false;
+    }
     if (kind === 'edge') {
       ids.slice(0, 80).forEach((e, i) => {
         const f = roadFrame(this.board, e);
@@ -1858,8 +1864,12 @@ export class BoardView {
         this.edgeMarkers.setMatrixAt(i, m);
       });
       this.edgeMarkers.count = Math.min(80, ids.length);
+      this.edgeMarkers.visible = this.edgeMarkers.count > 0;
       this.edgeMarkers.instanceMatrix.needsUpdate = true;
-    } else this.edgeMarkers.count = 0;
+    } else {
+      this.edgeMarkers.count = 0;
+      this.edgeMarkers.visible = false;
+    }
     const hexMarkers = this.hexMarkers;
     if (!hexMarkers) return;
     if (kind === 'hex') {

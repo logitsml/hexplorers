@@ -12,7 +12,7 @@ import type { World } from '../render/World';
 import { FROST_MAX } from '../render/core/frost';
 import { getGlassFilter, repaintGlass } from './glassLight';
 
-const PANELS = ':is(.player-panel, .toolbar, .bank, .logpanel, .hand, .devhand, .actions, .cdock-panel, .ledger:not(.sheet)).parchment, :is(.status-bar, .cticker li)';
+const PANELS = ':is(.player-panel, .toolbar, .bank, .logpanel, .hand, .devhand, .actions, .cdock-panel, .ledger:not(.sheet)).parchment, :is(.status-bar, .cticker li, .banner-sub, .paused-pill, .al-face, .errorbar)';
 
 /** Grace window (ms) to keep measuring panel boxes after a DOM/style mutation so CSS transitions finish cleanly. */
 const SETTLE_MS = 450;

@@ -1041,7 +1041,9 @@ export class World {
     if (draw && this.ocean) {
       const shapes = seaWakeShape.array as THREE.Vector4[];
       if (!this.boardView || !this.boardGroup.visible || !this.boardView.hasMarks) for (const s of shapes) s.x = 0;
-      const any = this.distant.fillSpareWakes(seaWakes.array as THREE.Vector4[], shapes);
+      const any = this.stage.quality.seaLow
+        ? shapes.some((s) => s.x > 0.005)
+        : this.distant.fillSpareWakes(seaWakes.array as THREE.Vector4[], shapes);
       seaWakesOn.value = any ? 1 : 0;
     }
     this.dice.update(dt, this.stage.camera);

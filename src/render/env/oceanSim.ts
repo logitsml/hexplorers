@@ -238,6 +238,9 @@ fn emit(x: u32, y: u32, c: u32, a: vec4f, b: vec4f) {
   let p = vec2u(x, y);
   textureStore(dispOut, p, vec4f(a.x, a.z, a.y, a.w));
   textureStore(derivOut, p, b);
+  // Only cascades 0 and 1 advect persistent whitecaps (cascade 2 is capillary slopes only,
+  // reclaiming 1 WebGPU fragment sampler in ocean.ts and cutting c=2 mipgen bandwidth 67%).
+  if (c >= 2u) { return; }
   // Whitecaps where this cascade's surface folds (Jacobian below the threshold); persistent foam
   // advects downwind in surface drift and diffuses gently into trailing windrows.
   let J = (1.0 + b.z) * (1.0 + b.w) - a.w * a.w;
@@ -292,6 +295,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
+// Single-texture mip downsample for cascade 2 (only deriv is sampled; disp & foam stay mip 0).
+const MIP1 = /* wgsl */ `
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(dst);
+  if (id.x >= size.x || id.y >= size.y) { return; }
+  let p = vec2i(id.xy) * 2;
+  let v = 0.25 * (textureLoad(src, p, 0) + textureLoad(src, p + vec2i(1, 0), 0) + textureLoad(src, p + vec2i(0, 1), 0) + textureLoad(src, p + vec2i(1, 1), 0));
+  textureStore(dst, id.xy, v);
+}
+`;
+
 interface OceanSimSettings {
   /** Wind speed at 10 m (m/s) and its direction (radians). */
   wind: number;
@@ -325,7 +342,7 @@ export class OceanSim {
   private rows!: { pipeline: GPUComputePipeline; bind: GPUBindGroup };
   private cols!: { pipeline: GPUComputePipeline; binds: [GPUBindGroup[], GPUBindGroup[]] };
   private foamParity = 0;
-  private mips!: { pipeline: GPUComputePipeline; binds: GPUBindGroup[][] };
+  private mips!: { pipeline: GPUComputePipeline; single: GPUComputePipeline; binds: GPUBindGroup[][] };
   private disposed = false;
   /** Set when the GPU device is lost: nothing more is submitted. */
   private lost = false;
@@ -347,8 +364,8 @@ export class OceanSim {
       device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ label, code }), entryPoint: 'main' } });
     // A device that can't build them (limits, a driver bug) gets the Gerstner sea, not a failed start.
     try {
-      const [init, evolve, rows, cols, mips] = await Promise.all([pipe(INIT, 'ocean-init'), pipe(EVOLVE, 'ocean-evolve'), pipe(FFT_ROWS, 'ocean-fft-rows'), pipe(FFT_COLS, 'ocean-fft-cols'), pipe(MIP, 'ocean-mips')]);
-      return new OceanSim(device, settings, { init, evolve, rows, cols, mips });
+      const [init, evolve, rows, cols, mips, mips1] = await Promise.all([pipe(INIT, 'ocean-init'), pipe(EVOLVE, 'ocean-evolve'), pipe(FFT_ROWS, 'ocean-fft-rows'), pipe(FFT_COLS, 'ocean-fft-cols'), pipe(MIP, 'ocean-mips'), pipe(MIP1, 'ocean-mips-1')]);
+      return new OceanSim(device, settings, { init, evolve, rows, cols, mips, mips1 });
     } catch (e) {
       console.warn('[ocean] wave simulation unavailable, using the simple sea:', e);
       return null;
@@ -358,7 +375,7 @@ export class OceanSim {
   private constructor(
     device: GPUDevice,
     private settings: OceanSimSettings,
-    pipes: Record<'init' | 'evolve' | 'rows' | 'cols' | 'mips', GPUComputePipeline>,
+    pipes: Record<'init' | 'evolve' | 'rows' | 'cols' | 'mips' | 'mips1', GPUComputePipeline>,
   ) {
     this.device = device;
     const U = GPU.GPUBufferUsage;
@@ -405,12 +422,12 @@ export class OceanSim {
     };
 
     // Output textures, with mips, wrapped for three.
-    const makeTex = (label: string) => {
+    const makeTex = (label: string, mipLevels = MIPS) => {
       const t = device.createTexture({
         label,
         size: [N, N, 1],
         format: 'rgba16float',
-        mipLevelCount: MIPS,
+        mipLevelCount: mipLevels,
         usage: GPU.GPUTextureUsage.TEXTURE_BINDING | GPU.GPUTextureUsage.STORAGE_BINDING | GPU.GPUTextureUsage.COPY_SRC,
       });
       this.gpuTextures.push(t);
@@ -427,11 +444,13 @@ export class OceanSim {
     };
     const cl = pipes.cols;
     const mp = pipes.mips;
+    const mp1 = pipes.mips1;
     const colBindsA: GPUBindGroup[] = [];
     const colBindsB: GPUBindGroup[] = [];
     const mipBinds: GPUBindGroup[][] = [];
     for (let c = 0; c < CASCADES; c++) {
-      const disp = makeTex(`ocean-disp-${c}`), deriv = makeTex(`ocean-deriv-${c}`), foam = makeTex(`ocean-foam-${c}`);
+      // Cascade 2 only samples deriv (with mips); disp and foam need no mip chain or storage waste.
+      const disp = makeTex(`ocean-disp-${c}`, c < 2 ? MIPS : 1), deriv = makeTex(`ocean-deriv-${c}`), foam = makeTex(`ocean-foam-${c}`, c < 2 ? MIPS : 1);
       const cas = device.createBuffer({ size: 16, usage: U.UNIFORM | U.COPY_DST });
       device.queue.writeBuffer(cas, 0, new Uint32Array([c, 0, 0, 0]));
       this.buffers.push(cas);
@@ -442,24 +461,32 @@ export class OceanSim {
       const binds: GPUBindGroup[] = [];
       for (let l = 1; l < MIPS; l++) {
         binds.push(
-          device.createBindGroup({
-            layout: mp.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: level(disp, l - 1) },
-              { binding: 1, resource: level(deriv, l - 1) },
-              { binding: 2, resource: level(foam, l - 1) },
-              { binding: 3, resource: level(disp, l) },
-              { binding: 4, resource: level(deriv, l) },
-              { binding: 5, resource: level(foam, l) },
-            ],
-          }),
+          c < 2
+            ? device.createBindGroup({
+                layout: mp.getBindGroupLayout(0),
+                entries: [
+                  { binding: 0, resource: level(disp, l - 1) },
+                  { binding: 1, resource: level(deriv, l - 1) },
+                  { binding: 2, resource: level(foam, l - 1) },
+                  { binding: 3, resource: level(disp, l) },
+                  { binding: 4, resource: level(deriv, l) },
+                  { binding: 5, resource: level(foam, l) },
+                ],
+              })
+            : device.createBindGroup({
+                layout: mp1.getBindGroupLayout(0),
+                entries: [
+                  { binding: 0, resource: level(deriv, l - 1) },
+                  { binding: 1, resource: level(deriv, l) },
+                ],
+              }),
         );
       }
       mipBinds.push(binds);
       this.cascades.push({ disp: wrap(disp), deriv: wrap(deriv), foam: wrap(foam), size: CASCADE_L[c] / METRES_PER_UNIT });
     }
     this.cols = { pipeline: cl, binds: [colBindsA, colBindsB] };
-    this.mips = { pipeline: mp, binds: mipBinds };
+    this.mips = { pipeline: mp, single: mp1, binds: mipBinds };
   }
 
   private writeUniforms(time: number, dt: number) {
@@ -518,8 +545,8 @@ export class OceanSim {
       pass.setBindGroup(0, colSet[c]);
       pass.dispatchWorkgroups(N, 1, 1);
     }
-    pass.setPipeline(this.mips.pipeline);
     for (let c = 0; c < n; c++) {
+      pass.setPipeline(c < 2 ? this.mips.pipeline : this.mips.single);
       this.mips.binds[c].forEach((b, i) => {
         const size = N >> (i + 1);
         pass.setBindGroup(0, b);

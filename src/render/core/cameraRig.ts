@@ -742,9 +742,10 @@ export class CameraRig {
     const cy = p.target.y + Math.sin(p.pitch) * p.distance;
     this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(p.target);
-    // The lens: a narrow one far overhead takes the near plane out with it (keeping depth precise).
+    // Scale near plane gently with camera distance (0.12 close up, ~0.5..0.85 at table/title view)
+    // for ~6x better 24-bit depth precision in GTAO, sea refraction and contact shadows.
     const fov = p.fov ?? 36;
-    const near = Math.max(0.1, p.distance * 0.25 * clamp((36 - fov) / 20, 0, 1));
+    const near = Math.max(0.12, Math.min(0.85, p.distance * 0.04), p.distance * 0.25 * clamp((36 - fov) / 20, 0, 1));
     const far = Math.max(600, p.distance + 300);
     // Off-centre: the target drawn away from the middle of the window, by the lens's shift and the
     // camera's slide in the pose's measure (see CameraPose.lens).

@@ -89,14 +89,24 @@ export function surfacePBR(id: F, p: V3, n: V3, worldUnits: F): V3 {
         // Satin fired-clay roof tiles with stepped shingle relief and close-up clay/seam micro-grain.
         const c = courses(p, 0.0135, scale, pixel);
         const fineK = keep(pixel, scale.mul(0.0045));
-        const clay = mx_noise_float(p.mul(220)).mul(0.045).mul(fineK);
+        const clay = float(0).toVar();
+        If(fineK.greaterThan(0.002), () => {
+          clay.assign(mx_noise_float(p.mul(220)).mul(0.045).mul(fineK));
+        });
         out.assign(vec3(c.shade.mul(clay.add(1)), c.bump.mul(0.95).add(clay.mul(2.5)), 0.46));
       })
       .ElseIf(id.lessThan(2.5), () => {
         // Dressed ashlar masonry with recessed mortar joints and close-up chiseled stone pores.
         const m = masonry(p, n, 0.024, 0.042, scale, pixel);
         const fineK = keep(pixel, scale.mul(0.005));
-        const grit = mx_noise_float(p.mul(190)).mul(0.055).mul(fineK).add(mx_noise_float(p.mul(410)).mul(0.03).mul(keep(pixel, scale.mul(0.0025))));
+        const grit = float(0).toVar();
+        If(fineK.greaterThan(0.002), () => {
+          grit.assign(mx_noise_float(p.mul(190)).mul(0.055).mul(fineK));
+          const microK = keep(pixel, scale.mul(0.0025));
+          If(microK.greaterThan(0.002), () => {
+            grit.addAssign(mx_noise_float(p.mul(410)).mul(0.03).mul(microK));
+          });
+        });
         out.assign(vec3(m.shade.mul(grit.add(1)), m.bump.mul(0.9).add(grit.mul(3.2)), 0.84));
       })
       .ElseIf(id.lessThan(3.5), () => {
@@ -133,7 +143,11 @@ export function surfacePBR(id: F, p: V3, n: V3, worldUnits: F): V3 {
         const f = fract(across);
         const seam = smoothstep(0.08, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.012)));
         const board = hash2(floor(across), top).sub(0.5).mul(0.14).mul(keep(pixel, scale.mul(0.05))).add(1);
-        const grain = mx_noise_float(p.mul(vec3(80, 260, 260))).mul(0.05).mul(keep(pixel, scale.mul(0.004)));
+        const grainK = keep(pixel, scale.mul(0.004));
+        const grain = float(0).toVar();
+        If(grainK.greaterThan(0.002), () => {
+          grain.assign(mx_noise_float(p.mul(vec3(80, 260, 260))).mul(0.05).mul(grainK));
+        });
         out.assign(vec3(board.mul(seam.mul(0.35).oneMinus()).mul(grain.add(1)), seam.oneMinus().mul(0.7).add(grain.mul(2.5)), 0.56));
       })
       .ElseIf(id.lessThan(7.5), () => {
@@ -141,7 +155,11 @@ export function surfacePBR(id: F, p: V3, n: V3, worldUnits: F): V3 {
         const f = fract(p.x.div(0.11));
         const seam = smoothstep(0.06, 0.0, min(f, f.oneMinus())).mul(keep(pixel, scale.mul(0.02)));
         const weather = mx_noise_float(p.mul(7)).mul(0.05);
-        const weave = mx_noise_float(p.mul(320)).mul(0.035).mul(keep(pixel, scale.mul(0.003)));
+        const weaveK = keep(pixel, scale.mul(0.003));
+        const weave = float(0).toVar();
+        If(weaveK.greaterThan(0.002), () => {
+          weave.assign(mx_noise_float(p.mul(320)).mul(0.035).mul(weaveK));
+        });
         out.assign(vec3(seam.mul(0.12).oneMinus().mul(weather.add(weave).add(1)), seam.mul(0.45).add(weave.mul(2)), 0.92));
       });
     return out;

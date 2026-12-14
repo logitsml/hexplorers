@@ -52,7 +52,7 @@ import {
 import { bumpedNormal, type TileEffects } from '../board/materials';
 import { DETAIL_LAYER, SEA_LEVEL, type SdfField } from '../board/layout';
 import { METRES_PER_UNIT, N as SIM_N, type OceanSim } from './oceanSim';
-import { cloudShade, cloudShadeHere } from './clouds';
+import { cloudShadeHere } from './clouds';
 import { rainRings as sharedRainRings, surfPhase, surfSetFromWarp, surfWarp, underwaterCaustics } from './surf';
 import { gust as windGust, windDir } from './wind';
 import { seaDepth, seaSafeUV } from '../util/sceneDepth';
@@ -124,7 +124,7 @@ function makeDetailNormalMap(data = detailNormals(), size = DETAIL_SIZE): THREE.
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = 16;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -468,7 +468,8 @@ export class Ocean {
         const flowS = float(0).toVar();
         const flowQ = float(0).toVar();
         If(seaWakesOn.greaterThan(0.5), () => {
-          for (let i = 0; i < WAKE_SLOTS; i++) {
+          const slots = low ? 2 : WAKE_SLOTS;
+          for (let i = 0; i < slots; i++) {
             const w = seaWakes.element(i) as unknown as Node<'vec4'>, shape = seaWakeShape.element(i) as unknown as Node<'vec4'>;
             const d = positionWorld.xz.sub(w.xy);
             const reach = max(float(8.5), shape.y.mul(6.2).mul(shape.y.mul(6.2)));
@@ -564,10 +565,10 @@ export class Ocean {
         for (let c = 0; c < count; c++) {
           const uv = uvOf(p, c);
           const dv = texture(fft[c].deriv, uv);
-          // Foam texture: (persistent foam, J, jxz, fresh foam); the displacement texture stays
-          // vertex-only, which keeps the fragment stage within WebGPU's 16 sampled textures.
-          const fv = texture(fft[c].foam, uv);
-          const a = fv.z;
+          // Only cascades 0 and 1 read their foam texture (cascade 2 is capillary slopes only,
+          // reclaiming 1 WebGPU fragment sampler slot: 14/16 instead of 15/16).
+          const fv = c < 2 ? texture(fft[c].foam, uv) : null;
+          const a = fv ? fv.z : float(0);
           // Fade cascade 2 smoothly into far-sea Toksvig roughness beyond 35 units to prevent horizon shimmer.
           const c2Fade = c === 2 ? smoothstep(85, 32, cameraPosition.sub(positionWorld).length()) : float(1);
           const gk = c === 0 || low ? amp : c === 1 ? amp.mul(mix(float(1), gustLevel, 0.5)) : amp.mul(gustLevel).mul(c2Fade);
@@ -579,7 +580,7 @@ export class Ocean {
           jxx = jxx.add(dv.z.mul(cs * cs).add(a.mul(2 * cs * sn)).add(dv.w.mul(sn * sn)).mul(gk));
           jxz = jxz.add(dv.z.mul(-cs * sn).add(a.mul(cs * cs - sn * sn)).add(dv.w.mul(cs * sn)).mul(gk));
           jzz = jzz.add(dv.z.mul(sn * sn).sub(a.mul(2 * cs * sn)).add(dv.w.mul(cs * cs)).mul(gk));
-          if (c < 2) persistent = persistent.add(fv.x.mul(c === 0 ? 1 : 0.55));
+          if (fv) persistent = persistent.add(fv.x.mul(c === 0 ? 1 : 0.55));
         }
         if (low) {
           // The finest waves from the tiled ripple map instead of their own cascade.
@@ -846,11 +847,14 @@ export class Ocean {
         const ay = ax.mul(0.72);
         const dTerm = tdh.mul(tdh).div(ax.mul(ax)).add(bdh.mul(bdh).div(ay.mul(ay))).add(ndh.mul(ndh));
         const broadPath = float(1).div(max(dTerm.mul(dTerm).mul(ax).mul(ay).mul(14), 0.38)).mul(mix(float(0.24), float(0.16), farFade));
-        // Tight pinpoint diamond micro-glints on sharp capillary wavelets.
-        const aM = mix(float(0.017), float(0.028), gustNorm);
-        const dm = float(1).sub(ndhMicro.mul(ndhMicro)).div(aM.mul(aM)).add(ndhMicro.mul(ndhMicro));
-        const diamonds = float(1).div(max(dm.mul(dm).mul(aM).mul(aM).mul(90), 0.42)).mul(farFade.oneMinus()).mul(mix(float(0.55), float(0.78), ultraTier));
-        const raw = broadPath.add(diamonds);
+        // Tight pinpoint diamond micro-glints on sharp capillary wavelets (skipped on low tier).
+        let raw: Node<'float'> = broadPath;
+        if (!low) {
+          const aM = mix(float(0.017), float(0.028), gustNorm);
+          const dm = float(1).sub(ndhMicro.mul(ndhMicro)).div(aM.mul(aM)).add(ndhMicro.mul(ndhMicro));
+          const diamonds = float(1).div(max(dm.mul(dm).mul(aM).mul(aM).mul(90), 0.42)).mul(farFade.oneMinus()).mul(mix(float(0.55), float(0.78), ultraTier));
+          raw = broadPath.add(diamonds);
+        }
         // Smooth highlight shoulder prevents sun glitter from blowing out into flat white patches.
         return min(raw.div(raw.mul(0.65).add(1)), float(1.25));
       })();
@@ -1052,7 +1056,7 @@ export class Ocean {
       // Refracted Voronoi cellular caustics (with Ultra RGB dispersion) only in clear shallows.
       const out = vec3(0, 0, 0).toVar();
       If(near.greaterThan(0.001), () => {
-        out.assign(underwaterCaustics(positionWorld, this.sunDir, vec3(this.sunColor.r, this.sunColor.g, this.sunColor.b), this.daylight, cloudShade(positionWorld)).mul(near));
+        out.assign(underwaterCaustics(positionWorld, this.sunDir, vec3(this.sunColor.r, this.sunColor.g, this.sunColor.b), this.daylight, cloudShadeHere).mul(near));
       });
       return out;
     })();

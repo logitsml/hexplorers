@@ -8,6 +8,7 @@ import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import {
   Fn,
+  If,
   float,
   vec3,
   vec4,
@@ -52,14 +53,28 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6 }: La
   const near = smoothstep(scale * 70, scale * 18, cameraPosition.sub(p).length());
   const broad = mx_noise_float(p.mul(f * 0.3));
   const mid = mx_fractal_noise_float(p.mul(f * 1.4), 3, 2, 0.5);
-  const fine = mx_noise_float(p.mul(f * 7)).mul(near);
   // Rock: coastal stacks show horizontal bedding, vertical joints and dark weathering streaks
   // running down from the top, over a tone that varies in broad patches.
   const strata = sin(p.y.mul(f * 16).add(broad.mul(3)).add(mid.mul(1.6))).mul(0.5).add(0.5);
-  const bed = smoothstep(0.88, 1.0, sin(p.y.mul(f * 23).add(broad.mul(2.5)))).mul(near);
-  const columns = mx_worley_noise_vec2(vec3(p.x.mul(f * 1.9), p.y.mul(f * 0.22), p.z.mul(f * 1.9)));
-  const joint = smoothstep(0.06, 0.0, columns.y.sub(columns.x)).mul(smoothstep(-0.1, 0.25, mid)).mul(near);
   const streak = mx_noise_float(vec3(p.x.mul(f * 3.2), p.y.mul(f * 0.35), p.z.mul(f * 3.2))).mul(0.5).add(0.5);
+  // Gate close-range rock Worley columns, bedding lines and fine grain behind near > 0.005 so
+  // far islands and planar mirror passes skip expensive 3D Worley cell loops completely.
+  const nearRock = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar();
+    If(near.greaterThan(0.005), () => {
+      const fineV = mx_noise_float(p.mul(f * 7)).mul(near);
+      const bedV = smoothstep(0.88, 1.0, sin(p.y.mul(f * 23).add(broad.mul(2.5)))).mul(near);
+      const columns = mx_worley_noise_vec2(vec3(p.x.mul(f * 1.9), p.y.mul(f * 0.22), p.z.mul(f * 1.9)));
+      const jointV = smoothstep(0.06, 0.0, columns.y.sub(columns.x)).mul(smoothstep(-0.1, 0.25, mid)).mul(near);
+      const tuftV = mx_noise_float(p.mul(f * 18)).mul(near);
+      out.assign(vec4(fineV, bedV, jointV, tuftV));
+    });
+    return out;
+  })();
+  const fine = nearRock.x;
+  const bed = nearRock.y;
+  const joint = nearRock.z;
+  const tuftFine = nearRock.w;
   // Ground cover from slope: flat ground grows turf, steep ground stays bare.
   const turf = smoothstep(turfSlope, turfSlope + 0.24, up.add(mid.mul(0.14)));
   const forest = smoothstep(0.05, 0.3, mx_noise_float(p.mul(f * 0.8)).add(broad.mul(0.3))).mul(turf);
@@ -85,7 +100,7 @@ export function landMaterial({ scale, snowLine = Infinity, turfSlope = 0.6 }: La
     rock.assign(mix(rock, color('#3a2a1c'), soil.mul(0.85)));
     // Turf: greens varying in broad patches, sun-dried where the ground is highest and flattest.
     // Clumpy grass: dark hollows and lit tufts at two scales, so the turf never reads flat.
-    const tufts = mx_noise_float(p.mul(f * 18)).mul(near).mul(0.5).add(mx_noise_float(p.mul(f * 4.5)).mul(0.5));
+    const tufts = tuftFine.mul(0.5).add(mx_noise_float(p.mul(f * 4.5)).mul(0.5));
     const meadow = mix(color('#405e22'), color('#6a8a35'), broad.mul(0.5).add(0.5)).mul(tufts.mul(0.3).add(1)).toVar();
     meadow.assign(mix(meadow, color('#9a9450'), smoothstep(0.25, 0.6, mid).mul(0.35)));
     const canopy = mix(color('#22391d'), color('#36522a'), fine.mul(0.5).add(0.5));

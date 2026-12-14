@@ -34,9 +34,10 @@ export const LAYER_HEIGHT = 9;
 /** Texels across the baked field, and the world units it spans on the cloud layer (2.67 texels/unit, >2.5x Nyquist). */
 const SIZE = 512;
 const SPAN = 192;
-/** Milliseconds between bakes (time-paced rather than frame-counted so 120 Hz screens don't bake twice as often; smoother on Ultra). */
+/** Milliseconds between bakes (time-paced rather than frame-counted so 120 Hz screens don't bake twice as often; smoother on Ultra, sparser on Low). */
 const BAKE_MS = 110;
 const BAKE_MS_ULTRA = 100;
+const BAKE_MS_LOW = 220;
 
 /** Where the sun ray through world xz (height y) meets the cloud layer, in the field's coordinates. */
 const layerPoint = (p: Node<'vec3'>) => {
@@ -52,6 +53,7 @@ class CloudField {
   private quad: THREE.QuadMesh;
   private material = new THREE.NodeMaterial();
   private lastBakeAt = -Infinity;
+  private lowTier = false;
   private fwd = new THREE.Vector3();
 
   constructor() {
@@ -93,13 +95,23 @@ class CloudField {
     return n.mul(edge);
   }
 
+  /** Use a 256² target baked half as often on Low (8x cheaper amortized cloud shadow field). */
+  setLow(low: boolean) {
+    if (low === this.lowTier) return;
+    this.lowTier = low;
+    const sz = low ? 256 : SIZE;
+    this.target.setSize(sz, sz);
+    this.lastBakeAt = -Infinity;
+  }
+
   /** Re-bake now and then, centred a little ahead of the camera on the cloud layer. */
   update(renderer: THREE.Renderer, camera: THREE.Camera) {
     const now = performance.now();
     // (Dry frames only need its pipeline: they draw nothing, and the field they clear is baked
     // again by the next real frame.)
+    const pace = this.lowTier ? BAKE_MS_LOW : frameState.ultra ? BAKE_MS_ULTRA : BAKE_MS;
     if (frameState.dry) this.lastBakeAt = -Infinity;
-    else if (now - this.lastBakeAt < (frameState.ultra ? BAKE_MS_ULTRA : BAKE_MS)) return;
+    else if (now - this.lastBakeAt < pace) return;
     if (!frameState.dry) {
       this.lastBakeAt = now;
       const fwd = camera.getWorldDirection(this.fwd).setY(0);
@@ -112,7 +124,7 @@ class CloudField {
       const cx = camera.position.x + fwd.x * 40 + s.x * k + cloudDrift.value.x;
       const cz = camera.position.z + fwd.z * 40 + s.z * k + cloudDrift.value.y;
       // Snapped to whole texels, so a re-centred field samples the noise at the same points.
-      const texel = SPAN / SIZE;
+      const texel = SPAN / (this.lowTier ? 256 : SIZE);
       this.origin.value.set(Math.round((cx - SPAN / 2) / texel) * texel, Math.round((cz - SPAN / 2) / texel) * texel);
       this.bakeTime.value = now / 1000;
     }

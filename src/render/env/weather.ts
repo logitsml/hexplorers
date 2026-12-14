@@ -27,6 +27,7 @@ const STORM_SHADE = (() => {
   return c.multiplyScalar(1 / (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b));
 })();
 
+const LOW_DROPS = 1000;
 const DROPS = 2400;
 const ULTRA_DROPS = 3600;
 /** Half the side of the square of rain, centred on where the camera looks. */
@@ -175,7 +176,7 @@ export class Weather {
     mat.forceSinglePass = true;
     keepNormals(mat);
     this.drops = new THREE.Mesh(geo, mat);
-    this.drops.count = frameState.ultra ? ULTRA_DROPS : DROPS;
+    this.drops.count = frameState.seaLow ? LOW_DROPS : frameState.ultra ? ULTRA_DROPS : DROPS;
     this.drops.frustumCulled = false;
     this.drops.renderOrder = 30;
     this.drops.layers.set(DETAIL_LAYER);
@@ -318,7 +319,7 @@ export class Weather {
     this.nightU.value = night;
     this.stormU.value = this.storm;
     this.sunBackU.value = (1 - night) * Math.max(0, 1 - this.overcast * 0.95);
-    this.drops.count = frameState.ultra ? ULTRA_DROPS : DROPS;
+    this.drops.count = frameState.seaLow ? LOW_DROPS : frameState.ultra ? ULTRA_DROPS : DROPS;
     if (night > 0.35 && this.rainbowHold > 0) this.rainbowHold = 0;
     this.rainbowHold = Math.max(0, this.rainbowHold - dt);
     const bowTarget = this.rainbowHold > 4 ? 1 : 0;

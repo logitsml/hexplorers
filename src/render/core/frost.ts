@@ -18,7 +18,7 @@ import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { frameState } from '../util/frame';
 
 /** The most panels frosted at once. */
-export const FROST_MAX = 16;
+export const FROST_MAX = 20;
 /** The CSS blur's radius (its standard deviation), in CSS pixels. */
 const BLUR_CSS = 7;
 /** Texels per CSS pixel of the frame drawn for the frost. */
@@ -46,7 +46,9 @@ export class Frost {
    * own render targets are handed to `own`.
    */
   apply(shown: Node<'vec4'>, frame: Node<'vec3'>, own: <T>(node: T) => T): Node<'vec3'> {
-    const source = own(convertToTexture(shown)) as unknown as RTTLike;
+    // Frost operates strictly in display-encoded 0..1 sRGB, so 8-bit targets (inherited by
+    // gaussianBlur) halve memory bandwidth with identical visual fidelity.
+    const source = own(convertToTexture(shown, null, null, { type: THREE.UnsignedByteType } as never)) as unknown as RTTLike;
     this.source = source;
     this.setScale();
     // Skip the source copy and both Gaussian blur passes completely when no panels are frosted

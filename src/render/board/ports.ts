@@ -22,6 +22,7 @@ import { globalSunDir, globalSunTint, weatherWet } from './materials';
 import { cloudShadeHere } from '../env/clouds';
 import { WIND, windStrength, windTravel } from '../env/wind';
 import { instancedMesh } from './instancing';
+import { writeMatrix } from '../util/matrices';
 
 const C = (h: string) => new THREE.Color(h);
 const PIER_Y = SEA_LEVEL + 0.2;
@@ -1203,7 +1204,7 @@ export class Harbours {
     }
   }
 
-  /** Each boat's hull and sail where their stand-ins are now (after the scene's transforms are up to date). */
+  /** Each boat's hull and sail where their stand-ins are now (dirty-checked so paused frames skip GPU uploads). */
   syncBoats() {
     for (const b of [this.hulls, this.sails]) {
       const mesh = b.mesh;
@@ -1214,8 +1215,15 @@ export class Harbours {
       for (const part of b.parts) {
         const id = part.id!;
         const shown = onShow(part.obj, root);
-        mesh.setVisibleAt(id, shown);
-        if (shown) mesh.setMatrixAt(id, boatPlace.multiplyMatrices(boatInverse, part.obj.matrixWorld));
+        if (part.lastVis !== shown) {
+          part.lastVis = shown;
+          mesh.setVisibleAt(id, shown);
+        }
+        if (shown) {
+          boatPlace.multiplyMatrices(boatInverse, part.obj.matrixWorld);
+          if (!part.lastMat) part.lastMat = new Float32Array(16).fill(NaN);
+          if (writeMatrix(part.lastMat, 0, boatPlace)) mesh.setMatrixAt(id, boatPlace);
+        }
       }
     }
   }
@@ -1237,7 +1245,7 @@ export class Harbours {
 }
 
 interface BoatBatch {
-  parts: { geo: THREE.BufferGeometry; obj: THREE.Object3D; id?: number }[];
+  parts: { geo: THREE.BufferGeometry; obj: THREE.Object3D; id?: number; lastVis?: boolean; lastMat?: Float32Array }[];
   mesh: THREE.BatchedMesh | null;
 }
 
