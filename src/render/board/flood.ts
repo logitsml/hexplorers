@@ -101,7 +101,7 @@ export async function flood(world: World, view: BoardView, board: Board, e: Floo
   // At its height: the settlements swept out to sea, the cities drowned down.
   const taken = Promise.all([
     ...e.washed.map((v) => (calm ? view.removeBuilding(v, true) : sweep(world, view, board, v))),
-    ...e.dropped.map((v) => view.setBuilding(v, e.owners[v], 'settlement', true)),
+    ...e.dropped.map((v) => view.setBuilding(v, e.owners[v], 'settlement', true, true)),
   ]);
   await Promise.all([rising, taken]);
   await anim.wait(calm ? 0.3 : 0.6);
@@ -192,6 +192,7 @@ function sweep(world: World, view: BoardView, board: Board, v: number): Promise<
   dz /= len;
   const from = obj.position.clone();
   const r0 = obj.rotation.clone();
+  const k0 = (obj.userData.baseScale as number) ?? obj.scale.x;
   const spin = (v % 2 ? 1 : -1) * (0.6 + ((v * 37) % 5) * 0.1);
   let splashed = false;
   return world.animator
@@ -200,12 +201,14 @@ function sweep(world: World, view: BoardView, board: Board, v: number): Promise<
       easing: ease.linear,
       update: (t) => {
         if (view.cancelled) return;
-        // Lifted and carried out, bobbing, then pulled down.
+        // Lifted and carried out, bobbing, then pulled deep under before tapering out.
         const out = ease.outCubic(Math.min(1, t / 0.8)) * 0.55;
         const bob = Math.sin(t * 9) * 0.012 * (1 - t);
         const down = ease.inCubic(Math.max(0, (t - 0.45) / 0.55));
-        obj.position.set(from.x + dx * out, from.y + 0.05 * Math.sin(Math.min(1, t * 3) * Math.PI * 0.5) + bob - down * 0.75, from.z + dz * out);
+        obj.position.set(from.x + dx * out, from.y + 0.05 * Math.sin(Math.min(1, t * 3) * Math.PI * 0.5) + bob - down * 1.25, from.z + dz * out);
         obj.rotation.set(r0.x + dz * t * 0.9, r0.y + spin * t, r0.z - dx * t * 0.9);
+        const fade = 1 - THREE.MathUtils.smoothstep(t, 0.72, 1) * 0.92;
+        obj.scale.setScalar(k0 * fade);
         if (!splashed && t > 0.6) {
           splashed = true;
           waterBurst(world.particles.spray, world.particles.mist, { x: obj.position.x, y: SEA_LEVEL + SURGE * 0.8, z: obj.position.z, count: 22, radius: 0.08, up: [0.4, 0.9], out: [0.15, 0.35], size: 0.03 });

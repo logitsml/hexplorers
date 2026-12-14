@@ -859,6 +859,13 @@ export class FogBank {
     const g = tok.group;
     const y0 = g.position.y;
     g.visible = true;
+    let landed = false;
+    const hit = () => {
+      if (landed) return;
+      landed = true;
+      w.boardView?.dustBurst(new THREE.Vector3(g.position.x, y0, g.position.z), 8, 0.12);
+      sfx.play('cardLand', { volume: 0.5, at: { x: g.position.x, z: g.position.z } });
+    };
     return w.animator.tween({
       duration: calm ? 0.5 : 0.9,
       easing: ease.linear,
@@ -867,17 +874,19 @@ export class FogBank {
         const f = Math.min(1, t / 0.6);
         if (calm) g.position.y = y0 + (1 - t) * 0.25;
         else if (t < 0.6) g.position.y = y0 + (1 - f * f) * 1.1;
-        else g.position.y = y0 + Math.sin(((t - 0.6) / 0.4) * Math.PI) * 0.05 * (1 - (t - 0.6) / 0.4);
+        else {
+          hit();
+          g.position.y = y0 + Math.sin(((t - 0.6) / 0.4) * Math.PI) * 0.05 * (1 - (t - 0.6) / 0.4);
+        }
         g.rotation.x = calm ? 0 : (1 - f) * Math.PI * 3;
-        g.scale.setScalar(0.35 + 0.65 * Math.min(1, t * 1.8));
+        g.scale.setScalar(0.08 + 0.92 * Math.min(1, t * 2.2));
       },
       done: () => {
         if (!this.live()) return;
         g.position.y = y0;
         g.rotation.x = 0;
         g.scale.setScalar(1);
-        w.boardView?.dustBurst(new THREE.Vector3(g.position.x, y0, g.position.z), 8, 0.12);
-        sfx.play('cardLand', { volume: 0.5 });
+        hit();
       },
     }).promise;
   }

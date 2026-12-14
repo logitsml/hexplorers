@@ -821,6 +821,8 @@ export class World {
     this.boardView = null;
     this.tiles = null;
     this.fireflyTiles = null;
+    this.glowTweens.clear();
+    this.produceTweens.clear();
     this.boardGroup.clear();
     // Dice still rolling, and a total still to rise, belonged to the old game.
     this.pendingTotal = null;
@@ -1482,6 +1484,7 @@ export class World {
       const y0 = g.position.y;
       // (A landing sound for every third disc: they land 45 ms apart, and twenty at once clatter.)
       const sounds = k % 3 === 0;
+      let landed = false;
       this.animator.tween({
         delay: k++ * 0.045,
         duration: 0.8,
@@ -1492,19 +1495,27 @@ export class World {
           const f = Math.min(1, t / 0.6);
           if (t < 0.6) g.position.y = y0 + (1 - f * f) * 1.1;
           else {
+            if (!landed) {
+              landed = true;
+              view.dustBurst(new THREE.Vector3(g.position.x, y0, g.position.z), 8, 0.12);
+              if (sounds && this.introRush === 1) sfx.play('cardLand', { volume: 0.5, at: { x: g.position.x, z: g.position.z } });
+            }
             const s = (t - 0.6) / 0.4;
             g.position.y = y0 + Math.sin(s * Math.PI) * 0.05 * (1 - s);
           }
           g.rotation.x = (1 - f) * Math.PI * 3;
-          g.scale.setScalar(0.35 + 0.65 * Math.min(1, t * 1.8));
+          g.scale.setScalar(0.08 + 0.92 * Math.min(1, t * 2.2));
         },
         done: () => {
           if (cancelled()) return;
           g.position.y = y0;
           g.rotation.x = 0;
           g.scale.setScalar(1);
-          view.dustBurst(new THREE.Vector3(g.position.x, y0, g.position.z), 8, 0.12);
-          if (sounds && this.introRush === 1) sfx.play('cardLand', { volume: 0.5 });
+          if (!landed) {
+            landed = true;
+            view.dustBurst(new THREE.Vector3(g.position.x, y0, g.position.z), 8, 0.12);
+            if (sounds && this.introRush === 1) sfx.play('cardLand', { volume: 0.5, at: { x: g.position.x, z: g.position.z } });
+          }
         },
       });
     }
@@ -1525,6 +1536,9 @@ export class World {
     await Promise.all([this.animator.wait(k * 0.045 + 0.5), robbed(), flight]);
   }
 
+  private glowTweens = new Map<number, number>();
+  private produceTweens = new Map<number, { bounce: number; glow: number }>();
+
   /** Production highlight on a hex: golden glow pulse, disc bounce and terrain-specific life. */
   produce(hex: number) {
     this.glow(hex);
@@ -1532,22 +1546,35 @@ export class World {
     if (!view) return;
     const tok = view.tokens.get(hex);
     if (tok) {
+      const prev = this.produceTweens.get(hex);
+      if (prev) {
+        this.animator.cancel(prev.bounce);
+        this.animator.cancel(prev.glow);
+      }
       const g = tok.group;
       const y0 = g.userData.baseY ?? (g.userData.baseY = g.position.y);
       tok.highlight.value = 1;
-      this.animator.tween({
+      const bounce = this.animator.tween({
         duration: 0.9,
         easing: ease.linear,
         update: (t) => {
           g.position.y = y0 + Math.sin(t * Math.PI) * 0.22;
-          g.rotation.y = t * Math.PI * 2;
+          g.rotation.y = ease.outCubic(t) * Math.PI * 2;
         },
         done: () => {
           g.position.y = y0;
           g.rotation.y = 0;
         },
-      });
-      this.animator.tween({ delay: 1.6, duration: 0.8, update: (t) => (tok.highlight.value = 1 - t) });
+      }).id;
+      const glow = this.animator.tween({
+        delay: 1.6,
+        duration: 0.8,
+        update: (t) => (tok.highlight.value = 1 - t),
+        done: () => {
+          if (this.produceTweens.get(hex)?.glow === glow) this.produceTweens.delete(hex);
+        },
+      }).id;
+      this.produceTweens.set(hex, { bounce, glow });
     }
     view.produceEffect(hex);
   }
@@ -1555,12 +1582,22 @@ export class World {
   /** The golden glow alone, nothing moving: production's pulse, and a glance's mark under reduced motion. */
   glow(hex: number) {
     const fx = this.effects.get(hex);
-    this.animator.tween({
+    const prev = this.glowTweens.get(hex);
+    if (prev !== undefined) this.animator.cancel(prev);
+    const tw = this.animator.tween({
       duration: 2.4,
       easing: ease.linear,
-      update: (t) => (fx.x = Math.sin(Math.min(1, t * 3) * Math.PI * 0.5) * (1 - Math.max(0, (t - 0.55) / 0.45))),
-      done: () => (fx.x = 0),
+      update: (t) => {
+        const rise = Math.sin(Math.min(1, t * 3) * Math.PI * 0.5);
+        const fade = 1 - ease.outCubic(Math.max(0, (t - 0.52) / 0.48));
+        fx.x = rise * fade;
+      },
+      done: () => {
+        fx.x = 0;
+        if (this.glowTweens.get(hex) === tw.id) this.glowTweens.delete(hex);
+      },
     });
+    this.glowTweens.set(hex, tw.id);
     fx.w = this.effects.now.value;
   }
 

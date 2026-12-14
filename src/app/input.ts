@@ -136,7 +136,7 @@ export class BoardInput {
       this.syncGlow();
     });
     this.disposers.push(() => {
-      this.glowing.forEach((h) => (this.world.effects.get(h).z = 0));
+      this.glowing.forEach((h) => this.view.setHexHover(h, 0));
       this.glowing.clear();
     });
     this.syncGlow();
@@ -192,10 +192,9 @@ export class BoardInput {
   private syncGlow() {
     const it = useUI.getState().interaction;
     const next = new Set<number>(it.kind === 'robber' ? it.hexes : []);
-    const fx = this.world.effects;
-    for (const h of this.glowing) if (!next.has(h)) fx.get(h).z = h === this.hoverHex ? 1 : 0;
+    for (const h of this.glowing) if (!next.has(h)) this.view.setHexHover(h, h === this.hoverHex ? 1 : 0);
     this.glowing = next;
-    for (const h of next) if (h !== this.hoverHex) fx.get(h).z = 0.3;
+    for (const h of next) if (h !== this.hoverHex) this.view.setHexHover(h, 0.3);
   }
 
   private rect: DOMRect | null = null;
@@ -264,10 +263,9 @@ export class BoardInput {
     if (!this.pending) this.focus(t.kind, t.id);
     const hoverHex = t.kind === 'hex' ? t.id : t.hex;
     if (hoverHex !== this.hoverHex) {
-      const fx = this.world.effects;
-      if (this.hoverHex >= 0) fx.get(this.hoverHex).z = this.rest(this.hoverHex);
+      if (this.hoverHex >= 0) this.view.setHexHover(this.hoverHex, this.rest(this.hoverHex));
       this.hoverHex = hoverHex;
-      if (hoverHex >= 0) fx.get(hoverHex).z = t.kind === 'hex' ? 1 : 0.35;
+      if (hoverHex >= 0) this.view.setHexHover(hoverHex, t.kind === 'hex' ? 1 : 0.35);
     }
     this.world.canvas.style.cursor = t.id >= 0 ? 'pointer' : '';
     const vertex = t.kind === 'vertex' && t.id >= 0 && !this.pending ? t.id : undefined;
@@ -556,13 +554,12 @@ export class BoardInput {
   private showKeyboardTarget(sound = true) {
     if (!this.kb) return;
     const { kind, id } = this.kb;
-    const fx = this.world.effects;
-    if (this.hoverHex >= 0) fx.get(this.hoverHex).z = this.rest(this.hoverHex);
+    if (this.hoverHex >= 0) this.view.setHexHover(this.hoverHex, this.rest(this.hoverHex));
     this.hoverHex = -1;
-    this.focus(kind, id);
+    this.focus(kind, id, true);
     if (kind === 'hex') {
       this.hoverHex = id;
-      fx.get(id).z = 1;
+      this.view.setHexHover(id, 1);
     }
     if (sound) sfx.play('hover');
     const s = this.screenOf(kind, id);
@@ -574,14 +571,16 @@ export class BoardInput {
 
   clearHover() {
     this.held = false;
-    if (this.hoverHex >= 0) this.world.effects.get(this.hoverHex).z = this.rest(this.hoverHex);
+    if (this.hoverHex >= 0) this.view.setHexHover(this.hoverHex, this.rest(this.hoverHex));
     this.hoverHex = -1;
-    this.focus(null);
+    this.focus(null, -1, true);
     this.onHoverHex?.(null);
   }
 
+  private lastHoverAt = 0;
+
   /** Preview a spot: its ghost piece on the island, and for the flat map (which draws its own) the store's boardFocus. */
-  private focus(kind: 'vertex' | 'edge' | 'hex' | null, id = -1) {
+  private focus(kind: 'vertex' | 'edge' | 'hex' | null, id = -1, silent = false) {
     const it = useUI.getState().interaction;
     const me = this.presenter.me;
     const town = it.kind === 'city' || (it.kind === 'idle' && kind === 'vertex' && id >= 0 && quickBuildAt('vertex', id) === 'city');
@@ -611,7 +610,17 @@ export class BoardInput {
     this.view.previewHarbour(kind === 'vertex' && id >= 0 && (it.kind === 'setupSettlement' || it.kind === 'settlement' || (it.kind === 'idle' && !town)) ? id : null, me);
     const next = kind && id >= 0 ? { kind, id } : null;
     const cur = useUI.getState().boardFocus;
-    if (cur?.kind !== next?.kind || cur?.id !== next?.id) useUI.getState().set({ boardFocus: next });
+    if (cur?.kind !== next?.kind || cur?.id !== next?.id) {
+      useUI.getState().set({ boardFocus: next });
+      // A quiet, throttled placement-spot tick when sweeping the pointer onto a legal spot.
+      if (!silent && next && this.lastPointer !== 'touch') {
+        const now = performance.now();
+        if (now - this.lastHoverAt >= 75) {
+          this.lastHoverAt = now;
+          sfx.play('hover', { volume: 0.28 });
+        }
+      }
+    }
   }
 
   // ------------------------------------------------------------ flat map

@@ -128,6 +128,7 @@ interface PieceRec {
 }
 
 const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.03);
+const seaPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -SEA_LEVEL);
 
 /** A piece's mark on the contact map: what it was (to notice a change), where, and how to make it. */
 interface ContactSplat {
@@ -336,6 +337,12 @@ export class BoardView {
   private markerTime = this.parts.markerTime;
   private ghost: THREE.Mesh | null = null;
   private ghostKey = '';
+  private ghostKind: string | null = null;
+  private ghostAge = 0;
+  private ghostBaseScale = 1;
+  private ghostBaseY = 0;
+  private hoverGoals: Float32Array;
+  private receiveTweens = new Map<number, number>();
   private unsub: () => void;
 
   constructor(
@@ -344,6 +351,7 @@ export class BoardView {
   ) {
     // (Face-down hexes show as open water: see fog.ts.)
     this.board = shownBoard(state);
+    this.hoverGoals = new Float32Array(world.effects.values.length);
     this.colors = state.players.map((p) => p.color);
     // Piece geometry is kept for colours in play: any from an earlier game's other colours goes.
     for (const [key, g] of this.geos) {
@@ -490,6 +498,11 @@ export class BoardView {
       const marks = new ext.ModuleMarks(this.board, this.pieceMat, {
       ground: (x, z) => this.groundY(x, z),
       smoke: world.particles.smoke,
+      spray: world.particles.spray,
+      mist: world.particles.mist,
+      dust: world.particles.dust,
+      sparkle: world.particles.sparkle,
+      ripple: (x, z, r, life) => world.wildlife?.addRipple(x, z, r, life),
       lamps: world.lamps,
       rise: (hex) => world.effects.riseValues[hex] ?? 0,
       obstacles: () => this.waterObstacles(),
@@ -1010,7 +1023,7 @@ export class BoardView {
       });
   }
 
-  setBuilding(v: number, owner: PlayerId, kind: 'settlement' | 'city', animate = true): Promise<void> {
+  setBuilding(v: number, owner: PlayerId, kind: 'settlement' | 'city', animate = true, wet = false): Promise<void> {
     const prev = this.buildings.get(v);
     const pos = this.vertexPos(v);
     const fresh = this.ensureHeadland(v, kind, animate);
@@ -1047,7 +1060,7 @@ export class BoardView {
       return Promise.resolve();
     }
     if (prev && kind === 'city') return this.animateUpgrade(prev.obj, rec, pos);
-    if (downgrade) return this.animateDowngrade(prev.obj, rec, pos);
+    if (downgrade) return this.animateDowngrade(prev.obj, rec, pos, wet);
     if (prev) this.removeObj(prev.obj);
     if (fresh) {
       // Land first, then the house drops onto it.
@@ -1207,7 +1220,7 @@ export class BoardView {
         easing: ease.inQuad,
         update: (t) => {
           obj.position.y = pos.y + height * (1 - t);
-          const s = Math.min(1, 0.4 + t * 1.2) * k;
+          const s = Math.min(1, 0.15 + t * 1.8) * k;
           obj.scale.set(s, s, s);
         },
       })
@@ -1216,6 +1229,7 @@ export class BoardView {
         rec.landed = true;
         this.contactsDirty = true;
         this.dustBurst(pos, 14, 0.14);
+        this.world.rig.addShake(0.008);
         return a.tween({
           duration: 0.4,
           easing: ease.linear,
@@ -1272,7 +1286,6 @@ export class BoardView {
       })
       .promise.then(() => {
         if (this.cancelled) return;
-        this.removeObj(old);
         this.dustBurst(pos, 26, 0.2);
         this.sparkleBurst(pos.clone().setY(pos.y + 0.15), 30, '#ffe7a0');
         return a.tween({
@@ -1295,7 +1308,7 @@ export class BoardView {
   private scaffoldGeo: THREE.BufferGeometry | null = null;
 
   /** A city taken back to a settlement: the city settles down into the ground, the cottage pops up. */
-  private animateDowngrade(old: THREE.Object3D, rec: PieceRec, pos: THREE.Vector3): Promise<void> {
+  private animateDowngrade(old: THREE.Object3D, rec: PieceRec, pos: THREE.Vector3, wet = false): Promise<void> {
     const a = this.anim;
     const house = rec.obj;
     house.scale.set(0.001, 0.001, 0.001);
@@ -1313,7 +1326,10 @@ export class BoardView {
       .promise.then(() => {
         if (this.cancelled) return;
         this.removeObj(old);
-        this.dustBurst(pos, 20, 0.16);
+        if (wet) {
+          waterBurst(this.world.particles.spray, this.world.particles.mist, { x: pos.x, y: SEA_LEVEL + 0.04, z: pos.z, count: 22, radius: 0.14, up: [0.45, 1.0], out: [0.18, 0.42], size: 0.032 });
+          this.world.wildlife?.addRipple(pos.x, pos.z, 0.34, 1.3);
+        } else this.dustBurst(pos, 20, 0.16);
         return a.tween({
           duration: 0.6,
           easing: ease.outBack,
@@ -1571,11 +1587,20 @@ export class BoardView {
     const o = b.obj;
     const k = (o.userData.baseScale as number) ?? PIECE_SCALE;
     if (this.cancelled || o.scale.x < k * 0.9) return;
-    this.anim.tween({
-      duration: 0.32,
-      update: (t) => o.scale.setScalar(k * (1 + Math.sin(t * Math.PI) * 0.07)),
-      done: () => o.scale.setScalar(k),
+    const prev = this.receiveTweens.get(v);
+    if (prev !== undefined) this.anim.cancel(prev);
+    const tw = this.anim.tween({
+      duration: 0.34,
+      update: (t) => {
+        const sq = Math.sin(t * Math.PI);
+        o.scale.set(k * (1 - sq * 0.035), k * (1 + sq * 0.085), k * (1 - sq * 0.035));
+      },
+      done: () => {
+        o.scale.setScalar(k);
+        if (this.receiveTweens.get(v) === tw.id) this.receiveTweens.delete(v);
+      },
     });
+    this.receiveTweens.set(v, tw.id);
     this.sparkleBurst(this.vertexPos(v).add(new THREE.Vector3(0, 0.12, 0)), 5, PLAYER_PALETTE[this.colors[owner]].light);
   }
 
@@ -1652,6 +1677,7 @@ export class BoardView {
     const move = ++this.robberMoves;
     // (A move still in the air is overtaken: he sets off again from where he is.)
     this.anim.cancel(this.robberTween);
+    this.robber.scale.setScalar(ROBBER_SCALE);
     this.blightHex = -1;
     this.crows(null);
     this.smokePuff(from, 18);
@@ -1672,11 +1698,70 @@ export class BoardView {
       this.robber.position.copy(target);
       this.robber.rotation.y = 0.5;
       this.smokePuff(target, 26);
+      this.dustBurst(target, 12, 0.14);
       this.world.rig.addShake(0.05);
       this.blightHex = to;
       this.crows(to);
+      const squash = a.tween({
+        duration: 0.32,
+        easing: ease.linear,
+        update: (t) => {
+          const sq = Math.sin(t * Math.PI) * Math.exp(-t * 2.6);
+          this.robber.scale.set(ROBBER_SCALE * (1 + sq * 0.14), ROBBER_SCALE * (1 - sq * 0.2), ROBBER_SCALE * (1 + sq * 0.14));
+        },
+        done: () => this.robber.scale.setScalar(ROBBER_SCALE),
+      });
+      this.robberTween = squash.id;
       return a.wait(0.7);
     });
+  }
+
+  /** The robber materialises onto `hex` out of a puff of smoke rather than snapping visible. */
+  appearRobber(hex: number) {
+    const move = ++this.robberMoves;
+    this.anim.cancel(this.robberTween);
+    this.placeRobberAt(hex);
+    this.robber.visible = true;
+    this.robber.scale.setScalar(0.001);
+    this.smokePuff(this.robberSpot(hex), 26);
+    this.crows(hex);
+    const tw = this.anim.tween({
+      duration: 0.28,
+      easing: ease.outBack,
+      update: (t) => {
+        if (this.cancelled || move !== this.robberMoves) return;
+        this.robber.scale.setScalar(Math.max(0.001, t) * ROBBER_SCALE);
+      },
+      done: () => {
+        if (move === this.robberMoves) this.robber.scale.setScalar(ROBBER_SCALE);
+      },
+    });
+    this.robberTween = tw.id;
+  }
+
+  /** The robber dissolves into smoke before hiding off the board. */
+  vanishRobber(from: number) {
+    if (!this.robber.visible) return;
+    const move = ++this.robberMoves;
+    this.anim.cancel(this.robberTween);
+    this.blightHex = -1;
+    this.smokePuff(this.robberSpot(from), 26);
+    this.crows(null);
+    const s0 = this.robber.scale.x || ROBBER_SCALE;
+    const tw = this.anim.tween({
+      duration: 0.24,
+      easing: ease.inQuad,
+      update: (t) => {
+        if (this.cancelled || move !== this.robberMoves) return;
+        this.robber.scale.setScalar(Math.max(0.001, (1 - t) * s0));
+      },
+      done: () => {
+        if (move !== this.robberMoves) return;
+        this.robber.visible = false;
+        this.robber.scale.setScalar(ROBBER_SCALE);
+      },
+    });
+    this.robberTween = tw.id;
   }
 
   /**
@@ -1792,7 +1877,10 @@ export class BoardView {
       release(this.ghost);
       this.ghost = null;
     }
-    if (!kind) return;
+    if (!kind) {
+      this.ghostKind = null;
+      return;
+    }
     const color = this.colors[owner];
     let geometry: THREE.BufferGeometry | null = null;
     if (kind === 'settlement' || kind === 'city' || kind === 'road') {
@@ -1841,32 +1929,54 @@ export class BoardView {
     }
     mesh.renderOrder = 25;
     this.ghost = mesh;
+    this.ghostKind = kind;
+    this.ghostBaseScale = mesh.scale.x;
+    this.ghostBaseY = mesh.position.y;
+    this.ghostAge = 0;
+    if (document.documentElement.dataset.motion !== 'reduce') mesh.scale.setScalar(this.ghostBaseScale * 0.76);
     this.group.add(mesh);
+  }
+
+  /** Set a hex's hover glow goal (0..1); damped smoothly into effects.z each frame. */
+  setHexHover(hex: number, value: number) {
+    if (hex >= 0 && hex < this.hoverGoals.length) this.hoverGoals[hex] = value;
   }
 
   // ---------------------------------------------------------------- picking
 
   private ray = new THREE.Raycaster();
   private pickPoint = new THREE.Vector3();
+  private seaPick = new THREE.Vector3();
 
   /**
    * Where the pointer (normalised device coords) meets the board plane, and the hex under it.
-   * The returned point is reused by the next call.
+   * Sea hexes re-intersect at SEA_LEVEL so ship and ocean-hex picking at oblique camera angles
+   * stays free of vertical parallax offset. The returned point is reused by the next call.
    */
   pick(ndc: THREE.Vector2, camera: THREE.Camera): { hex: number; point: THREE.Vector3 } | null {
     this.ray.setFromCamera(ndc, camera);
     const p = this.ray.ray.intersectPlane(plane, this.pickPoint);
     if (!p) return null;
-    let hex = -1, hd = Infinity;
-    for (const h of this.board.hexes) {
-      const d = (h.x - p.x) ** 2 + (h.z - p.z) ** 2;
-      if (d < hd) {
-        hd = d;
-        hex = h.id;
+    const nearest = (x: number, z: number) => {
+      let id = -1, hd = Infinity;
+      for (const h of this.board.hexes) {
+        const d = (h.x - x) ** 2 + (h.z - z) ** 2;
+        if (d < hd) {
+          hd = d;
+          id = h.id;
+        }
+      }
+      return { id: hd > 0.95 * 0.95 ? -1 : id, hd };
+    };
+    let hit = nearest(p.x, p.z);
+    if (hit.id >= 0 && !isLand(this.board.hexes[hit.id].terrain)) {
+      const sp = this.ray.ray.intersectPlane(seaPlane, this.seaPick);
+      if (sp) {
+        p.copy(sp);
+        hit = nearest(p.x, p.z);
       }
     }
-    if (hd > 0.95 * 0.95) hex = -1;
-    return { hex, point: p };
+    return { hex: hit.id, point: p };
   }
 
   /** Screen position (CSS pixels) of a world point, for UI overlays and card flights. */
@@ -1910,7 +2020,7 @@ export class BoardView {
   breach(x: number, z: number, sound = true) {
     waterBurst(this.world.particles.spray, this.world.particles.mist, { x, y: SEA_LEVEL + 0.03, z, count: 42, radius: 0.92, ring: true, up: [0.8, 1.7], out: [0.3, 0.7], size: 0.04 });
     for (let k = 0; k < 3; k++) this.world.wildlife?.addRipple(x, z, 1.05 + k * 0.4, 1.5 + k * 0.45);
-    if (sound) sfx.play('splash', { volume: 0.35 });
+    if (sound) sfx.play('splash', { volume: 0.35, at: { x, z } });
   }
 
   /** Sea water running off a freshly risen tile's edges for a moment. */
@@ -2059,13 +2169,16 @@ export class BoardView {
   /** Generic production flourish: golden motes rising from the hex (terrain modules add more). */
   produceEffect(hex: number) {
     const h = this.board.hexes[hex];
+    const land = isLand(h.terrain);
     for (let i = 0; i < 26; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = Math.random() * 0.7;
+      const sx = h.x + Math.cos(a) * r, sz = h.z + Math.sin(a) * r;
+      const baseY = land ? this.groundY(sx, sz) : SEA_LEVEL;
       this.sparkle.emit({
-        x: h.x + Math.cos(a) * r,
-        y: 0.1 + Math.random() * 0.15,
-        z: h.z + Math.sin(a) * r,
+        x: sx,
+        y: baseY + 0.08 + Math.random() * 0.14,
+        z: sz,
         vx: 0,
         vy: 0.35 + Math.random() * 0.45,
         vz: 0,
@@ -2491,6 +2604,25 @@ export class BoardView {
     this.grounds?.update(dt, t);
     this.refreshContacts(dt);
     this.updateBlight(dt);
+    // Ease hex hover glow toward its goal so pointer sweeps glide smoothly across tiles.
+    const hoverStep = 1 - Math.exp(-dt * 14);
+    const fxVals = this.world.effects.values;
+    for (let i = 0; i < fxVals.length; i++) {
+      const want = this.hoverGoals[i] ?? 0;
+      const cur = fxVals[i].z;
+      if (cur !== want) {
+        const next = cur + (want - cur) * hoverStep;
+        fxVals[i].z = Math.abs(want - next) < 0.002 ? want : next;
+      }
+    }
+    // Spring placement ghosts smoothly into place with a gentle floating bob (except flat roads).
+    if (this.ghost) {
+      const calm = document.documentElement.dataset.motion === 'reduce';
+      this.ghostAge += dt;
+      const u = calm ? 1 : Math.min(1, this.ghostAge / 0.14);
+      this.ghost.scale.setScalar(this.ghostBaseScale * (calm ? 1 : 0.76 + 0.24 * ease.outBack(u)));
+      this.ghost.position.y = this.ghostBaseY + (calm || this.ghostKind === 'road' ? 0 : Math.sin(t * 3.2) * 0.008 * u);
+    }
     if (this.crowsDue && this.robber.visible && !this.cancelled) this.crows(this.robberHex);
     this.crowFlock.update(dt, t);
     // Thin wood smoke curling from the chimneys of settlements and cities.
@@ -2600,8 +2732,23 @@ export class BoardView {
       const was = this.numbersNow.get(hex.id) ?? hex.numbers;
       if (now.length === was.length && now.every((k, i) => k === was[i])) continue;
       this.numbersNow.set(hex.id, now);
-      if (now.length) tok.setNumbers(now);
-      tok.group.visible = now.length > 0;
+      if (now.length) {
+        tok.setNumbers(now);
+        tok.group.scale.setScalar(1);
+        tok.group.visible = true;
+      } else if (was.length && tok.group.visible) {
+        const g = tok.group;
+        this.dustBurst(new THREE.Vector3(g.position.x, g.position.y, g.position.z), 10, 0.14);
+        this.anim.tween({
+          duration: 0.35,
+          easing: ease.inQuad,
+          update: (t) => g.scale.setScalar(Math.max(0.001, 1 - t)),
+          done: () => {
+            g.visible = false;
+            g.scale.setScalar(1);
+          },
+        });
+      } else tok.group.visible = false;
     }
   }
 

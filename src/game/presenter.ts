@@ -1261,19 +1261,13 @@ export class Presenter {
   }
 
   private showRobber(hex: number) {
-    this.view.placeRobberAt(hex);
-    this.view.robber.visible = true;
-    this.view.smokePuff(this.view.robberSpot(hex), 26);
-    this.view.crows(hex);
+    this.view.appearRobber(hex);
   }
 
   /** The robber leaves the board (by an expansion's rule): a puff of smoke, and he's gone. */
   private hideRobber(from: number) {
     this.onMap((m) => (m.robberHex = null));
-    if (!this.view.robber.visible) return;
-    this.view.smokePuff(this.view.robberSpot(from), 26);
-    this.view.crows(null);
-    this.view.robber.visible = false;
+    this.view.vanishRobber(from);
   }
 
   // --------------------------------------------------------- card flights
@@ -1407,10 +1401,11 @@ export class Presenter {
         });
         if (vertex !== undefined && i === 0) {
           // On the island, the harvest arcs from the tile to the building as the card leaves the
-          // tile, and the building bobs as it (and its card) arrive.
+          // tile, and the building bobs as it (and its card) arrive. Scheduled on the world's
+          // animator so replay speed changes and pause keep board FX locked to the card flights.
           const amount = g.amount;
-          this.later(() => this.view.harvestArc(g.hex, vertex, HARVEST_GLOW[res] ?? '#f2e6c4', duration * 0.21, amount), (delay + duration * 0.17) * 1000);
-          this.later(() => this.view.receiveAt(vertex, player), (delay + duration * 0.38) * 1000);
+          void this.world.animator.wait((delay + duration * 0.17) * sp).then(() => !this.disposed && !this.view.cancelled && this.view.harvestArc(g.hex, vertex, HARVEST_GLOW[res] ?? '#f2e6c4', duration * 0.21, amount));
+          void this.world.animator.wait((delay + duration * 0.38) * sp).then(() => !this.disposed && !this.view.cancelled && this.view.receiveAt(vertex, player));
         }
       }
     }
@@ -1428,7 +1423,7 @@ export class Presenter {
     }
     // The blocker snatches the cards headed its way: a puff as they reach it.
     for (const h of new Set(lost.filter((l) => l.reason === 'blocked').map((l) => l.hex))) {
-      this.later(() => this.view.smokePuff(this.view.blockerSpot(h), 14), duration * 0.72 * 1000);
+      void this.world.animator.wait(duration * 0.72 * sp).then(() => !this.disposed && !this.view.cancelled && this.view.smokePuff(this.view.blockerSpot(h), 14));
     }
     this.bump('bank', taken, -1);
     store.addFlights(flights);

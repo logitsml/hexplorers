@@ -23,9 +23,10 @@ import { WIND, windStrength } from '../env/wind';
 /** The pieces under sail, which heel to the wind. */
 const SAILS = new Set(['ship', 'merchant', 'corsair', 'longship']);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 import { MARKS_SCALE, SEA_LEVEL, edgeFrame, hexSdf, roadFrame } from './layout';
 import { Animator, ease } from '../util/tween';
-import type { ParticleSystem } from '../fx/particles';
+import { waterBurst, type ParticleSystem } from '../fx/particles';
 import type { Lamp, LampLights } from '../fx/lampLights';
 import { WINDOW_LIGHT, lampColor } from '../fx/lamps';
 import { makeCorsair, makeCourseBuoy, makeLongship, makeMerchant, makeShip } from './ships';
@@ -110,6 +111,9 @@ interface Piece extends Spec {
   wake: number;
   lx: number;
   lz: number;
+  /** Temporary banking heel while a sailing piece turns, and bow-down pitch while sinking. */
+  turnHeel: number;
+  sinkPitch: number;
   /** The matrix last written for it: the batch's matrices go up to the GPU again only when one changes. */
   m: THREE.Matrix4 | null;
 }
@@ -118,6 +122,11 @@ export interface MarksContext {
   /** Height of the ground at (x, z). */
   ground: (x: number, z: number) => number;
   smoke: ParticleSystem;
+  spray?: ParticleSystem;
+  mist?: ParticleSystem;
+  dust?: ParticleSystem;
+  sparkle?: ParticleSystem;
+  ripple?: (x: number, z: number, r: number, life: number) => void;
   lamps: LampLights;
   /** A hex's height below its place while the island rises (0 once risen). */
   rise: (hex: number) => number;
@@ -930,7 +939,7 @@ export class ModuleMarks {
     obj.rotation.y = -spec.angle;
     obj.scale.setScalar(spec.scale);
     this.group.add(obj);
-    const p: Piece = { ...spec, key, obj, id: this.instance(spec.geo, spec.make), pop: 1, phase: Math.random() * Math.PI * 2, tween: 0, gone: false, lamp: null, smoke: Math.random(), wake: 0, lx: spec.x, lz: spec.z, m: null };
+    const p: Piece = { ...spec, key, obj, id: this.instance(spec.geo, spec.make), pop: 1, phase: Math.random() * Math.PI * 2, tween: 0, gone: false, lamp: null, smoke: Math.random(), wake: 0, lx: spec.x, lz: spec.z, turnHeel: 0, sinkPitch: 0, m: null };
     this.pieces.set(key, p);
     this.light(p);
     const room = CLEARS[spec.kind];
@@ -966,6 +975,7 @@ export class ModuleMarks {
     } else delay = soft ? 0 : Math.min(order, 6) * 0.06;
     const to = new THREE.Vector3(spec.x, spec.y, spec.z);
     const hop = spec.kind === 'raider' || spec.kind === 'wagon';
+    let fxFired = false;
     return this.tween(p, {
       duration,
       delay,
@@ -974,10 +984,21 @@ export class ModuleMarks {
         p.pop = Math.min(1, spec.kind === 'ship' || hop ? t * 3 : ease.outBack(t));
         p.obj.position.lerpVectors(from, to, u);
         if (hop) p.obj.position.y += Math.abs(Math.sin(t * Math.PI * 4)) * 0.012 * (1 - t);
+        if (!fxFired && t > 0.12) {
+          fxFired = true;
+          if (spec.afloat) this.splash(p.obj.position.x, p.obj.position.z, spec.kind === 'longship' ? 20 : 14, spec.kind === 'longship' ? 0.36 : 0.26);
+          else if (spec.kind === 'bridge') this.splash(spec.x, spec.z, 16, 0.28);
+        }
       },
       done: () => {
         p.pop = 1;
         p.obj.position.copy(to);
+        if (!spec.afloat && spec.kind !== 'cracked' && spec.kind !== 'bridge' && spec.kind !== 'buoy') {
+          this.landDust(spec.x, spec.y, spec.z, spec.kind === 'castle' ? 16 : 9);
+          if (spec.kind === 'foundry' || spec.kind === 'seat' || spec.kind === 'castle') {
+            this.burstSparkles(spec.x, spec.y + 0.14, spec.z, spec.kind === 'castle' ? 16 : 10, '#ffe49e');
+          }
+        }
       },
     });
   }
@@ -991,13 +1012,24 @@ export class ModuleMarks {
       return Promise.resolve();
     }
     const y0 = p.obj.position.y;
+    let splashed = false;
     return this.tween(p, {
-      duration: p.afloat ? 0.9 : 0.4,
+      duration: p.afloat ? 1.05 : 0.4,
       easing: ease.inQuad,
       update: (t) => {
-        p.pop = 1 - t;
-        // (A ship goes down by the bow: lower in the water as it shrinks.)
-        if (p.afloat) p.obj.position.y = y0 - t * 0.06;
+        if (p.afloat) {
+          // A vessel goes down by the bow into foam before fading away underneath the surface
+          // (never shrinking into a miniature floating toy).
+          p.sinkPitch = t * 0.42;
+          p.obj.position.y = y0 - t * t * 0.28;
+          p.pop = 1 - THREE.MathUtils.smoothstep(t, 0.68, 1);
+          if (!splashed && t >= 0.22) {
+            splashed = true;
+            this.splash(p.obj.position.x, p.obj.position.z, 16, 0.32);
+          }
+        } else {
+          p.pop = 1 - t;
+        }
       },
       done: remove,
     });
@@ -1018,21 +1050,26 @@ export class ModuleMarks {
   /** A piece still on the board: changed (a warden promoted, mustered or stood down), moved, or both. */
   private change(p: Piece, spec: Spec, mode: MarksMode): Promise<void> {
     const waits: Promise<void>[] = [];
+    let promoted = false;
     if (spec.geo !== p.geo) {
       // (Swapping the model under the same instance, rather than a new one, keeps its pose.)
       this.batch!.setGeometryIdAt(p.id, this.geoId(spec.geo, spec.make));
       p.geo = spec.geo;
       p.make = spec.make;
       this.light(p);
-      if (mode !== 'none') p.pop = 0.4;
+      if (mode !== 'none') {
+        promoted = true;
+        this.burstSparkles(spec.x, spec.y + 0.12, spec.z, 10, '#ffe7a6');
+      }
     }
     const moved = Math.hypot(spec.x - p.x, spec.z - p.z) > 1e-3 || Math.abs(spec.y - p.y) > 1e-3 || Math.abs(angleDiff(spec.angle, p.angle)) > 1e-3;
     const from = { x: p.obj.position.x, y: p.obj.position.y, z: p.obj.position.z, a: -p.obj.rotation.y };
     Object.assign(p, { x: spec.x, y: spec.y, z: spec.z, angle: spec.angle, scale: spec.scale, owner: spec.owner, hex: spec.hex, lean: spec.lean, swell: spec.swell });
     const scale0 = p.obj.scale.x;
-    if (mode === 'none' || (!moved && p.pop >= 1 && Math.abs(scale0 - spec.scale) < 1e-4)) {
+    if (mode === 'none' || (!moved && !promoted && p.pop >= 1 && Math.abs(scale0 - spec.scale) < 1e-4)) {
       if (p.tween && mode === 'none') this.anim.cancel(p.tween);
       p.pop = 1;
+      p.turnHeel = 0;
       p.obj.position.set(spec.x, spec.y, spec.z);
       p.obj.rotation.y = -spec.angle;
       p.obj.scale.setScalar(spec.scale);
@@ -1045,12 +1082,17 @@ export class ModuleMarks {
     const duration = mode === 'soft' ? 0.6 : p.kind === 'longship' ? 2.6 : p.kind === 'corsair' ? 1.8 : sails ? 1.4 : marches ? 0.4 + dist * 0.9 : 0.6;
     const pop0 = p.pop;
     const turns = dist > 0.05 && (sails || marches);
+    let prevA = from.a;
+    let prevT = 0;
     waits.push(
       this.tween(p, {
         duration,
         update: (t) => {
           const u = ease.inOutCubic(t);
-          p.pop = pop0 + (1 - pop0) * Math.min(1, t * 2);
+          // Model upgrades (warden muster/promote, camp growth) lift in a celebratory pulse rather
+          // than snapping down to 40% scale.
+          const basePop = pop0 + (1 - pop0) * Math.min(1, t * 2);
+          p.pop = promoted ? basePop * (1 + Math.sin(Math.min(1, t * 2) * Math.PI) * 0.16) : basePop;
           p.obj.position.set(from.x + (spec.x - from.x) * u, from.y + (spec.y - from.y) * u, from.z + (spec.z - from.z) * u);
           // (A hull made smaller to fit a crowded strait, or let grow again, changes size on the way.)
           p.obj.scale.setScalar(scale0 + (spec.scale - scale0) * u);
@@ -1063,10 +1105,19 @@ export class ModuleMarks {
             const head = from.a + angleDiff(travel, from.a) * into;
             a = head + angleDiff(spec.angle, head) * out;
           }
+          if (sails && turns) {
+            const dT = Math.max(1e-3, (t - prevT) * duration);
+            const rate = angleDiff(a, prevA) / dT;
+            const targetHeel = THREE.MathUtils.clamp(-rate * 0.09, -0.18, 0.18);
+            p.turnHeel += (targetHeel - p.turnHeel) * Math.min(1, dT * 8);
+          } else p.turnHeel = 0;
+          prevA = a;
+          prevT = t;
           p.obj.rotation.y = -a;
         },
         done: () => {
           p.pop = 1;
+          p.turnHeel = 0;
           p.obj.position.set(spec.x, spec.y, spec.z);
           p.obj.rotation.y = -spec.angle;
           p.obj.scale.setScalar(spec.scale);
@@ -1129,12 +1180,14 @@ export class ModuleMarks {
       }
       this.q.setFromEuler(this.e);
       if (p.afloat && SAILS.has(p.kind)) {
-        // Heeled away from the wind (the scene's one wind, env/wind.ts), as far as it's on the
-        // beam and as hard as it blows: a flat sea and an upright hull in a calm, well over in a storm.
+        // Heeled away from the wind (the scene's one wind, env/wind.ts), plus dynamic turn banking.
         const a = -o.rotation.y;
         const beam = WIND.y * Math.cos(a) - WIND.x * Math.sin(a);
-        const heel = 0.075 * Math.max(0, windStrength.value - 0.5) * beam;
+        const heel = 0.075 * Math.max(0, windStrength.value - 0.5) * beam + p.turnHeel;
         this.q.multiply(this.heel.setFromAxisAngle(X_AXIS, heel));
+      }
+      if (p.sinkPitch > 1e-4) {
+        this.q.multiply(this.heel.setFromAxisAngle(Z_AXIS, -p.sinkPitch));
       }
       if (p.lean) {
         // Leaning with the hillside: turned about the level line across the slope, uphill side up.
@@ -1229,6 +1282,62 @@ export class ModuleMarks {
     const k = (LAYER_HEIGHT - AFLOAT) / Math.max(0.15, sun.y / sl) / sl;
     const drift = cloudDrift.value as THREE.Vector2;
     v.set(x + sun.x * k + drift.x, z + sun.z * k + drift.y, 1.7 + 1.9 * t, (0.75 + 0.25 * t) * Math.min(1, pop));
+  }
+
+  /** Water spray and ring ripples for hulls launching, sinking, or bridges rising from a channel. */
+  private splash(x: number, z: number, count: number, radius: number) {
+    if (this.ctx.spray && this.ctx.mist) {
+      waterBurst(this.ctx.spray, this.ctx.mist, { x, y: SEA_LEVEL + 0.02, z, count, radius: radius * 0.4, up: [0.35, 0.85], out: [0.16, 0.36], size: 0.028 });
+    }
+    this.ctx.ripple?.(x, z, radius, 1.3);
+  }
+
+  /** Dry earth dust settling under newly built walls, foundries, seats, castles, or garrisons. */
+  private landDust(x: number, y: number, z: number, n: number) {
+    const dust = this.ctx.dust;
+    if (!dust) return;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.4;
+      const sp = 0.1 + Math.random() * 0.08;
+      dust.emit({
+        x: x + Math.cos(a) * 0.03,
+        y: y + 0.02,
+        z: z + Math.sin(a) * 0.03,
+        vx: Math.cos(a) * sp,
+        vy: 0.04 + Math.random() * 0.06,
+        vz: Math.sin(a) * sp,
+        life: 0.7 + Math.random() * 0.4,
+        size: 0.04 + Math.random() * 0.03,
+        grow: 2.3,
+        color: '#d9c8a8',
+        alpha: 0.48,
+        drag: 3.0,
+      });
+    }
+  }
+
+  /** Warm golden motes for major expansion builds and upgrades (foundries, guild seats, castle, promotions). */
+  private burstSparkles(x: number, y: number, z: number, n: number, color: string) {
+    const sp = this.ctx.sparkle;
+    if (!sp) return;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      sp.emit({
+        x,
+        y,
+        z,
+        vx: Math.cos(a) * (0.14 + Math.random() * 0.28),
+        vy: 0.25 + Math.random() * 0.45,
+        vz: Math.sin(a) * (0.14 + Math.random() * 0.28),
+        life: 0.65 + Math.random() * 0.5,
+        size: 0.028 + Math.random() * 0.025,
+        grow: 0.25,
+        color,
+        gravity: 0.85,
+        drag: 1.5,
+        spin: 2.5,
+      });
+    }
   }
 
   /** A puff of dust along a road as it cracks (in its frame: the split runs across it at CRACK_X, see makeCrack). */
