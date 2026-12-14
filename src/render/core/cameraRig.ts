@@ -184,6 +184,9 @@ export class CameraRig {
   /** Pan momentum (world units per second), carried on after a pan drag is let go. */
   private glide = new THREE.Vector2();
   private lastPanAt = 0;
+  /** Orbit momentum (radians per second in yaw, pitch), carried on gently after release. */
+  private orbitGlide = new THREE.Vector2();
+  private lastOrbitAt = 0;
   private raycaster = new THREE.Raycaster();
   private ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   /** Whether the view is away from home (for the reset button); reported on change. */
@@ -204,6 +207,7 @@ export class CameraRig {
     this.dragMode = null;
     this.twoMode = null;
     this.glide.set(0, 0);
+    this.orbitGlide.set(0, 0);
   }
   private shake = 0;
   /** Set when the last pointerdown turned into a drag (so the click should be ignored). */
@@ -225,9 +229,17 @@ export class CameraRig {
    * element itself that would lay the page out again whenever anything had changed (each time the
    * projection is made, a few times a frame).
    */
-  private box = { w: 0, h: 0 };
+  private box = { w: 0, h: 0, left: 0, top: 0 };
+  private ndcTmp = new THREE.Vector2();
   private width = () => this.box.w || window.innerWidth;
   private height = () => this.box.h || window.innerHeight;
+  private measureBox() {
+    const r = this.dom.getBoundingClientRect();
+    this.box.w = r.width;
+    this.box.h = r.height;
+    this.box.left = r.left;
+    this.box.top = r.top;
+  }
 
   constructor(
     public camera: THREE.PerspectiveCamera,
@@ -252,17 +264,15 @@ export class CameraRig {
       e[9] += lens.y;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     };
-    this.box = { w: dom.clientWidth, h: dom.clientHeight };
-    const sized = new ResizeObserver(([entry]) => {
-      this.box.w = entry.contentRect.width;
-      this.box.h = entry.contentRect.height;
-    });
+    this.measureBox();
+    const sized = new ResizeObserver(() => this.measureBox());
     sized.observe(dom);
     this.disposers.push(() => sized.disconnect());
     const on = <K extends keyof HTMLElementEventMap>(el: HTMLElement | Window, ev: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
       el.addEventListener(ev, fn as EventListener, opts);
       this.disposers.push(() => el.removeEventListener(ev, fn as EventListener, opts));
     };
+    on(window, 'resize', () => this.measureBox());
     on(dom, 'pointerdown', (e) => this.onDown(e));
     on(window, 'pointermove', (e) => this.onMove(e));
     on(window, 'pointerup', (e) => this.onUp(e));
@@ -270,9 +280,9 @@ export class CameraRig {
     on(dom, 'wheel', (e) => this.onWheel(e), { passive: false });
     on(dom, 'contextmenu', (e) => e.preventDefault());
     // (Keys by their place on the keyboard, so WASD sits right on any layout and a '+' let go
-    // after Shift still lifts.)
+    // after Shift still lifts. Ignore Cmd/Ctrl/Alt chords so OS/browser shortcuts never move the board.)
     on(window, 'keydown', (e) => {
-      if (isTyping(e) || !this.keysEnabled()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e) || !this.keysEnabled()) return;
       this.keys.add(e.code);
       if (!e.repeat && !this.locked && keysOf('home', this.binds().keys).includes(e.code)) this.reset();
     });
@@ -292,6 +302,7 @@ export class CameraRig {
     this.dragMoved = 0;
     this.suppressClick = false;
     this.glide.set(0, 0);
+    this.orbitGlide.set(0, 0);
     // (A third finger or more does nothing: the two first keep their pinch, and none pans alone.)
     if (this.pointers.size > 2) return;
     if (this.pointers.size === 2) {
@@ -346,11 +357,17 @@ export class CameraRig {
         this.focusToken++;
         this.glide.set(0, 0);
       } else if (this.twoMode === 'orbit') {
-        const h = this.dom.clientHeight || 800;
+        const h = this.height() || 800;
         const mdx = mid.x - this.pinchMid.x, mdy = mid.y - this.pinchMid.y;
+        const dyaw = -(mdx / h) * 3.2, dpitch = (mdy / h) * 2.4;
         // The same senses as a right-drag: up tilts towards the horizon, sideways turns.
-        this.goal.yaw -= (mdx / h) * 3.2;
-        this.goal.pitch = clamp(this.goal.pitch + (mdy / h) * 2.4, this.limits.minPitch, this.limits.maxPitch);
+        this.goal.yaw += dyaw;
+        this.goal.pitch = clamp(this.goal.pitch + dpitch, this.limits.minPitch, this.limits.maxPitch);
+        const now = performance.now();
+        const dt = Math.max(1, now - this.lastOrbitAt) / 1000;
+        if (dt < 0.1) this.orbitGlide.set(this.orbitGlide.x * 0.55 + (dyaw / dt) * 0.45, this.orbitGlide.y * 0.55 + (dpitch / dt) * 0.45);
+        else this.orbitGlide.set(0, 0);
+        this.lastOrbitAt = now;
       } else if (this.twoMode === 'pinch' && this.pinchDist > 0) {
         this.grabPan(this.pinchMid.x, this.pinchMid.y, mid.x, mid.y);
         this.zoomBy(this.pinchDist / Math.max(1, d));
@@ -368,10 +385,16 @@ export class CameraRig {
     if (this.editing && !this.dragMode) return;
     this.endFlight();
     this.focusToken++;
-    const h = this.dom.clientHeight || 800;
+    const h = this.height() || 800;
     if (this.dragMode === 'orbit') {
-      this.goal.yaw -= (dx / h) * 3.2;
-      this.goal.pitch = clamp(this.goal.pitch + (dy / h) * 2.4, this.limits.minPitch, this.limits.maxPitch);
+      const dyaw = -(dx / h) * 3.2, dpitch = (dy / h) * 2.4;
+      this.goal.yaw += dyaw;
+      this.goal.pitch = clamp(this.goal.pitch + dpitch, this.limits.minPitch, this.limits.maxPitch);
+      const now = performance.now();
+      const dt = Math.max(1, now - this.lastOrbitAt) / 1000;
+      if (dt < 0.1) this.orbitGlide.set(this.orbitGlide.x * 0.55 + (dyaw / dt) * 0.45, this.orbitGlide.y * 0.55 + (dpitch / dt) * 0.45);
+      else this.orbitGlide.set(0, 0);
+      this.lastOrbitAt = now;
     } else if (this.dragMode === 'pan') {
       const before = this.goal.target.clone();
       this.grabPan(e.clientX - dx, e.clientY - dy, e.clientX, e.clientY);
@@ -386,11 +409,11 @@ export class CameraRig {
     }
   }
 
-  /** Where a screen point meets the ground (y = 0), as seen from the camera now. */
+  /** Where a screen point meets the ground (y = 0), as seen from the camera now (uses cached rect). */
   private groundAt(x: number, y: number, out: THREE.Vector3): THREE.Vector3 | null {
-    const r = this.dom.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
-    this.raycaster.setFromCamera(ndc, this.camera);
+    const w = this.width(), h = this.height();
+    this.ndcTmp.set(((x - this.box.left) / w) * 2 - 1, -((y - this.box.top) / h) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndcTmp, this.camera);
     return this.raycaster.ray.intersectPlane(this.ground, out);
   }
 
@@ -442,8 +465,10 @@ export class CameraRig {
 
   private onUp(e: PointerEvent) {
     this.pointers.delete(e.pointerId);
-    // A pan let go while still moving glides on; one held still first stops where it is.
-    if (this.dragMode !== 'pan' || performance.now() - this.lastPanAt > 60) this.glide.set(0, 0);
+    // A pan or orbit let go while still moving glides gently on; one held still first stops cleanly.
+    const now = performance.now();
+    if (this.dragMode !== 'pan' || now - this.lastPanAt > 60) this.glide.set(0, 0);
+    if ((this.dragMode !== 'orbit' && this.twoMode !== 'orbit') || now - this.lastOrbitAt > 60) this.orbitGlide.set(0, 0);
     if (this.pointers.size === 0) this.dragMode = null;
     // The other finger stays put rather than turning into a pan halfway through.
     if (this.pointers.size < 2) this.twoMode = null;
@@ -455,17 +480,22 @@ export class CameraRig {
     if (this.locked) return;
     this.endFlight();
     this.focusToken++;
-    this.glide.set(0, 0);
-    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    this.glide.multiplyScalar(0.5);
+    this.orbitGlide.set(0, 0);
+    const raw = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * this.height() * 0.5 : e.deltaY;
+    const delta = clamp(raw, -160, 160);
     const before = this.goal.distance;
     this.zoomBy(Math.exp(delta * 0.0012));
-    // Zoom towards the point under the pointer (and away from it when zooming out).
+    // Zoom towards the point under the pointer (capped so shallow horizon angles never slingshot).
     const f = this.goal.distance / before;
     const hit = this.groundAt(e.clientX, e.clientY, new THREE.Vector3());
     if (hit && f !== 1) {
       const t = this.goal.target;
       const k = Math.min(1, 1 - f);
-      this.moveTarget((hit.x - t.x) * k, (hit.z - t.z) * k);
+      let dx = (hit.x - t.x) * k, dz = (hit.z - t.z) * k;
+      const step = Math.hypot(dx, dz), cap = this.goal.distance * 0.25;
+      if (step > cap) (dx = (dx / step) * cap), (dz = (dz / step) * cap);
+      this.moveTarget(dx, dz);
     }
   }
 
@@ -486,6 +516,7 @@ export class CameraRig {
   reset() {
     if (this.locked) return;
     this.glide.set(0, 0);
+    this.orbitGlide.set(0, 0);
     this.focusToken++;
     this.flyTo(homePose(), 1.2);
   }
@@ -555,6 +586,7 @@ export class CameraRig {
     this.focusToken++;
     this.endFlight();
     this.glide.set(0, 0);
+    this.orbitGlide.set(0, 0);
     this.goal = clonePose(to);
     this.pose = clonePose(to);
   }
@@ -574,7 +606,8 @@ export class CameraRig {
     const token = ++this.focusToken;
     // (Over the board's middle towards the spot: on a map off the origin, the origin is open sea.)
     const toward = new THREE.Vector3(boardFrame.x + (x - boardFrame.x) * 0.55, 0, boardFrame.z + (z - boardFrame.z) * 0.55 + 0.2);
-    await this.flyTo({ target: toward, distance: Math.min(this.goal.distance, 12) }, 0.9);
+    // Preserve the current lens shift mode (`back.lens`) so glances never warp off-axis framing.
+    await this.flyTo({ target: toward, distance: Math.min(this.goal.distance, 12), lens: back.lens }, 0.9);
     if (token !== this.focusToken) return;
     await new Promise((r) => setTimeout(r, hold * 1000));
     // Only return if nothing else moved or locked the camera in the meantime.
@@ -611,6 +644,7 @@ export class CameraRig {
   }
 
   addShake(amount: number) {
+    if (this.calm()) return;
     this.shake = Math.min(0.25, this.shake + amount);
   }
 
@@ -642,6 +676,11 @@ export class CameraRig {
         this.flight = null;
         f.resolve();
       }
+    }
+    if (!this.flight && !this.locked && this.dragMode !== 'orbit' && this.twoMode !== 'orbit' && this.orbitGlide.lengthSq() > 1e-4) {
+      this.goal.yaw += this.orbitGlide.x * dt;
+      this.goal.pitch = clamp(this.goal.pitch + this.orbitGlide.y * dt, this.limits.minPitch, this.limits.maxPitch);
+      this.orbitGlide.multiplyScalar(Math.exp(-dt * 5.8));
     }
     // Glide after a flung pan, and spring back inside the island's bounds once let go. (Not while
     // the camera is held, as over the flat map: its pan may take the view past those bounds.)
@@ -727,9 +766,12 @@ export class CameraRig {
       this.camera.position.add(this.slide.set(0, 1, 0).applyQuaternion(this.camera.quaternion).multiplyScalar(sy / k));
     }
     if (this.shake > 0.0005 && !this.locked) {
+      // Camera-local right/up shake so an orbited camera still shakes across the screen, not along Z.
       const t = performance.now() * 0.05;
-      this.camera.position.x += Math.sin(t * 1.3) * this.shake * 0.12;
-      this.camera.position.y += Math.sin(t * 1.9) * this.shake * 0.08;
+      const rx = Math.sin(t * 1.37) * this.shake * 0.11;
+      const ry = Math.sin(t * 1.93 + 0.8) * this.shake * 0.075;
+      this.camera.position.add(this.slide.set(1, 0, 0).applyQuaternion(this.camera.quaternion).multiplyScalar(rx));
+      this.camera.position.add(this.slide.set(0, 1, 0).applyQuaternion(this.camera.quaternion).multiplyScalar(ry));
       this.shake *= Math.exp(-dt * 6);
     }
   }
@@ -746,6 +788,6 @@ function clonePose(p: CameraPose): CameraPose {
 
 function isTyping(e: KeyboardEvent) {
   const el = e.target as HTMLElement | null;
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 }
 
