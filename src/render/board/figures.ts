@@ -99,45 +99,67 @@ export function figure(k: Kit, f: Figure) {
   lathe.computeVertexNormals();
   const collar = f.mail ? C(IRON) : f.trim;
   const bodyM = M.clone().multiply(compose(0, hip, 0)), bodyInv = bodyM.clone().invert();
-  k.add(lathe, bodyM, (x, y, z, o) => {
-    const ly = new THREE.Vector3(x, y, z).applyMatrix4(bodyInv).y;
-    o.copy(ly > 0.0255 ? collar : f.mail && ly < 0.0028 ? C(IRON) : f.body);
+  k.surface(SURFACE.canvas, () =>
+    k.add(lathe, bodyM, (x, y, z, o) => {
+      const ly = new THREE.Vector3(x, y, z).applyMatrix4(bodyInv).y;
+      o.copy(ly > 0.0255 ? collar : f.mail && ly < 0.0028 ? C(IRON) : f.body);
+    }),
+  );
+  k.surface(SURFACE.velvet, () => put(new THREE.CylinderGeometry(0.0084, 0.0086, 0.0024, 12).scale(0.84, 1, 1.03), compose(0, hip + 0.0105, 0), LEATHER));
+  k.surface(SURFACE.metal, () => put(new THREE.BoxGeometry(0.0014, 0.0028, 0.0028), compose(0.0071, hip + 0.0105, 0), '#d8b45a'));
+  // Shoulders (steel pauldrons on mail), rounded, so an arm's socket never shows a gap.
+  k.surface(f.mail ? SURFACE.metal : SURFACE.canvas, () => {
+    for (const s of [-1, 1]) put(smoothSphere(0.0038, 1), compose(0, hip + 0.0232, s * 0.0086), f.mail ? IRON : f.body);
   });
-  put(new THREE.CylinderGeometry(0.0084, 0.0086, 0.0024, 12).scale(0.84, 1, 1.03), compose(0, hip + 0.0105, 0), LEATHER);
-  // Shoulders (pauldrons on mail), rounded, so an arm's socket never shows a gap.
-  for (const s of [-1, 1]) put(smoothSphere(0.0038, 1), compose(0, hip + 0.0232, s * 0.0086), f.mail ? IRON : f.body);
   if (f.cloak) cloak(k, M, hip, f.cloak);
   // Head and helm: the helm sits over the head, down to the brow (or the whole face, for a great helm).
   const hy = hip + 0.033;
   put(smoothSphere(0.0068, 1), compose(0.0006, hy, 0), f.skin);
   put(smoothSphere(0.0013, 0), compose(0.0068, hy - 0.0006, 0), f.skin);
+  // Expressive bead eyes on open-faced helms and bare heads.
+  if (f.helm !== 'great') {
+    k.surface(SURFACE.gloss, () => {
+      for (const s of [-1, 1]) put(smoothSphere(0.0009, 0), compose(0.0058, hy + 0.0005, s * 0.0024), '#241c18');
+    });
+  }
   switch (f.helm) {
     case 'kettle':
-      put(new THREE.SphereGeometry(0.0074, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), compose(0.0006, hy + 0.001, 0), IRON);
-      put(new THREE.CylinderGeometry(0.0108, 0.0112, 0.0012, 14), compose(0.0006, hy + 0.0014, 0), IRON_DARK);
+      k.surface(SURFACE.metal, () => {
+        put(new THREE.SphereGeometry(0.0074, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), compose(0.0006, hy + 0.001, 0), IRON);
+        put(new THREE.CylinderGeometry(0.0108, 0.0112, 0.0012, 14), compose(0.0006, hy + 0.0014, 0), IRON_DARK);
+      });
       break;
     case 'great':
-      put(new THREE.CylinderGeometry(0.0076, 0.0074, 0.0136, 12), compose(0.0006, hy + 0.0008, 0), IRON);
-      put(new THREE.CylinderGeometry(0.0076, 0.0076, 0.001, 12), compose(0.0006, hy + 0.0078, 0), IRON_DARK);
+      k.surface(SURFACE.metal, () => {
+        put(new THREE.CylinderGeometry(0.0076, 0.0074, 0.0136, 12), compose(0.0006, hy + 0.0008, 0), IRON);
+        put(new THREE.CylinderGeometry(0.0076, 0.0076, 0.001, 12), compose(0.0006, hy + 0.0078, 0), IRON_DARK);
+        put(new THREE.BoxGeometry(0.0014, 0.009, 0.0018), compose(0.0078, hy - 0.0002, 0), f.trim);
+      });
       put(new THREE.BoxGeometry(0.0015, 0.0014, 0.0098), compose(0.0076, hy + 0.0018, 0), '#1a1716');
-      put(new THREE.BoxGeometry(0.0014, 0.009, 0.0018), compose(0.0078, hy - 0.0002, 0), f.trim);
       break;
     case 'crested':
-      put(new THREE.SphereGeometry(0.0076, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.62), compose(0.0006, hy + 0.0004, 0), IRON);
-      put(new THREE.CylinderGeometry(0.0014, 0.0036, 0.0108, 6).rotateX(Math.PI / 2).rotateY(Math.PI / 2), compose(-0.001, hy + 0.0086, 0, 0, 0, -0.35), f.trim);
+      k.surface(SURFACE.metal, () => put(new THREE.SphereGeometry(0.0076, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.62), compose(0.0006, hy + 0.0004, 0), IRON));
+      k.surface(SURFACE.velvet, () => {
+        put(new THREE.CylinderGeometry(0.0016, 0.0038, 0.0116, 6).rotateX(Math.PI / 2).rotateY(Math.PI / 2), compose(-0.001, hy + 0.0086, 0, 0, 0, -0.35), f.trim);
+        put(new THREE.ConeGeometry(0.0032, 0.01, 6).rotateZ(1.05), compose(-0.0082, hy + 0.0062, 0), f.trim);
+      });
       break;
     case 'nasal':
-      put(new THREE.ConeGeometry(0.0077, 0.0105, 10), compose(0.0006, hy + 0.0058, 0), IRON_DARK);
-      put(new THREE.BoxGeometry(0.0012, 0.0062, 0.0018), compose(0.0076, hy + 0.0002, 0), IRON_DARK);
-      put(smoothSphere(0.0054, 1), compose(0.004, hy - 0.0046, 0, 0, 0, 0, 1, 1.2, 1.1), '#6b4a2b');
+      k.surface(SURFACE.metal, () => {
+        put(new THREE.ConeGeometry(0.0077, 0.0105, 10), compose(0.0006, hy + 0.0058, 0), IRON_DARK);
+        put(new THREE.BoxGeometry(0.0012, 0.0062, 0.0018), compose(0.0076, hy + 0.0002, 0), IRON_DARK);
+      });
+      k.surface(SURFACE.wool, () => put(smoothSphere(0.0054, 1), compose(0.004, hy - 0.0046, 0, 0, 0, 0, 1, 1.2, 1.1), '#6b4a2b'));
       break;
     case 'coif':
       // Mail over the head and down to the shoulders, the face open.
-      put(new THREE.SphereGeometry(0.0074, 12, 7, Math.PI * 0.3, Math.PI * 1.4), compose(0.0006, hy + 0.0002, 0, 0, Math.PI / 2, 0), IRON);
-      put(new THREE.CylinderGeometry(0.0062, 0.0088, 0.006, 12, 1, true), compose(0, hy - 0.0062, 0), IRON);
+      k.surface(SURFACE.metal, () => {
+        put(new THREE.SphereGeometry(0.0074, 12, 7, Math.PI * 0.3, Math.PI * 1.4), compose(0.0006, hy + 0.0002, 0, 0, Math.PI / 2, 0), IRON);
+        put(new THREE.CylinderGeometry(0.0062, 0.0088, 0.006, 12, 1, true), compose(0, hy - 0.0062, 0), IRON);
+      });
       break;
     case 'bare':
-      put(new THREE.SphereGeometry(0.0071, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), compose(-0.0004, hy + 0.0006, 0, 0, 0, 0.35), '#4a3424');
+      k.surface(SURFACE.velvet, () => put(new THREE.SphereGeometry(0.0071, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), compose(-0.0004, hy + 0.0006, 0, 0, 0, 0.35), '#4a3424'));
       break;
   }
 }
@@ -154,8 +176,10 @@ function cloak(k: Kit, M: THREE.Matrix4, hip: number, fur: THREE.Color) {
     const flare = 1 + v * 0.9;
     return v3(-0.0045 - v * 0.008 + Math.sin(u * 7 + v * 3) * 0.0008, top - drop, (u - 0.5) * 0.022 * flare).applyMatrix4(M);
   };
-  k.swaying(0, 0.03, 0.25, () => k.cloth(6, 4, at, (u, v) => (v > 0.82 ? light : fur).clone().lerp(C('#1a1410'), 0.25 * Math.abs(Math.sin(u * 11))), 0.0012), 'x');
-  k.add(new THREE.TorusGeometry(0.0078, 0.0032, 6, 12).rotateX(Math.PI / 2).scale(0.9, 0.8, 1.05), M.clone().multiply(compose(-0.001, hip + 0.0245, 0)), light);
+  k.surface(SURFACE.wool, () => {
+    k.swaying(0, 0.03, 0.25, () => k.cloth(6, 4, at, (u, v) => (v > 0.82 ? light : fur).clone().lerp(C('#1a1410'), 0.25 * Math.abs(Math.sin(u * 11))), 0.0012), 'x');
+    k.add(new THREE.TorusGeometry(0.0078, 0.0032, 6, 12).rotateX(Math.PI / 2).scale(0.9, 0.8, 1.05), M.clone().multiply(compose(-0.001, hip + 0.0245, 0)), light);
+  });
 }
 
 /**
@@ -213,47 +237,61 @@ function patch(k: Kit, r: number, x = 0, z = 0, seed = 1) {
 function standard(k: Kit, x: number, z: number, cloth: THREE.Color, trim: THREE.Color, raised: boolean) {
   if (raised) {
     const top = 0.165, W = 0.085, D = 0.066;
-    k.rod(v3(x, 0, z), v3(x, top, z), 0.0022, WOOD, 6);
-    k.add(new THREE.CylinderGeometry(0.005, 0.0062, 0.007, 8), compose(x, 0.0035, z), IRON_DARK);
-    k.add(new THREE.ConeGeometry(0.0026, 0.009, 6), compose(x, top + 0.005, z), '#d8b45a');
-    k.rod(v3(x, top - 0.004, z - W / 2 - 0.004), v3(x, top - 0.004, z + W / 2 + 0.004), 0.0012, WOOD, 4);
-    for (const s of [-1, 1]) k.add(smoothSphere(0.0022, 0), compose(x, top - 0.004, z + s * (W / 2 + 0.005)), '#d8b45a');
-    k.swaying(top - 0.005, 0.05, 0.7, () => {
-      // (Hung from the bar, its foot cut into a swallowtail, and billowing a little forward, so
-      // a camera high over the island sees its face rather than its edge. Exact knots keep the
-      // border razor-crisp, and two curved overlay ribbons give a vector-sharp chevron close up.)
-      const surf = (u: number, v: number) =>
-        v3(x + 0.0035 + v * v * 0.018 + Math.sin(u * 4 + v * 3) * 0.0014, top - 0.0055 - v * (D - 0.016 * (1 - Math.abs(2 * u - 1))), z - W / 2 + u * W);
-      k.crispClothKnots(
-        [0, 0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94, 1],
-        [0, 0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 1],
-        surf,
-        (u, v) => (u < 0.06 || u > 0.94 || v < 0.06 ? trim : cloth),
-      );
-      const chev = (u: number) => 0.4 + Math.abs(u - 0.5) * 0.7;
-      k.clothOverlay(10, surf, (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) - 0.06], (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) + 0.06], trim);
-      k.clothOverlay(10, surf, (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) - 0.06], (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) + 0.06], trim);
+    k.surface(SURFACE.timber, () => {
+      k.rod(v3(x, 0, z), v3(x, top, z), 0.0022, WOOD, 6);
+      k.rod(v3(x, top - 0.004, z - W / 2 - 0.004), v3(x, top - 0.004, z + W / 2 + 0.004), 0.0012, WOOD, 4);
     });
+    k.surface(SURFACE.metal, () => {
+      k.add(new THREE.CylinderGeometry(0.005, 0.0062, 0.007, 8), compose(x, 0.0035, z), IRON_DARK);
+      k.add(new THREE.ConeGeometry(0.0026, 0.009, 6), compose(x, top + 0.005, z), '#d8b45a');
+      for (const s of [-1, 1]) k.add(smoothSphere(0.0022, 0), compose(x, top - 0.004, z + s * (W / 2 + 0.005)), '#d8b45a');
+    });
+    k.surface(SURFACE.canvas, () =>
+      k.swaying(top - 0.005, 0.05, 0.7, () => {
+        // (Hung from the bar, its foot cut into a swallowtail, and billowing a little forward, so
+        // a camera high over the island sees its face rather than its edge. Exact knots keep the
+        // border razor-crisp, and two curved overlay ribbons give a vector-sharp chevron close up.)
+        const surf = (u: number, v: number) =>
+          v3(x + 0.0035 + v * v * 0.018 + Math.sin(u * 4 + v * 3) * 0.0014, top - 0.0055 - v * (D - 0.016 * (1 - Math.abs(2 * u - 1))), z - W / 2 + u * W);
+        k.crispClothKnots(
+          [0, 0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94, 1],
+          [0, 0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 1],
+          surf,
+          (u, v) => (u < 0.06 || u > 0.94 || v < 0.06 ? trim : cloth),
+        );
+        const chev = (u: number) => 0.4 + Math.abs(u - 0.5) * 0.7;
+        k.clothOverlay(10, surf, (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) - 0.06], (t) => [0.06 + t * 0.44, chev(0.06 + t * 0.44) + 0.06], trim);
+        k.clothOverlay(10, surf, (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) - 0.06], (t) => [0.5 + t * 0.44, chev(0.5 + t * 0.44) + 0.06], trim);
+      }),
+    );
     // A long streamer from the head, flying across the gonfanon, so one cloth faces whichever way the camera looks.
     streamer(k, v3(x, top + 0.002, z), 0.06, 0.01, cloth, trim);
   } else {
     // Furled round the pole, which leans on a forked stand, the trim showing in its binding.
     const foot = v3(x + 0.016, 0, z), head = v3(x - 0.036, 0.092, z + 0.004);
-    k.rod(foot, head, 0.0022, WOOD, 6);
-    k.rod(v3(x - 0.026, 0, z + 0.003), v3(x - 0.024, 0.07, z + 0.004), 0.0016, LEATHER, 4);
+    k.surface(SURFACE.timber, () => {
+      k.rod(foot, head, 0.0022, WOOD, 6);
+      k.rod(v3(x - 0.026, 0, z + 0.003), v3(x - 0.024, 0.07, z + 0.004), 0.0016, LEATHER, 4);
+    });
     const furl = foot.clone().lerp(head, 0.62), dir = head.clone().sub(foot).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    k.add(new THREE.CylinderGeometry(0.0052, 0.0072, 0.05, 8), new THREE.Matrix4().compose(furl, q, new THREE.Vector3(1, 1, 1)), (_x, y, _z, o) => o.copy(Math.abs(y - furl.y) < 0.005 || Math.abs(y - furl.y - 0.014) < 0.0025 ? trim : cloth));
+    k.surface(SURFACE.canvas, () =>
+      k.add(new THREE.CylinderGeometry(0.0052, 0.0072, 0.05, 8), new THREE.Matrix4().compose(furl, q, new THREE.Vector3(1, 1, 1)), (_x, y, _z, o) => o.copy(Math.abs(y - furl.y) < 0.005 || Math.abs(y - furl.y - 0.014) < 0.0025 ? trim : cloth)),
+    );
   }
 }
 
 /** A campfire: a ring of stones, crossed logs, and flames that glow (and light the ground at night). */
 function campfire(k: Kit, x: number, z: number, s = 1) {
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2;
-    k.add(smoothSphere(0.0032 * s, 0), compose(x + Math.cos(a) * 0.0095 * s, 0.0018 * s, z + Math.sin(a) * 0.0095 * s, 0, a, 0, 1.2, 0.8, 1), '#7b766f');
-  }
-  for (let i = 0; i < 3; i++) k.add(new THREE.CylinderGeometry(0.0016 * s, 0.0016 * s, 0.016 * s, 5), compose(x, 0.003 * s, z, Math.PI / 2 - 0.3, (i * Math.PI) / 3, 0), WOOD);
+  k.surface(SURFACE.stone, () => {
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      k.add(smoothSphere(0.0032 * s, 0), compose(x + Math.cos(a) * 0.0095 * s, 0.0018 * s, z + Math.sin(a) * 0.0095 * s, 0, a, 0, 1.2, 0.8, 1), '#7b766f');
+    }
+  });
+  k.surface(SURFACE.timber, () => {
+    for (let i = 0; i < 3; i++) k.add(new THREE.CylinderGeometry(0.0016 * s, 0.0016 * s, 0.016 * s, 5), compose(x, 0.003 * s, z, Math.PI / 2 - 0.3, (i * Math.PI) / 3, 0), WOOD);
+  });
   k.lit(() => {
     k.add(new THREE.ConeGeometry(0.0055 * s, 0.014 * s, 6), compose(x, 0.009 * s, z), shown('#e0601c'));
     k.add(new THREE.ConeGeometry(0.003 * s, 0.01 * s, 5), compose(x + 0.002 * s, 0.01 * s, z - 0.001 * s), shown('#f0a030'));
@@ -262,19 +300,21 @@ function campfire(k: Kit, x: number, z: number, s = 1) {
 
 /** A brazier: an iron basket on three legs with a fire in it, lit at a mustered post all night. */
 function brazier(k: Kit, x: number, z: number) {
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 + 0.5;
-    k.rod(v3(x + Math.cos(a) * 0.0075, 0, z + Math.sin(a) * 0.0075), v3(x + Math.cos(a) * 0.004, 0.014, z + Math.sin(a) * 0.004), 0.0009, IRON_DARK, 4);
-  }
-  k.add(new THREE.CylinderGeometry(0.0068, 0.0046, 0.007, 10, 1, true), compose(x, 0.0165, z), IRON_DARK);
-  k.add(new THREE.TorusGeometry(0.0068, 0.0009, 4, 12).rotateX(Math.PI / 2), compose(x, 0.02, z), IRON);
+  k.surface(SURFACE.metal, () => {
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.5;
+      k.rod(v3(x + Math.cos(a) * 0.0075, 0, z + Math.sin(a) * 0.0075), v3(x + Math.cos(a) * 0.004, 0.014, z + Math.sin(a) * 0.004), 0.0009, IRON_DARK, 4);
+    }
+    k.add(new THREE.CylinderGeometry(0.0068, 0.0046, 0.007, 10, 1, true), compose(x, 0.0165, z), IRON_DARK);
+    k.add(new THREE.TorusGeometry(0.0068, 0.0009, 4, 12).rotateX(Math.PI / 2), compose(x, 0.02, z), IRON);
+  });
   k.lit(() => {
     k.add(new THREE.ConeGeometry(0.0046, 0.011, 6), compose(x, 0.023, z), shown('#e0601c'));
     k.add(new THREE.ConeGeometry(0.0024, 0.008, 5), compose(x + 0.0015, 0.025, z - 0.001, 0, 0, 0.2), shown('#f0a030'));
   }, 0.9);
 }
 
-/** A kite shield facing −z (on a figure's left arm), its field in `field` with a border and chevron in `trim`. */
+/** A kite shield facing −z (on a figure's left arm), its field in `field` with a border, chevron in `trim` and iron boss. */
 function kiteShield(k: Kit, m: THREE.Matrix4, field: THREE.Color, trim: THREE.Color, s = 1) {
   const sh = new THREE.Shape();
   sh.moveTo(0, 0.009).quadraticCurveTo(0.0075, 0.009, 0.0072, 0.002).quadraticCurveTo(0.006, -0.008, 0, -0.016).quadraticCurveTo(-0.006, -0.008, -0.0072, 0.002).quadraticCurveTo(-0.0075, 0.009, 0, 0.009);
@@ -285,45 +325,68 @@ function kiteShield(k: Kit, m: THREE.Matrix4, field: THREE.Color, trim: THREE.Co
   g.scale(s, s, s);
   g.computeVertexNormals();
   const inv = m.clone().invert();
-  k.add(g, m, (x, y, z, o) => {
-    const l = new THREE.Vector3(x, y, z).applyMatrix4(inv).divideScalar(s);
-    const edge = Math.abs(l.x) > 0.0058 - (l.y < 0 ? -l.y * 0.36 : 0) || l.y > 0.0076;
-    const chevron = Math.abs(l.y + 0.0015 - Math.abs(l.x) * 0.9) < 0.0017;
-    o.copy(edge || chevron ? trim : field);
-  });
+  k.surface(SURFACE.timber, () =>
+    k.add(g, m, (x, y, z, o) => {
+      const l = new THREE.Vector3(x, y, z).applyMatrix4(inv).divideScalar(s);
+      const edge = Math.abs(l.x) > 0.0058 - (l.y < 0 ? -l.y * 0.36 : 0) || l.y > 0.0076;
+      const chevron = Math.abs(l.y + 0.0015 - Math.abs(l.x) * 0.9) < 0.0017;
+      o.copy(edge || chevron ? trim : field);
+    }),
+  );
+  k.surface(SURFACE.metal, () => k.add(smoothSphere(0.0019 * s, 0), m.clone().multiply(compose(0, 0.0015 * s, -0.0002 * s)), IRON));
 }
 
 /** How much larger the wardens' horses are drawn than modelled: as big at the withers as the travellers' (see travellers.ts). */
 const MOUNT = 1.27;
 
-/** A horse facing +x, hooves at the origin of `M`: caparisoned in a cloth of `cloth` hemmed in `hem`, or plain, grazing if `grazing`. */
+/** A horse facing +x, hooves at the origin of `M`: caparisoned in woven cloth hemmed in `hem`, with glossy catchlight eyes and leather bridle, grazing if `grazing`. */
 function horse(k: Kit, M: THREE.Matrix4, coat: string, mane: string, cloth: THREE.Color | null, hem: THREE.Color, grazing = false) {
   const put = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: Paint) => k.add(g, M.clone().multiply(m), c);
-  const barrelG = smoothSphere(0.011, 2);
-  barrelG.scale(2.0, 1.0, 0.82);
-  put(barrelG, compose(0, 0.031, 0), coat);
-  put(smoothSphere(0.0095, 2), compose(0.015, 0.032, 0), coat);
-  put(smoothSphere(0.0098, 2), compose(-0.014, 0.033, 0), coat);
-  for (const [x, z] of [[0.015, 0.006], [0.015, -0.006], [-0.015, 0.006], [-0.015, -0.006]]) {
-    put(new THREE.CylinderGeometry(0.0028, 0.0019, 0.024, 7), compose(x, 0.014, z), coat);
-    put(new THREE.CylinderGeometry(0.0021, 0.0025, 0.003, 7), compose(x, 0.0015, z), '#2a201a');
-  }
-  put(new THREE.ConeGeometry(0.0032, 0.02, 7), compose(-0.026, 0.026, 0, 0, 0, Math.PI - 0.3), mane);
-  // Neck and head: raised, or down to the grass.
-  const neckA = grazing ? -1.15 : -0.5;
-  put(new THREE.CylinderGeometry(0.0042, 0.0068, 0.022, 9), compose(0.023, grazing ? 0.027 : 0.042, 0, 0, 0, neckA), coat);
-  put(new THREE.BoxGeometry(0.0018, 0.02, 0.002), compose(0.021, grazing ? 0.029 : 0.044, 0, 0, 0, neckA), mane);
-  const head = smoothSphere(0.0052, 1);
-  head.scale(1.8, 0.85, 0.8);
-  put(head, grazing ? compose(0.034, 0.012, 0, 0, 0, -1.1) : compose(0.033, 0.051, 0, 0, 0, -0.6), coat);
-  for (const s of [-1, 1]) put(new THREE.ConeGeometry(0.0013, 0.0045, 5), grazing ? compose(0.03, 0.022, s * 0.002, 0, 0, -0.9) : compose(0.029, 0.058, s * 0.002, s * 0.2, 0, -0.2), coat);
+  k.surface(SURFACE.velvet, () => {
+    const barrelG = smoothSphere(0.011, 2);
+    barrelG.scale(2.0, 1.0, 0.82);
+    put(barrelG, compose(0, 0.031, 0), coat);
+    put(smoothSphere(0.0095, 2), compose(0.015, 0.032, 0), coat);
+    put(smoothSphere(0.0098, 2), compose(-0.014, 0.033, 0), coat);
+    for (const [x, z] of [[0.015, 0.006], [0.015, -0.006], [-0.015, 0.006], [-0.015, -0.006]]) {
+      put(new THREE.CylinderGeometry(0.0028, 0.0019, 0.024, 7), compose(x, 0.014, z), coat);
+    }
+    // Neck and head: raised, or down to the grass.
+    const neckA = grazing ? -1.15 : -0.5;
+    put(new THREE.CylinderGeometry(0.0042, 0.0068, 0.022, 9), compose(0.023, grazing ? 0.027 : 0.042, 0, 0, 0, neckA), coat);
+    const head = smoothSphere(0.0052, 1);
+    head.scale(1.8, 0.85, 0.8);
+    put(head, grazing ? compose(0.034, 0.012, 0, 0, 0, -1.1) : compose(0.033, 0.051, 0, 0, 0, -0.6), coat);
+    // Velvety dark muzzle and leather bridle strap.
+    put(smoothSphere(0.0033, 1), grazing ? compose(0.037, 0.0055, 0) : compose(0.0392, 0.047, 0), C(coat).multiplyScalar(0.68));
+    put(new THREE.TorusGeometry(0.0037, 0.0005, 4, 12).rotateY(Math.PI / 2), grazing ? compose(0.036, 0.008, 0, 0, 0, -1.1) : compose(0.0372, 0.0484, 0, 0, 0, -0.6), LEATHER);
+    for (const s of [-1, 1]) put(new THREE.ConeGeometry(0.0013, 0.0045, 5), grazing ? compose(0.03, 0.022, s * 0.002, 0, 0, -0.9) : compose(0.029, 0.058, s * 0.002, s * 0.2, 0, -0.2), coat);
+  });
+  k.surface(SURFACE.wool, () => {
+    const neckA = grazing ? -1.15 : -0.5;
+    put(new THREE.ConeGeometry(0.0032, 0.02, 7), compose(-0.026, 0.026, 0, 0, 0, Math.PI - 0.3), mane);
+    put(new THREE.BoxGeometry(0.0018, 0.02, 0.002), compose(0.021, grazing ? 0.029 : 0.044, 0, 0, 0, neckA), mane);
+  });
+  k.surface(SURFACE.gloss, () => {
+    for (const [x, z] of [[0.015, 0.006], [0.015, -0.006], [-0.015, 0.006], [-0.015, -0.006]]) {
+      put(new THREE.CylinderGeometry(0.0021, 0.0025, 0.003, 7), compose(x, 0.0015, z), '#2a201a');
+    }
+    for (const s of [-1, 1]) {
+      const ex = grazing ? 0.0352 : 0.0354, ey = grazing ? 0.0148 : 0.0526;
+      put(smoothSphere(0.001, 1), compose(ex, ey, s * 0.0037), '#241c18');
+      put(smoothSphere(0.00038, 0), compose(ex + 0.0006, ey + 0.0004, s * 0.0042), '#f6f2e8');
+    }
+  });
+  k.surface(SURFACE.metal, () => {
+    for (const s of [-1, 1]) put(smoothSphere(0.0008, 0), grazing ? compose(0.0362, 0.0072, s * 0.0036) : compose(0.0378, 0.0472, s * 0.0036), '#d8b45a');
+  });
   if (cloth) {
-    // The caparison: a skirt of cloth round the body, hemmed, with a saddle on top.
+    // The caparison: a woven skirt of cloth round the body, hemmed, with a leather saddle on top.
     const skirt = new THREE.CylinderGeometry(0.0118, 0.0142, 0.019, 18, 1, true);
     skirt.scale(2.15, 1, 0.92);
     const inv = M.clone().invert();
-    put(skirt, compose(0, 0.028, 0), (x, y, z, o) => o.copy(new THREE.Vector3(x, y, z).applyMatrix4(inv).y < 0.0212 ? hem : cloth));
-    put(new THREE.CylinderGeometry(0.0062, 0.0062, 0.004, 12).scale(1.3, 1, 1), compose(-0.002, 0.0415, 0), LEATHER);
+    k.surface(SURFACE.canvas, () => put(skirt, compose(0, 0.028, 0), (x, y, z, o) => o.copy(new THREE.Vector3(x, y, z).applyMatrix4(inv).y < 0.0212 ? hem : cloth)));
+    k.surface(SURFACE.velvet, () => put(new THREE.CylinderGeometry(0.0062, 0.0062, 0.004, 12).scale(1.3, 1, 1), compose(-0.002, 0.0415, 0), LEATHER));
   }
 }
 
@@ -339,40 +402,46 @@ const person = (x: number, z: number, a = 0, tilt = 0) => compose(x, 0.0008, z, 
 
 /** A spear standing in a hand (or on the ground): an ash shaft with an iron head. */
 function spear(k: Kit, x: number, z: number, h: number, lean = 0) {
-  k.rod(v3(x, 0, z), v3(x - Math.sin(lean) * h, Math.cos(lean) * h, z), 0.0011, '#7a5a3a', 5);
-  k.add(new THREE.ConeGeometry(0.0022, 0.01, 6), compose(x - Math.sin(lean) * (h + 0.004), Math.cos(lean) * (h + 0.004), z, 0, 0, lean), IRON);
+  k.surface(SURFACE.timber, () => k.rod(v3(x, 0, z), v3(x - Math.sin(lean) * h, Math.cos(lean) * h, z), 0.0011, '#7a5a3a', 5));
+  k.surface(SURFACE.metal, () => k.add(new THREE.ConeGeometry(0.0022, 0.01, 6), compose(x - Math.sin(lean) * (h + 0.004), Math.cos(lean) * (h + 0.004), z, 0, 0, lean), IRON));
 }
 
 /** A striped sentry box in the owner's colours, its door open to +x, under a pointed roof in the owner's colour edged in the trim. */
 function sentryBox(k: Kit, x: number, z: number, base: THREE.Color, light: THREE.Color, trim: THREE.Color) {
   const W = 0.024, D = 0.028, H = 0.046;
-  k.add(box(W, H, D, 0.0012), compose(x, H / 2, z), (px, y, pz, o) => o.copy(Math.floor((y * 1.2 + (pz - z) + (px - x) * 0.4) / 0.0085 + 40) % 2 ? light : base));
+  k.surface(SURFACE.timber, () => {
+    k.add(box(W, H, D, 0.0012), compose(x, H / 2, z), (px, y, pz, o) => o.copy(Math.floor((y * 1.2 + (pz - z) + (px - x) * 0.4) / 0.0085 + 40) % 2 ? light : base));
+    k.add(new THREE.BoxGeometry(W + 0.006, 0.003, D + 0.006), compose(x, 0.0015, z), LEATHER);
+    k.add(new THREE.BoxGeometry(W + 0.004, 0.0024, D + 0.004), compose(x, H + 0.0008, z), trim);
+  });
   k.add(new THREE.BoxGeometry(0.001, H * 0.78, D * 0.62), compose(x + W / 2 + 0.0004, H * 0.44, z), '#1a1410');
-  k.add(new THREE.BoxGeometry(W + 0.006, 0.003, D + 0.006), compose(x, 0.0015, z), LEATHER);
-  k.add(new THREE.ConeGeometry(Math.hypot(W, D) * 0.66, 0.016, 4), compose(x, H + 0.008, z, 0, Math.PI / 4, 0), base);
-  k.add(new THREE.BoxGeometry(W + 0.004, 0.0024, D + 0.004), compose(x, H + 0.0008, z), trim);
-  k.add(smoothSphere(0.0024, 1), compose(x, H + 0.0175, z), '#d8b45a');
+  k.surface(SURFACE.roof, () => k.add(new THREE.ConeGeometry(Math.hypot(W, D) * 0.66, 0.016, 4), compose(x, H + 0.008, z, 0, Math.PI / 4, 0), base));
+  k.surface(SURFACE.metal, () => k.add(smoothSphere(0.0024, 1), compose(x, H + 0.0175, z), '#d8b45a'));
 }
 
 /** A small round pavilion: cream walls with a stripe in the owner's colour, a cone roof in it, a scalloped valance, a pennon. */
 function pavilion(k: Kit, x: number, z: number, base: THREE.Color, trim: THREE.Color) {
   const R = 0.031, H = 0.03;
   const wall = CREAM.clone().lerp(base, 0.12);
-  k.add(new THREE.CylinderGeometry(R, R * 1.04, H, 16, 1, true, Math.PI / 2 + 0.4, Math.PI * 2 - 0.8), compose(x, H / 2, z), (px, _y, pz, o) => {
-    const a = Math.atan2(pz - z, px - x);
-    o.copy(Math.floor(a / (Math.PI / 4) + 8) % 2 ? wall : base);
+  k.surface(SURFACE.canvas, () => {
+    k.add(new THREE.CylinderGeometry(R, R * 1.04, H, 16, 1, true, Math.PI / 2 + 0.4, Math.PI * 2 - 0.8), compose(x, H / 2, z), (px, _y, pz, o) => {
+      const a = Math.atan2(pz - z, px - x);
+      o.copy(Math.floor(a / (Math.PI / 4) + 8) % 2 ? wall : base);
+    });
   });
   k.add(new THREE.CircleGeometry(R, 16).rotateX(-Math.PI / 2), compose(x, 0.0008, z), '#5e4128');
   k.lit(() => k.add(new THREE.CylinderGeometry(R * 0.9, R * 0.9, H - 0.004, 10, 1, true, -Math.PI / 2 + 0.6, Math.PI * 2 - 1.2), compose(x, H / 2, z), '#ffcf7a'), 0.4);
-  k.surface(SURFACE.canvas, () => k.add(new THREE.ConeGeometry(R * 1.28, 0.036, 16, 1), compose(x, H + 0.0175, z), base));
-  for (let i = 0; i < 16; i++) {
-    const t = (i / 16) * Math.PI * 2;
-    k.add(new THREE.ConeGeometry(0.0042, 0.006, 4).rotateX(Math.PI), compose(x + Math.cos(t) * R * 1.24, H - 0.002, z + Math.sin(t) * R * 1.24, 0, -t, 0), i % 2 ? base : trim);
-  }
-  for (const sgn of [-1, 1]) k.add(new THREE.BoxGeometry(0.003, H - 0.004, 0.008), compose(x + R * 0.98, H / 2 - 0.001, z + sgn * R * 0.42, 0, sgn * 0.5, 0), trim);
-  k.rod(v3(x, H + 0.034, z), v3(x, H + 0.048, z), 0.0009, WOOD, 4);
-  k.add(smoothSphere(0.0016, 1), compose(x, H + 0.049, z), '#d8b45a');
-  k.swaying(x, 0.02, 1, () => k.cloth(5, 1, (u, v) => v3(x + u * 0.02, H + 0.046 - v * 0.006 * (1 - u * 0.6), z + Math.sin(u * 6) * 0.001), () => trim), 'x');
+  k.surface(SURFACE.canvas, () => {
+    k.add(new THREE.ConeGeometry(R * 1.28, 0.036, 16, 1), compose(x, H + 0.0175, z), base);
+    for (let i = 0; i < 16; i++) {
+      const t = (i / 16) * Math.PI * 2;
+      k.add(new THREE.ConeGeometry(0.0042, 0.006, 4).rotateX(Math.PI), compose(x + Math.cos(t) * R * 1.24, H - 0.002, z + Math.sin(t) * R * 1.24, 0, -t, 0), i % 2 ? base : trim);
+    }
+    for (const sgn of [-1, 1]) k.add(new THREE.BoxGeometry(0.003, H - 0.004, 0.008), compose(x + R * 0.98, H / 2 - 0.001, z + sgn * R * 0.42, 0, sgn * 0.5, 0), trim);
+    k.swaying(x, 0.02, 1, () => k.cloth(5, 1, (u, v) => v3(x + u * 0.02, H + 0.046 - v * 0.006 * (1 - u * 0.6), z + Math.sin(u * 6) * 0.001), () => trim), 'x');
+  });
+  k.surface(SURFACE.timber, () => k.rod(v3(x, H + 0.034, z), v3(x, H + 0.048, z), 0.0009, WOOD, 4));
+  k.surface(SURFACE.metal, () => k.add(smoothSphere(0.0016, 1), compose(x, H + 0.049, z), '#d8b45a'));
 }
 
 /** Three kite shields propped in a row facing +x, leaning back on stakes: a shield wall in the owner's colours. */
@@ -380,7 +449,7 @@ function shieldWall(k: Kit, x: number, z: number, field: THREE.Color, trim: THRE
   const lean = 0.5;
   for (const dz of [-0.021, 0, 0.021]) {
     kiteShield(k, compose(x, 0.0205 * Math.cos(lean), z + dz, lean, -Math.PI / 2, 0), field, trim, 1.45);
-    k.rod(v3(x - 0.016, 0, z + dz), v3(x - 0.004, 0.024, z + dz), 0.0012, WOOD, 4);
+    k.surface(SURFACE.timber, () => k.rod(v3(x - 0.016, 0, z + dz), v3(x - 0.004, 0.024, z + dz), 0.0012, WOOD, 4));
   }
 }
 
@@ -422,9 +491,12 @@ export function makeWarden(color: PlayerColor, rank: 1 | 2 | 3, mustered: boolea
         arm(k, M, v3(0, 0.048, -0.0085), v3(0.004, 0.034, -0.011), sleeves, skins[i]);
         if (i === 1) spear(k, hand.x, hand.z, 0.064);
         else {
-          // A sword held upright at the shoulder.
-          k.rod(v3(hand.x, hand.y - 0.002, hand.z), v3(hand.x + 0.004, hand.y + 0.02, hand.z), 0.0009, '#cfd2d4', 4);
-          k.add(new THREE.BoxGeometry(0.0014, 0.0014, 0.007), compose(hand.x, hand.y, hand.z), IRON_DARK);
+          // A steel sword held upright at the shoulder, with crossguard and pommel.
+          k.surface(SURFACE.metal, () => {
+            k.rod(v3(hand.x, hand.y - 0.002, hand.z), v3(hand.x + 0.004, hand.y + 0.02, hand.z), 0.0009, '#cfd2d4', 4);
+            k.add(new THREE.BoxGeometry(0.0014, 0.0014, 0.007), compose(hand.x, hand.y, hand.z), IRON_DARK);
+            k.add(smoothSphere(0.0011, 0), compose(hand.x - 0.0006, hand.y - 0.003, hand.z), '#d8b45a');
+          });
         }
       }
     } else {
@@ -438,9 +510,9 @@ export function makeWarden(color: PlayerColor, rank: 1 | 2 | 3, mustered: boolea
       arm(k, M, v3(0, 0.022, -0.008), v3(0.009, 0.013, -0.01), sleeves, skins[0]);
       // The lance held upright, a pennon at its head.
       const hand = arm(k, M, v3(0, 0.022, 0.008), v3(0.007, 0.015, 0.012), sleeves, skins[0]);
-      k.rod(v3(hand.x, hand.y - 0.012, hand.z), v3(hand.x, 0.096 + up, hand.z), 0.0012, '#d8cbb0', 6);
-      k.add(new THREE.ConeGeometry(0.002, 0.008, 6), compose(hand.x, 0.1 + up, hand.z), IRON);
-      k.swaying(hand.x, 0.02, 1, () => k.cloth(5, 1, (u, v) => v3(hand.x + u * 0.018, 0.093 + up - v * 0.006 * (1 - u * 0.5), hand.z + Math.sin(u * 5) * 0.001), (u) => (u < 0.15 ? trim : body)), 'x');
+      k.surface(SURFACE.timber, () => k.rod(v3(hand.x, hand.y - 0.012, hand.z), v3(hand.x, 0.096 + up, hand.z), 0.0012, '#d8cbb0', 6));
+      k.surface(SURFACE.metal, () => k.add(new THREE.ConeGeometry(0.002, 0.008, 6), compose(hand.x, 0.1 + up, hand.z), IRON));
+      k.surface(SURFACE.canvas, () => k.swaying(hand.x, 0.02, 1, () => k.cloth(5, 1, (u, v) => v3(hand.x + u * 0.018, 0.093 + up - v * 0.006 * (1 - u * 0.5), hand.z + Math.sin(u * 5) * 0.001), (u) => (u < 0.15 ? trim : body)), 'x'));
       // A squire on foot at the standard.
       const S = person(-0.016, -0.042, 0.3, 0);
       figure(k, { at: S, body: light, trim, legs: '#5a4636', skin: skins[1], helm: 'bare' });
@@ -461,18 +533,20 @@ export function makeWarden(color: PlayerColor, rank: 1 | 2 | 3, mustered: boolea
       for (const s of [-1, 1]) arm(k, M, v3(0, 0.03, s * 0.0085), v3(0.016, 0.018, s * 0.007), sleeves, skins[i], v3(-0.003, -0.002, 0));
     }
     if (rank === 1) {
-      k.add(new THREE.CylinderGeometry(0.0068, 0.0068, 0.0008, 12), compose(-0.012, 0.0022, -0.02), IRON_DARK);
-      k.add(new THREE.SphereGeometry(0.0046, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), compose(-0.012, 0.0024, -0.02), IRON);
+      k.surface(SURFACE.metal, () => {
+        k.add(new THREE.CylinderGeometry(0.0068, 0.0068, 0.0008, 12), compose(-0.012, 0.0022, -0.02), IRON_DARK);
+        k.add(new THREE.SphereGeometry(0.0046, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), compose(-0.012, 0.0024, -0.02), IRON);
+      });
       spear(k, -0.02, -0.024, 0.06, 0.35);
     }
     if (rank === 2) {
-      k.add(new THREE.CylinderGeometry(0.0048, 0.0046, 0.0086, 10), compose(-0.014, 0.0045, -0.022, 0.25, 0, 0.2), IRON);
+      k.surface(SURFACE.metal, () => k.add(new THREE.CylinderGeometry(0.0048, 0.0046, 0.0086, 10), compose(-0.014, 0.0045, -0.022, 0.25, 0, 0.2), IRON));
       kiteShield(k, compose(-0.02, 0.0082, -0.03, -1.2, 0.9, 0), body, trim, 1.1);
     }
     if (rank === 3) {
       // The horse grazing by the pavilion, its saddle off, and the knight's crested helm by the fire.
       horse(k, person(0.034, -0.03, 0.9, 0).multiply(compose(0, 0, 0, 0, 0, 0, MOUNT)), '#4b3426', '#1d1510', body, trim, true);
-      k.add(new THREE.SphereGeometry(0.0046, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62), compose(-0.006, 0.0022, -0.02, 0.3, 0, 0), IRON);
+      k.surface(SURFACE.metal, () => k.add(new THREE.SphereGeometry(0.0046, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62), compose(-0.006, 0.0022, -0.02, 0.3, 0, 0), IRON));
     }
   }
   return k.build();
@@ -496,27 +570,33 @@ export function makeRaider(): THREE.BufferGeometry {
   const M = person(0, 0, 0, 0.16);
   figure(k, { at: M, body: leather, trim: RAID_RED, legs: shown('#4a3c32'), skin, helm: 'nasal', cloak: FUR });
   const hand = arm(k, M, v3(0, 0.048, 0.0085), v3(0.006, 0.062, 0.013), leather, skin, v3(-0.002, 0.004, 0));
-  k.rod(v3(hand.x - 0.003, hand.y - 0.009, hand.z), v3(hand.x + 0.0015, hand.y + 0.009, hand.z), 0.0009, LEATHER, 5);
-  k.add(new THREE.CylinderGeometry(0.005, 0.005, 0.0012, 3, 1, false, 0, Math.PI).rotateX(Math.PI / 2), compose(hand.x + 0.003, hand.y + 0.006, hand.z, 0, 0, -0.4), IRON);
+  k.surface(SURFACE.timber, () => k.rod(v3(hand.x - 0.003, hand.y - 0.009, hand.z), v3(hand.x + 0.0015, hand.y + 0.009, hand.z), 0.0009, LEATHER, 5));
+  k.surface(SURFACE.metal, () => k.add(new THREE.CylinderGeometry(0.005, 0.005, 0.0012, 3, 1, false, 0, Math.PI).rotateX(Math.PI / 2), compose(hand.x + 0.003, hand.y + 0.006, hand.z, 0, 0, -0.4), IRON));
   arm(k, M, v3(0, 0.048, -0.0085), v3(0.008, 0.038, -0.012), leather, skin);
   // The round shield: planks painted red and cream in halves, an iron rim and boss.
   const sm = M.clone().multiply(compose(0.007, 0.037, -0.015, Math.PI / 2, -0.4, 0)), inv = sm.clone().invert();
-  k.add(new THREE.CylinderGeometry(0.0115, 0.0115, 0.0016, 16), sm, (x, y, z, o) => {
-    const l = new THREE.Vector3(x, y, z).applyMatrix4(inv);
-    o.copy(l.x * 0.7 + l.z > 0 ? RAID_RED : shown('#e6dcc4'));
+  k.surface(SURFACE.planks, () =>
+    k.add(new THREE.CylinderGeometry(0.0115, 0.0115, 0.0016, 16), sm, (x, y, z, o) => {
+      const l = new THREE.Vector3(x, y, z).applyMatrix4(inv);
+      o.copy(l.x * 0.7 + l.z > 0 ? RAID_RED : shown('#e6dcc4'));
+    }),
+  );
+  k.surface(SURFACE.metal, () => {
+    k.add(new THREE.TorusGeometry(0.0112, 0.0009, 4, 18), M.clone().multiply(compose(0.007, 0.037, -0.015, 0, -0.4, 0)), IRON_DARK);
+    k.add(smoothSphere(0.0026, 1), M.clone().multiply(compose(0.007, 0.037, -0.0165)), IRON);
   });
-  k.add(new THREE.TorusGeometry(0.0112, 0.0009, 4, 18), M.clone().multiply(compose(0.007, 0.037, -0.015, 0, -0.4, 0)), IRON_DARK);
-  k.add(smoothSphere(0.0026, 1), M.clone().multiply(compose(0.007, 0.037, -0.0165)), IRON);
   return k.build();
 }
 
 /** A hide tent: hides stitched over a ring of poles that cross at the top, its flap open towards `open`. */
 function hideTent(k: Kit, x: number, z: number, open: number, r = 0.026, h = 0.044) {
-  k.add(new THREE.ConeGeometry(r, h, 9, 2, true, open - 0.35 + Math.PI / 2, Math.PI * 2 - 0.7), compose(x, h / 2, z), (px, y, pz, o) => o.set(HIDE[Math.floor(Math.atan2(pz - z, px - x) * 2.2 + y * 60 + 50) % 2]));
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2 + 0.3;
-    k.rod(v3(x + Math.cos(a) * r * 0.2, h - 0.008, z + Math.sin(a) * r * 0.2), v3(x + Math.cos(a) * 0.004, h + 0.01, z + Math.sin(a) * 0.004), 0.001, WOOD, 4);
-  }
+  k.surface(SURFACE.canvas, () => k.add(new THREE.ConeGeometry(r, h, 9, 2, true, open - 0.35 + Math.PI / 2, Math.PI * 2 - 0.7), compose(x, h / 2, z), (px, y, pz, o) => o.set(HIDE[Math.floor(Math.atan2(pz - z, px - x) * 2.2 + y * 60 + 50) % 2])));
+  k.surface(SURFACE.timber, () => {
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.3;
+      k.rod(v3(x + Math.cos(a) * r * 0.2, h - 0.008, z + Math.sin(a) * r * 0.2), v3(x + Math.cos(a) * 0.004, h + 0.01, z + Math.sin(a) * 0.004), 0.001, WOOD, 4);
+    }
+  });
 }
 
 /**
@@ -536,51 +616,64 @@ export function makeRaiderCamp(size: 1 | 2 | 3): THREE.BufferGeometry {
   campfire(k, CAMP_FIRE.x, CAMP_FIRE.z, 1.1);
   // The war banner, out on the side they came from.
   const bx = -0.03, bz = -0.016, top = 0.1;
-  k.rod(v3(bx, 0, bz), v3(bx, top, bz), 0.002, '#2a2420', 6);
-  k.rod(v3(bx, top - 0.004, bz - 0.024), v3(bx, top - 0.004, bz + 0.024), 0.0013, '#2a2420', 4);
-  k.swaying(top - 0.004, 0.05, 0.8, () => {
-    const surf = (u: number, v: number) =>
-      v3(bx - 0.003 - v * v * 0.012 + Math.sin(u * 3 + v * 2) * 0.0015, top - 0.005 - v * (0.05 - 0.016 * Math.abs(Math.sin(u * Math.PI * 2))), bz - 0.024 + u * 0.048);
-    k.cloth(8, 8, surf, () => black);
-    k.clothOverlay(8, surf, (t) => [t, Math.max(0.02, 0.04 + t * 0.7)], (t) => [t, Math.min(0.96, 0.26 + t * 0.7)], RAID_RED);
+  k.surface(SURFACE.timber, () => {
+    k.rod(v3(bx, 0, bz), v3(bx, top, bz), 0.002, '#2a2420', 6);
+    k.rod(v3(bx, top - 0.004, bz - 0.024), v3(bx, top - 0.004, bz + 0.024), 0.0013, '#2a2420', 4);
   });
+  k.surface(SURFACE.canvas, () =>
+    k.swaying(top - 0.004, 0.05, 0.8, () => {
+      const surf = (u: number, v: number) =>
+        v3(bx - 0.003 - v * v * 0.012 + Math.sin(u * 3 + v * 2) * 0.0015, top - 0.005 - v * (0.05 - 0.016 * Math.abs(Math.sin(u * Math.PI * 2))), bz - 0.024 + u * 0.048);
+      k.cloth(8, 8, surf, () => black);
+      k.clothOverlay(8, surf, (t) => [t, Math.max(0.02, 0.04 + t * 0.7)], (t) => [t, Math.min(0.96, 0.26 + t * 0.7)], RAID_RED);
+    }),
+  );
   const skull = smoothSphere(0.0055, 1);
   skull.scale(1.1, 1, 0.9);
   k.add(skull, compose(bx, top + 0.006, bz), '#e6dcc4');
   for (const s of [-1, 1]) k.add(new THREE.ConeGeometry(0.0018, 0.012, 6), compose(bx, top + 0.01, bz + s * 0.006, s * 0.9, 0, 0), '#e6dcc4');
-  // Plunder piled by the tent: a chest, barrels, sacks.
-  k.add(box(0.014, 0.009, 0.009, 0.0015), compose(0.03, 0.0045, 0.012, 0, 0.4, 0), '#6b4a2e');
-  k.add(new THREE.BoxGeometry(0.0146, 0.0016, 0.0096), compose(0.03, 0.0062, 0.012, 0, 0.4, 0), '#c9a24a');
+  // Plunder piled by the tent: a brass-bound chest, barrels, sacks.
+  k.surface(SURFACE.timber, () => k.add(box(0.014, 0.009, 0.009, 0.0015), compose(0.03, 0.0045, 0.012, 0, 0.4, 0), '#6b4a2e'));
+  k.surface(SURFACE.metal, () => k.add(new THREE.BoxGeometry(0.0146, 0.0016, 0.0096), compose(0.03, 0.0062, 0.012, 0, 0.4, 0), '#c9a24a'));
   barrel(k, 0.034, 0, -0.004);
   if (size >= 2) {
     barrel(k, 0.028, 0, -0.016, 0.005, 0.01);
-    for (const [sx, sz] of [[0.02, 0.022], [0.026, 0.028]]) k.add(smoothSphere(0.0052, 1).scale(1.2, 0.75, 1), compose(sx, 0.0036, sz), '#b8a27a');
+    k.surface(SURFACE.canvas, () => {
+      for (const [sx, sz] of [[0.02, 0.022], [0.026, 0.028]]) k.add(smoothSphere(0.0052, 1).scale(1.2, 0.75, 1), compose(sx, 0.0036, sz), '#b8a27a');
+    });
     // A palisade: sharpened stakes leaning out, with gaps the raiders pass through.
-    for (let i = -4; i <= 4; i++) {
-      if (i === 0) continue;
-      const z = i * 0.012 + (i > 0 ? 0.004 : -0.004);
-      k.rod(v3(-0.06 + Math.abs(i) * 0.002, 0, z), v3(-0.072 + Math.abs(i) * 0.002, 0.03, z), 0.0022, WOOD, 5);
-      k.add(new THREE.ConeGeometry(0.0022, 0.006, 5), compose(-0.073 + Math.abs(i) * 0.002, 0.0325, z, 0, 0, 0.38), '#a08a68');
-    }
+    k.surface(SURFACE.timber, () => {
+      for (let i = -4; i <= 4; i++) {
+        if (i === 0) continue;
+        const z = i * 0.012 + (i > 0 ? 0.004 : -0.004);
+        k.rod(v3(-0.06 + Math.abs(i) * 0.002, 0, z), v3(-0.072 + Math.abs(i) * 0.002, 0.03, z), 0.0022, WOOD, 5);
+        k.add(new THREE.ConeGeometry(0.0022, 0.006, 5), compose(-0.073 + Math.abs(i) * 0.002, 0.0325, z, 0, 0, 0.38), '#a08a68');
+      }
+    });
   }
   if (size >= 3) {
     // A longship run up on the shore beyond the stakes: a tarred hull, half out of the ground,
-    // its stem curling up into a beast's head, shields along the rail.
+    // its stem curling up into a gilded beast's head, shields along the rail.
     const hx = -0.062, hz = 0.044, a = 0.7;
     const Hm = compose(hx, 0, hz, 0, a, -0.12);
     const put = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: Paint) => k.add(g, Hm.clone().multiply(m), c);
     const hull = smoothSphere(0.0145, 2);
     hull.scale(2.6, 0.6, 0.9);
     k.surface(SURFACE.planks, () => put(hull, compose(0, 0.003, 0), (px, _y, pz, o) => o.set(Math.floor((px * 1.3 + pz * 0.7) * 400) % 2 ? '#3a2a1e' : '#4a3626')));
-    put(new THREE.TorusGeometry(0.0145, 0.0012, 4, 20).scale(2.55, 0.9, 1), compose(0, 0.0105, 0, Math.PI / 2, 0, 0), '#5a4230');
+    k.surface(SURFACE.timber, () => put(new THREE.TorusGeometry(0.0145, 0.0012, 4, 20).scale(2.55, 0.9, 1), compose(0, 0.0105, 0, Math.PI / 2, 0, 0), '#5a4230'));
     const stem = [v3(0.034, 0.008, 0), v3(0.041, 0.018, 0), v3(0.044, 0.03, 0), v3(0.041, 0.038, 0)].map((p) => p.applyMatrix4(Hm));
-    for (let i = 0; i < stem.length - 1; i++) k.rod(stem[i], stem[i + 1], 0.0022 - i * 0.0003, '#3a2a1e', 5);
-    k.add(smoothSphere(0.0034, 1).scale(1.5, 0.9, 0.8), new THREE.Matrix4().makeTranslation(stem[3].x, stem[3].y, stem[3].z).multiply(compose(0, 0, 0, 0, a, 0)), '#c9a24a');
+    k.surface(SURFACE.timber, () => {
+      for (let i = 0; i < stem.length - 1; i++) k.rod(stem[i], stem[i + 1], 0.0022 - i * 0.0003, '#3a2a1e', 5);
+    });
+    k.surface(SURFACE.metal, () => k.add(smoothSphere(0.0034, 1).scale(1.5, 0.9, 0.8), new THREE.Matrix4().makeTranslation(stem[3].x, stem[3].y, stem[3].z).multiply(compose(0, 0, 0, 0, a, 0)), '#c9a24a'));
     for (const t of [-0.016, -0.004, 0.008, 0.02]) {
-      put(new THREE.CylinderGeometry(0.0048, 0.0048, 0.0012, 10).rotateX(Math.PI / 2), compose(t, 0.0095, 0.0125, 0, 0, 0), (px, _y, pz, o) => o.copy(Math.floor((px + pz) * 300) % 2 ? RAID_RED : shown('#e6dcc4')));
+      k.surface(SURFACE.planks, () => put(new THREE.CylinderGeometry(0.0048, 0.0048, 0.0012, 10).rotateX(Math.PI / 2), compose(t, 0.0095, 0.0125, 0, 0, 0), (px, _y, pz, o) => o.copy(Math.floor((px + pz) * 300) % 2 ? RAID_RED : shown('#e6dcc4'))));
+      k.surface(SURFACE.metal, () => put(smoothSphere(0.0011, 0), compose(t, 0.0095, 0.0133), IRON));
     }
     // Oars stacked against the hull.
-    for (const t of [-0.012, 0.0]) k.rod(v3(hx - 0.01, 0, hz - 0.02 + t), v3(hx + 0.02, 0.014, hz - 0.006 + t), 0.0008, '#7a5a3a', 4);
+    k.surface(SURFACE.timber, () => {
+      for (const t of [-0.012, 0.0]) k.rod(v3(hx - 0.01, 0, hz - 0.02 + t), v3(hx + 0.02, 0.014, hz - 0.006 + t), 0.0008, '#7a5a3a', 4);
+    });
   }
   return k.build();
 }
@@ -603,13 +696,17 @@ export function makeTrader(color: PlayerColor): THREE.BufferGeometry {
   const base = C(pal.base), trim = C(pal.trim), light = C(pal.light);
   patch(k, 0.038, 0.004, 0, 3);
   // Four posts (the back pair taller, so the awning runs off to the front), a counter and a shelf.
-  for (const [x, z, h] of [[0.02, -0.026, 0.04], [0.02, 0.026, 0.04], [-0.016, -0.026, 0.05], [-0.016, 0.026, 0.05]]) k.rod(v3(x, 0, z), v3(x, h, z), 0.0016, WOOD, 6);
+  k.surface(SURFACE.timber, () => {
+    for (const [x, z, h] of [[0.02, -0.026, 0.04], [0.02, 0.026, 0.04], [-0.016, -0.026, 0.05], [-0.016, 0.026, 0.05]]) k.rod(v3(x, 0, z), v3(x, h, z), 0.0016, WOOD, 6);
+  });
   k.surface(SURFACE.planks, () => k.add(box(0.03, 0.014, 0.05, 0.001), compose(0.008, 0.017, 0), '#8a6a48'));
-  k.add(new THREE.BoxGeometry(0.034, 0.002, 0.054), compose(0.008, 0.025, 0), '#a07a4c');
-  k.add(new THREE.BoxGeometry(0.03, 0.002, 0.05), compose(-0.012, 0.034, 0), '#8a6a48');
+  k.surface(SURFACE.timber, () => {
+    k.add(new THREE.BoxGeometry(0.034, 0.002, 0.054), compose(0.008, 0.025, 0), '#a07a4c');
+    k.add(new THREE.BoxGeometry(0.03, 0.002, 0.05), compose(-0.012, 0.034, 0), '#8a6a48');
+  });
   // The awning: cloth striped in cream and the owner's colour, sagging a little between the posts.
   const cloth = CREAM.clone();
-  k.surface(SURFACE.canvas, () =>
+  k.surface(SURFACE.canvas, () => {
     k.swaying(-0.02, 0.05, 0.15, () =>
       k.crispClothKnots(
         [0, 0.25, 0.5, 0.75, 1],
@@ -617,32 +714,38 @@ export function makeTrader(color: PlayerColor): THREE.BufferGeometry {
         (u, v) => v3(-0.022 + u * 0.05, 0.052 - u * 0.012 - Math.sin(v * Math.PI) * 0.003, -0.032 + v * 0.064),
         (_u, v) => (Math.floor(v * 6) % 2 ? base : cloth),
       ),
-    ),
-  );
-  // A scalloped edge along the front, and the pennant on a back post.
-  for (let i = 0; i < 8; i++) k.add(new THREE.ConeGeometry(0.004, 0.005, 4).rotateX(Math.PI), compose(0.028, 0.0385, -0.028 + i * 0.008, 0, 0, 0), i % 2 ? base : trim);
-  k.rod(v3(-0.016, 0.05, -0.026), v3(-0.016, 0.07, -0.026), 0.001, WOOD, 4);
-  k.swaying(-0.016, 0.02, 1, () => k.cloth(5, 1, (u, v) => v3(-0.016 + u * 0.02, 0.068 - v * 0.006 * (1 - u * 0.5), -0.026 + Math.sin(u * 5) * 0.001), (u) => (u < 0.15 ? trim : base)), 'x');
-  // The sign hung from the front: a board in the owner's colour, a pair of scales painted on it.
-  k.add(new THREE.BoxGeometry(0.0016, 0.012, 0.018), compose(0.021, 0.031, 0.026), (_x, y, z, o) => o.copy(Math.abs(y - 0.031) > 0.005 || Math.abs(z - 0.026) > 0.0075 ? trim : base));
-  k.add(new THREE.BoxGeometry(0.0004, 0.0012, 0.009), compose(0.0222, 0.0335, 0.026), '#f2e7c8');
-  for (const s of [-1, 1]) k.add(new THREE.CylinderGeometry(0.0022, 0.0022, 0.0004, 8).rotateZ(Math.PI / 2), compose(0.0222, 0.029, 0.026 + s * 0.0045), '#f2e7c8');
-  // The lantern, and the goods: sacks, a bolt of cloth in the trim, a basket of fruit, a barrel.
-  k.rod(v3(0.02, 0.04, -0.026), v3(0.02, 0.04, -0.03), 0.0008, IRON_DARK, 4);
+    );
+    // A scalloped edge along the front, and the pennant on a back post.
+    for (let i = 0; i < 8; i++) k.add(new THREE.ConeGeometry(0.004, 0.005, 4).rotateX(Math.PI), compose(0.028, 0.0385, -0.028 + i * 0.008, 0, 0, 0), i % 2 ? base : trim);
+    k.swaying(-0.016, 0.02, 1, () => k.cloth(5, 1, (u, v) => v3(-0.016 + u * 0.02, 0.068 - v * 0.006 * (1 - u * 0.5), -0.026 + Math.sin(u * 5) * 0.001), (u) => (u < 0.15 ? trim : base)), 'x');
+  });
+  k.surface(SURFACE.timber, () => k.rod(v3(-0.016, 0.05, -0.026), v3(-0.016, 0.07, -0.026), 0.001, WOOD, 4));
+  // The sign hung from the front: a board in the owner's colour, a pair of gilded scales on it.
+  k.surface(SURFACE.timber, () => k.add(new THREE.BoxGeometry(0.0016, 0.012, 0.018), compose(0.021, 0.031, 0.026), (_x, y, z, o) => o.copy(Math.abs(y - 0.031) > 0.005 || Math.abs(z - 0.026) > 0.0075 ? trim : base)));
+  k.surface(SURFACE.metal, () => {
+    k.add(new THREE.BoxGeometry(0.0004, 0.0012, 0.009), compose(0.0222, 0.0335, 0.026), '#e6c86e');
+    for (const s of [-1, 1]) k.add(new THREE.CylinderGeometry(0.0022, 0.0022, 0.0004, 8).rotateZ(Math.PI / 2), compose(0.0222, 0.029, 0.026 + s * 0.0045), '#e6c86e');
+    // The lantern bracket, cap and baseplate.
+    k.rod(v3(0.02, 0.04, -0.026), v3(0.02, 0.04, -0.03), 0.0008, IRON_DARK, 4);
+    k.add(new THREE.ConeGeometry(0.0046, 0.0034, 4), compose(TRADER_LAMP.x, TRADER_LAMP.y + 0.005, TRADER_LAMP.z, 0, Math.PI / 4, 0), '#2a2420');
+  });
   k.lit(() => k.add(new THREE.BoxGeometry(0.005, 0.0066, 0.005), compose(TRADER_LAMP.x, TRADER_LAMP.y, TRADER_LAMP.z), '#ffd27a'), 1.4);
-  k.add(new THREE.ConeGeometry(0.0046, 0.0034, 4), compose(TRADER_LAMP.x, TRADER_LAMP.y + 0.005, TRADER_LAMP.z, 0, Math.PI / 4, 0), '#2a2420');
-  for (const [x, z, s] of [[0.012, -0.014, 1], [0.004, -0.008, 0.9]]) k.add(smoothSphere(0.0046 * s, 1).scale(1.15, 0.8, 1), compose(x, 0.0295, z), '#c8b28a');
-  k.add(new THREE.CylinderGeometry(0.0032, 0.0032, 0.016, 8).rotateZ(Math.PI / 2), compose(0.01, 0.0292, 0.004), trim);
-  k.add(new THREE.CylinderGeometry(0.0034, 0.0034, 0.015, 8).rotateZ(Math.PI / 2), compose(0.008, 0.0355, 0.004), light);
-  k.add(new THREE.CylinderGeometry(0.0048, 0.0038, 0.004, 10, 1, true), compose(0.012, 0.028, 0.017), '#a08a58');
+  k.surface(SURFACE.canvas, () => {
+    for (const [x, z, s] of [[0.012, -0.014, 1], [0.004, -0.008, 0.9]]) k.add(smoothSphere(0.0046 * s, 1).scale(1.15, 0.8, 1), compose(x, 0.0295, z), '#c8b28a');
+    k.add(new THREE.CylinderGeometry(0.0032, 0.0032, 0.016, 8).rotateZ(Math.PI / 2), compose(0.01, 0.0292, 0.004), trim);
+    k.add(new THREE.CylinderGeometry(0.0034, 0.0034, 0.015, 8).rotateZ(Math.PI / 2), compose(0.008, 0.0355, 0.004), light);
+    k.add(smoothSphere(0.005, 1).scale(1.2, 0.8, 1), compose(0.03, 0.004, 0.032), '#c8b28a');
+  });
+  k.surface(SURFACE.timber, () => k.add(new THREE.CylinderGeometry(0.0048, 0.0038, 0.004, 10, 1, true), compose(0.012, 0.028, 0.017), '#a08a58'));
   for (let i = 0; i < 5; i++) k.add(smoothSphere(0.0014, 0), compose(0.012 + Math.cos(i * 1.3) * 0.0022, 0.0304, 0.017 + Math.sin(i * 1.3) * 0.0022), i % 2 ? '#c9402e' : '#d8a63a');
   barrel(k, 0.03, 0, -0.03, 0.0048, 0.0105);
-  k.add(smoothSphere(0.005, 1).scale(1.2, 0.8, 1), compose(0.03, 0.004, 0.032), '#c8b28a');
   // The merchant behind the counter, in his seat's colours under a felt hat, one hand raised to the trade.
   const M = person(-0.008, 0.0, 0, 0);
   figure(k, { at: M, body: base, trim, legs: '#5a4636', skin: SKIN[1], helm: 'bare' });
-  k.add(new THREE.CylinderGeometry(0.0062, 0.0062, 0.0008, 12), M.clone().multiply(compose(0, 0.0627, 0)), trim);
-  k.add(new THREE.CylinderGeometry(0.0042, 0.0052, 0.004, 10), M.clone().multiply(compose(0, 0.0648, 0)), trim);
+  k.surface(SURFACE.velvet, () => {
+    k.add(new THREE.CylinderGeometry(0.0062, 0.0062, 0.0008, 12), M.clone().multiply(compose(0, 0.0627, 0)), trim);
+    k.add(new THREE.CylinderGeometry(0.0042, 0.0052, 0.004, 10), M.clone().multiply(compose(0, 0.0648, 0)), trim);
+  });
   arm(k, M, v3(0, 0.048, 0.0085), v3(0.012, 0.044, 0.01), base, SKIN[1], v3(0, 0.004, 0));
   arm(k, M, v3(0, 0.048, -0.0085), v3(0.008, 0.028, -0.011), base, SKIN[1]);
   return k.build();

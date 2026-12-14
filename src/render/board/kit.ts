@@ -11,6 +11,7 @@
 
 import * as THREE from 'three/webgpu';
 import { MeshBuilder, compose } from './geom';
+import { SURFACE } from './surfaces';
 
 export const C = (h: string) => new THREE.Color(h);
 
@@ -212,24 +213,44 @@ const UP_LEAN = new THREE.Vector3(0, 0.5, 0);
 // ---------------------------------------------------------------------------------------------
 
 export function streamer(k: Kit, at: THREE.Vector3, len: number, h: number, c: THREE.Color, hem?: THREE.Color) {
-  k.swaying(at.x, len, 1, () =>
-    k.cloth(6, 2, (u, v) => {
-      const depth = h * (1 - 0.55 * u);
-      const notch = u > 0.99 ? Math.sin(Math.PI * v) * depth * 0.9 : 0;
-      return v3(at.x - u * len + notch, at.y - (v - 0.5) * depth - u * h * 0.25, Math.sin(u * 5) * 0.002);
-    }, (u) => (hem && u < 0.12 ? hem : c)), 'x');
+  k.surface(SURFACE.canvas, () =>
+    k.swaying(at.x, len, 1, () =>
+      k.cloth(6, 2, (u, v) => {
+        const depth = h * (1 - 0.55 * u);
+        const notch = u > 0.99 ? Math.sin(Math.PI * v) * depth * 0.9 : 0;
+        return v3(at.x - u * len + notch, at.y - (v - 0.5) * depth - u * h * 0.25, Math.sin(u * 5) * 0.002);
+      }, (u) => (hem && u < 0.12 ? hem : c)), 'x'),
+  );
 }
 
-/** A lantern on a bracket: a lit glass in a dark frame. */
+/** A lantern on a bracket: a lit glass in a dark forged-iron frame. */
 export function lanternAt(k: Kit, x: number, y: number, z: number, s = 1) {
   k.lit(() => k.add(new THREE.BoxGeometry(0.006 * s, 0.008 * s, 0.006 * s), compose(x, y, z), '#ffd27a'), 1.4);
-  k.add(new THREE.ConeGeometry(0.0055 * s, 0.004 * s, 4), compose(x, y + 0.006 * s, z, 0, Math.PI / 4, 0), '#2a2420');
+  k.surface(SURFACE.metal, () => {
+    k.add(new THREE.ConeGeometry(0.0055 * s, 0.004 * s, 4), compose(x, y + 0.006 * s, z, 0, Math.PI / 4, 0), '#2a2420');
+    k.add(new THREE.BoxGeometry(0.0068 * s, 0.0012 * s, 0.0068 * s), compose(x, y - 0.0044 * s, z), '#2a2420');
+  });
 }
 
 /** Vertical stripes across a sail: `n` of them, alternating, with an optional band along the head. */
 export const stripes = (n: number, a: THREE.Color, b: THREE.Color, head?: THREE.Color) => (u: number, v: number) => (head && v < 0.09 ? head : Math.floor(u * n * 0.9999) % 2 ? b : a);
 
-/** A barrel standing on end: staves and two dark hoops. */
+/** A coopered barrel standing on end: gently bellied oak staves bound with proud forged-iron hoops. */
 export function barrel(k: Kit, x: number, y: number, z: number, r = 0.0055, hgt = 0.011) {
-  k.add(new THREE.CylinderGeometry(r, r, hgt, 8), compose(x, y + hgt / 2, z), (_x, yy, _z, o) => o.set(Math.abs(yy - y - hgt / 2) > hgt * 0.32 ? '#3d3a36' : '#8a5f38'));
+  const staves = new THREE.CylinderGeometry(r, r, hgt, 10, 3);
+  const p = staves.getAttribute('position');
+  const half = hgt * 0.5 || 1;
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getY(i) / half;
+    const belly = 1 + 0.1 * (1 - u * u);
+    p.setXYZ(i, p.getX(i) * belly, p.getY(i), p.getZ(i) * belly);
+  }
+  staves.computeVertexNormals();
+  k.surface(SURFACE.timber, () => k.add(staves, compose(x, y + half, z), '#8a5f38'));
+  k.surface(SURFACE.metal, () => {
+    for (const s of [-1, 1]) {
+      const hr = r * 1.07;
+      k.add(new THREE.CylinderGeometry(hr, hr, hgt * 0.13, 10, 1, true), compose(x, y + half + s * hgt * 0.3, z), '#3d3a36');
+    }
+  });
 }

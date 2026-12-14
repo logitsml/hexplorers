@@ -102,12 +102,12 @@ function lining(r: number, h: number, seg: number) {
 function kerb(b: MeshBuilder, x: number, z: number, r0: number, r1: number, h: number, stone: THREE.Color) {
   b.surfaceId = SURFACE.stone;
   add(b, new THREE.CylinderGeometry(r1, r1 * 1.04, h + 0.01, 16, 1, true), compose(x, (h - 0.01) / 2, z), stone);
-  b.surfaceId = SURFACE.plain;
   add(b, new THREE.RingGeometry(r0, r1, 16).rotateX(-Math.PI / 2), compose(x, h, z), stone.clone().multiplyScalar(0.92));
   add(b, lining(r0, h + 0.03, 16), compose(x, h - (h + 0.03) / 2, z), stone.clone().multiplyScalar(0.55));
+  b.surfaceId = SURFACE.plain;
 }
 
-/** Barrels of oak, iron-hooped, standing on end and one on its side; the first with a funnel in its bung. */
+/** Barrels of oak, iron-hooped, standing on end and one on its side; the first with a metal funnel in its bung. */
 function barrels(b: MeshBuilder, rnd: Rand, x: number, z: number, n: number, funnel = false) {
   const oak = [S('#8a6440'), S('#7a5636'), S('#956c45')];
   const hoop = S('#33302c'), oily = S('#2a211b');
@@ -124,14 +124,19 @@ function barrels(b: MeshBuilder, rnd: Rand, x: number, z: number, n: number, fun
       p.setXYZ(j, p.getX(j) * k, p.getY(j), p.getZ(j) * k);
     }
     staves.computeVertexNormals();
+    b.surfaceId = SURFACE.timber;
     add(b, staves, m, wood);
+    b.surfaceId = SURFACE.metal;
     for (const y of [-0.0075, -0.003, 0.003, 0.0075]) cyl(b, 0.0081 + (Math.abs(y) < 0.004 ? 0.0006 : 0), 0.0081 + (Math.abs(y) < 0.004 ? 0.0006 : 0), 0.0012, 10, m.clone().multiply(new THREE.Matrix4().makeTranslation(0, y, 0)), hoop);
+    b.surfaceId = i === 0 ? SURFACE.gloss : SURFACE.timber;
     cyl(b, 0.0068, 0.0068, 0.0012, 10, m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.0105, 0)), i === 0 ? oily : wood.clone().multiplyScalar(0.8));
     if (funnel && i === 0 && !lying) {
-      add(b, new THREE.ConeGeometry(0.0055, 0.008, 10, 1, true).rotateX(Math.PI), compose(px, 0.0255, pz), S('#6a6258'));
-      cyl(b, 0.0011, 0.0011, 0.006, 6, compose(px, 0.0195, pz), S('#6a6258'));
+      b.surfaceId = SURFACE.metal;
+      add(b, new THREE.ConeGeometry(0.0055, 0.008, 10, 1, true).rotateX(Math.PI), compose(px, 0.0255, pz), S('#787066'));
+      cyl(b, 0.0011, 0.0011, 0.006, 6, compose(px, 0.0195, pz), S('#787066'));
     }
   }
+  b.surfaceId = SURFACE.plain;
 }
 
 /** The well-sweep's fixed parts: its upright and props, the stone-lined pit, boards to stand on, barrels, a ladle on a peg, a tool shed and a length of rail. */
@@ -140,29 +145,41 @@ function makeSweepBase(seed: number): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const timber = S('#6b5036'), weathered = S('#7d6248'), stone = S('#9a8f80');
   // The upright: a stout post (on into the ground), forked at its top round the pole's pin, propped.
+  b.surfaceId = SURFACE.timber;
   box(b, 0.009, PIVOT.y + 0.02, 0.009, compose(PIVOT.x, (PIVOT.y - 0.02) / 2, 0), timber);
   for (const s of [-1, 1]) box(b, 0.008, 0.014, 0.0028, compose(PIVOT.x, PIVOT.y + 0.002, s * 0.0052), timber);
+  b.surfaceId = SURFACE.metal;
   cyl(b, 0.0016, 0.0016, 0.014, 6, compose(PIVOT.x, PIVOT.y, 0, Math.PI / 2, 0, 0), S('#3a3632'));
+  b.surfaceId = SURFACE.timber;
   strut(b, new THREE.Vector3(PIVOT.x - 0.026, -0.002, 0), new THREE.Vector3(PIVOT.x, 0.042, 0), 0.0045, weathered);
   for (const s of [-1, 1]) strut(b, new THREE.Vector3(PIVOT.x + 0.006, -0.002, s * 0.022), new THREE.Vector3(PIVOT.x, 0.036, s * 0.003), 0.0042, weathered);
   // A ladle hung on a peg on the upright.
   cyl(b, 0.0009, 0.0009, 0.006, 5, compose(PIVOT.x, 0.046, 0.007, Math.PI / 2, 0, 0), timber);
   box(b, 0.0016, 0.026, 0.0012, compose(PIVOT.x, 0.034, 0.0098), S('#5a4632'));
-  add(b, new THREE.SphereGeometry(0.0034, 8, 4, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), compose(PIVOT.x, 0.0215, 0.0098), S('#4a4440'));
+  b.surfaceId = SURFACE.metal;
+  add(b, new THREE.SphereGeometry(0.0034, 8, 4, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), compose(PIVOT.x, 0.0215, 0.0098), S('#544e48'));
   // The pit, lined with stone, and boards laid by it to stand on.
   const { x: px, z: pz } = SWEEP.pit;
   kerb(b, px, pz, 0.0145, 0.019, 0.008, stone);
+  b.surfaceId = SURFACE.timber;
   for (const [dx, dz, a] of [[-0.03, 0.006, 0.1], [-0.026, -0.008, -0.08], [0.004, 0.029, 1.5]] as const) box(b, 0.034, 0.003, 0.0085, compose(px + dx, 0.0015, pz + dz, 0, a, 0), weathered.clone().lerp(S('#2e2620'), rnd.range(0.2, 0.5)));
   barrels(b, rnd, 0.016, 0.03, 4, true);
-  // A tool shed of planks under a pent roof, its door ajar, a pot of grease and a coil of rope by it.
+  // A tool shed of planks under a shingled pent roof, its door ajar, a clay pot of grease and a coil of rope by it.
+  b.surfaceId = SURFACE.timber;
   box(b, 0.026, 0.02, 0.018, compose(-0.062, 0.01, -0.038), weathered);
+  b.surfaceId = SURFACE.roof;
   box(b, 0.031, 0.0025, 0.024, compose(-0.062, 0.0215, -0.0375, 0.18, 0, 0), S('#4f4740'));
+  b.surfaceId = SURFACE.timber;
   box(b, 0.009, 0.016, 0.0015, compose(-0.058, 0.008, -0.0285, 0, -0.5, 0), S('#3a2a1e'));
-  cyl(b, 0.0034, 0.0034, 0.007, 8, compose(-0.045, 0.0035, -0.03), S('#5a3a28'));
+  b.surfaceId = SURFACE.brick;
+  cyl(b, 0.0034, 0.0034, 0.007, 8, compose(-0.045, 0.0035, -0.03), S('#6b422e'));
+  b.surfaceId = SURFACE.canvas;
   add(b, new THREE.TorusGeometry(0.0038, 0.0013, 4, 10).rotateX(Math.PI / 2), compose(-0.075, 0.0015, -0.024), S('#a8936a'));
   // A length of post-and-rail along the yard's back.
+  b.surfaceId = SURFACE.timber;
   for (let i = 0; i < 4; i++) box(b, 0.0032, 0.022, 0.0032, compose(-0.02 + i * 0.022, 0.011, -0.058), timber);
   for (const y of [0.009, 0.018]) box(b, 0.068, 0.0022, 0.0018, compose(0.013, y, -0.058), timber);
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
@@ -179,33 +196,46 @@ function makeSweepPole(): THREE.BufferGeometry {
     p.setXYZ(i, p.getX(i), p.getY(i) * (1.2 - 0.5 * t), p.getZ(i) * (1.2 - 0.5 * t));
   }
   g.computeVertexNormals();
+  b.surfaceId = SURFACE.timber;
   add(b, g, compose((LONG - SHORT) / 2, 0, 0), pole);
-  // The rope's hitch at the long end; the stone under the short end, lashed with rope.
-  add(b, new THREE.TorusGeometry(0.0022, 0.0008, 4, 8), compose(LONG, -0.0015, 0), S('#3a2618'));
+  // The iron hitch at the long end; the stone under the short end, lashed with rope.
+  b.surfaceId = SURFACE.metal;
+  add(b, new THREE.TorusGeometry(0.0022, 0.0008, 4, 8), compose(LONG, -0.0015, 0), S('#3a3632'));
+  b.surfaceId = SURFACE.stone;
   const rock = new THREE.IcosahedronGeometry(0.0095, 1);
   rock.scale(1.15, 0.85, 1);
   add(b, rock, compose(-SHORT, -0.0085, 0, 0.3, 0.5, 0.2), S('#8a8478'));
+  b.surfaceId = SURFACE.canvas;
   for (const a of [-0.5, 0.6]) add(b, new THREE.TorusGeometry(0.0085, 0.0009, 4, 12), compose(-SHORT + a * 0.004, -0.0075, 0, 0, Math.PI / 2 + a, 0), rope);
   strut(b, new THREE.Vector3(-SHORT, 0, 0), new THREE.Vector3(-SHORT, -0.004, 0), 0.0012, rope);
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
 /** A rope hanging from its top (the origin) with a leather bucket on it: `ROPE` long, the bucket below. */
 function makeBucket(rope: number): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const leather = S('#5a3a24'), strap = S('#3a2618');
+  const leather = S('#5a3a24'), strap = S('#3a3632');
+  b.surfaceId = SURFACE.canvas;
   if (rope > 0) cyl(b, 0.0007, 0.0007, rope, 4, compose(0, -rope / 2, 0), S('#a8936a'));
+  b.surfaceId = SURFACE.metal;
   add(b, new THREE.TorusGeometry(0.0045, 0.0007, 3, 8, Math.PI), compose(0, -rope - 0.0035, 0), strap);
+  b.surfaceId = SURFACE.velvet;
   cyl(b, 0.0062, 0.0048, 0.011, 10, compose(0, -rope - 0.0115, 0), leather);
+  b.surfaceId = SURFACE.gloss;
   add(b, new THREE.CircleGeometry(0.0058, 10).rotateX(-Math.PI / 2), compose(0, -rope - 0.0061, 0), S('#141010'));
+  b.surfaceId = SURFACE.metal;
   add(b, new THREE.TorusGeometry(0.0062, 0.0008, 3, 10).rotateX(Math.PI / 2), compose(0, -rope - 0.0062, 0), strap);
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
 /** A unit rope along +y (a gin bucket's, stretched to length each frame). */
 function makeRope(): THREE.BufferGeometry {
   const b = new MeshBuilder();
+  b.surfaceId = SURFACE.canvas;
   cyl(b, 0.0008, 0.0008, 1, 4, compose(0, 0.5, 0), S('#a8936a'));
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
@@ -218,62 +248,77 @@ function makeRope(): THREE.BufferGeometry {
 function makeGinBase(seed: number): THREE.BufferGeometry {
   const rnd = new Rand(seed);
   const b = new MeshBuilder();
-  const timber = S('#6b5036'), dark = S('#4e3a28'), stone = S('#9a8f80'), iron = S('#2e2a27');
+  const timber = S('#6b5036'), dark = S('#4e3a28'), stone = S('#9a8f80'), iron = S('#36322e');
   const { x: sx, z: sz } = GIN.shaft;
   kerb(b, sx, sz, 0.019, 0.025, 0.012, stone);
   add(b, new THREE.CircleGeometry(0.019, 16).rotateX(-Math.PI / 2), compose(sx, -0.02, sz), S('#0c0a09'));
   // The headframe: an A-frame either side of the shaft, braced, the axle across their heads.
+  b.surfaceId = SURFACE.timber;
   for (const s of [-1, 1]) {
     const top = new THREE.Vector3(sx, WHEEL_Y + 0.004, s * 0.022);
     for (const d of [-1, 1]) strut(b, new THREE.Vector3(sx + d * 0.032, -0.008, s * 0.027), top, 0.0045, timber);
     strut(b, new THREE.Vector3(sx - 0.02, 0.046, s * 0.0245), new THREE.Vector3(sx + 0.02, 0.046, s * 0.0245), 0.0035, dark);
     box(b, 0.008, 0.006, 0.006, compose(sx, WHEEL_Y, s * 0.022), dark);
   }
+  b.surfaceId = SURFACE.metal;
   cyl(b, 0.0018, 0.0018, 0.05, 6, compose(sx, WHEEL_Y, 0, Math.PI / 2, 0, 0), iron);
   // The rope from the capstan's drum up over the wheel.
+  b.surfaceId = SURFACE.canvas;
   strut(b, new THREE.Vector3(GIN.capstan.x - 0.011, 0.04, 0), new THREE.Vector3(sx + 0.004, WHEEL_Y + WHEEL_R, 0), 0.0014, S('#a8936a'));
   // The capstan's footing: a worn stone in the middle of the donkey's circle.
+  b.surfaceId = SURFACE.stone;
   cyl(b, 0.009, 0.011, 0.006, 10, compose(GIN.capstan.x, 0.001, GIN.capstan.z), stone);
   // The trough the buckets are tipped into (its oil is the slicks': see SlickBuilder.rect).
+  b.surfaceId = SURFACE.timber;
   const tz = sz - 0.034;
   for (const s of [-1, 1]) box(b, 0.042, 0.009, 0.0025, compose(sx, 0.0045, tz + s * 0.0055), dark);
   for (const s of [-1, 1]) box(b, 0.0025, 0.009, 0.0135, compose(sx + s * 0.0205, 0.0045, tz), dark);
-  // The pitch cauldron: a hearth of stones, logs under a black pot on three legs, a paddle in it.
+  // The pitch cauldron: a hearth of stones, logs under a cast-iron pot on three legs, a paddle in it.
   const { x: hx, z: hz } = HEARTH;
+  b.surfaceId = SURFACE.stone;
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     add(b, new THREE.IcosahedronGeometry(0.0042, 0), compose(hx + Math.cos(a) * 0.015, 0.002, hz + Math.sin(a) * 0.015, a, a * 2, 0), stone.clone().multiplyScalar(0.8 + rnd.range(0, 0.25)));
   }
+  b.surfaceId = SURFACE.timber;
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + 0.4;
     cyl(b, 0.0018, 0.0018, 0.018, 5, compose(hx + Math.cos(a) * 0.005, 0.003, hz + Math.sin(a) * 0.005, Math.PI / 2, -a, 0.15), S('#3a2a1e'));
   }
+  b.surfaceId = SURFACE.metal;
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2;
     strut(b, new THREE.Vector3(hx + Math.cos(a) * 0.014, 0, hz + Math.sin(a) * 0.014), new THREE.Vector3(hx + Math.cos(a) * 0.009, 0.024, hz + Math.sin(a) * 0.009), 0.0016, iron);
   }
   add(b, new THREE.SphereGeometry(0.0125, 14, 8, 0, Math.PI * 2, Math.PI * 0.42, Math.PI * 0.58), compose(hx, 0.03, hz), iron);
   add(b, new THREE.TorusGeometry(0.0122, 0.0013, 4, 14).rotateX(Math.PI / 2), compose(hx, 0.0312, hz), iron);
+  b.surfaceId = SURFACE.gloss;
   add(b, new THREE.CircleGeometry(0.0118, 14).rotateX(-Math.PI / 2), compose(hx, 0.029, hz), S('#120e0b'));
+  b.surfaceId = SURFACE.timber;
   strut(b, new THREE.Vector3(hx - 0.004, 0.026, hz), new THREE.Vector3(hx + 0.012, 0.05, hz - 0.006), 0.0018, S('#5a4632'));
   // Firewood stacked by it, barrels of oil and of pitch, and the lanterns' frames: one hung from
   // the headframe on a bracket, one on a post by the barrels.
   for (let i = 0; i < 6; i++) cyl(b, 0.0034, 0.0034, 0.024, 6, compose(0.034 + (i % 3) * 0.0068 - (i >= 3 ? 0.0034 : 0), 0.0034 + (i >= 3 ? 0.0058 : 0), 0.076, Math.PI / 2, 0.3, 0), S(i % 2 ? '#7a5434' : '#8d6640'));
   barrels(b, rnd, -0.068, 0.044, 4);
+  b.surfaceId = SURFACE.timber;
   strut(b, new THREE.Vector3(sx, WHEEL_Y - 0.008, 0.024), new THREE.Vector3(LANTERNS[0].x, WHEEL_Y - 0.008, LANTERNS[0].z), 0.0016, dark);
   box(b, 0.0034, 0.062, 0.0034, compose(LANTERNS[1].x, 0.029, LANTERNS[1].z + 0.009), timber);
   strut(b, new THREE.Vector3(LANTERNS[1].x, 0.058, LANTERNS[1].z + 0.009), new THREE.Vector3(LANTERNS[1].x, 0.058, LANTERNS[1].z), 0.0016, dark);
   for (const at of LANTERNS) lanternFrame(b, at);
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
-/** The headframe's wheel, about its axle (in xy, turning about z): a rim with a groove, spokes and a hub. */
+/** The headframe's wheel, about its axle (in xy, turning about z): a timber rim with iron band, spokes and a hub. */
 function makeWheel(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const wood = S('#6b5036');
+  b.surfaceId = SURFACE.timber;
   add(b, new THREE.TorusGeometry(WHEEL_R, 0.0022, 5, 18), compose(0, 0, 0), wood);
   for (let i = 0; i < 4; i++) box(b, WHEEL_R * 2, 0.0018, 0.0018, compose(0, 0, 0, 0, 0, (i * Math.PI) / 4), wood);
+  b.surfaceId = SURFACE.metal;
   cyl(b, 0.003, 0.003, 0.006, 8, compose(0, 0, 0, Math.PI / 2, 0, 0), S('#3a3632'));
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
@@ -281,13 +326,17 @@ function makeWheel(): THREE.BufferGeometry {
 function makeCapstan(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const timber = S('#6b5036'), rope = S('#a8936a');
+  b.surfaceId = SURFACE.timber;
   cyl(b, 0.0042, 0.0046, 0.066, 8, compose(0, 0.033, 0), timber);
+  b.surfaceId = SURFACE.canvas;
   cyl(b, 0.011, 0.011, 0.016, 12, compose(0, 0.04, 0), rope);
+  b.surfaceId = SURFACE.timber;
   for (const y of [0.031, 0.049]) cyl(b, 0.014, 0.014, 0.002, 12, compose(0, y, 0), timber);
   add(b, new THREE.ConeGeometry(0.0062, 0.007, 8), compose(0, 0.0695, 0), timber);
   // (Out to the donkey's collar, as high as the donkey stands: see DONKEY.)
   strut(b, new THREE.Vector3(0, 0.06, 0), new THREE.Vector3(GIN.track - 0.004 * DONKEY, 0.031 * DONKEY, 0), 0.0042, timber);
   strut(b, new THREE.Vector3(0.012, 0.055, 0), new THREE.Vector3(0.012, 0.042, 0), 0.002, timber);
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
@@ -298,38 +347,82 @@ function makeCapstan(): THREE.BufferGeometry {
  */
 const DONKEY = 0.78;
 
-/** A donkey facing +x, hooves about the origin: a stocky grey-brown body, pale muzzle and belly, long ears, a leather collar. */
+/** A cute stocky donkey facing +x, hooves about the origin: velvety dove-grey coat, cream belly and muzzle, long rosy-cupped ears, glossy catchlight eyes, tufted mane and brass collar bell. */
 function makeDonkey(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const coat = S('#8a7c6a'), pale = S('#d8cfc0'), dark = S('#3a332c'), leather = S('#5a3a24');
-  const body = smoothSphere(0.0105, 1);
-  body.scale(1.75, 1.0, 0.85);
+  const coat = S('#968876'), pale = S('#e2d9ca'), earPink = S('#cba69e'), dark = S('#3a332c');
+  const leather = S('#5a3a24'), eye = S('#241c18'), catchlight = S('#f6f2e8'), brass = S('#d8b04c');
+  // Plump velvety body with cream underbelly and subtle chest fullness.
+  b.surfaceId = SURFACE.velvet;
+  const body = smoothSphere(0.0108, 2);
+  body.scale(1.72, 1.04, 0.88);
   b.addGeometry(body, compose(0, 0.026, 0), (_x, y, _z, o) => void o.copy(y < 0.0205 ? pale : coat));
   body.dispose();
-  strut(b, new THREE.Vector3(0.013, 0.029, 0), new THREE.Vector3(0.021, 0.04, 0), 0.0075, coat);
-  box(b, 0.011, 0.002, 0.0018, compose(0.0175, 0.0398, 0, 0, 0, 0.95), dark);
-  const head = smoothSphere(0.0055, 1);
-  head.scale(1.6, 1, 0.9);
-  add(b, head, compose(0.026, 0.0395, 0, 0, 0, -0.6), coat);
-  add(b, smoothSphere(0.0036, 1), compose(0.0315, 0.0352, 0), pale);
-  for (const s of [-1, 1]) add(b, new THREE.ConeGeometry(0.0016, 0.011, 5), compose(0.0225, 0.048, s * 0.0028, s * -0.25, 0, 0.35), coat);
-  for (const [dx, dz] of [[0.011, 0.0045], [0.011, -0.0045], [-0.011, 0.0045], [-0.011, -0.0045]]) {
-    cyl(b, 0.0024, 0.002, 0.017, 6, compose(dx, 0.0085, dz), coat);
-    cyl(b, 0.0021, 0.0023, 0.002, 6, compose(dx, 0.001, dz), dark);
+  // Smooth tapered neck (replacing the old square box strut).
+  cyl(b, 0.0044, 0.0066, 0.0155, 10, compose(0.0168, 0.034, 0, 0, 0, -0.62), coat);
+  // Shaggy upright mane tufts along the neck crest.
+  b.surfaceId = SURFACE.wool;
+  for (let i = 0; i < 4; i++) {
+    const t = i / 3;
+    const tuft = smoothSphere(0.0024 - t * 0.0003, 0);
+    tuft.scale(1.2, 1.35, 0.65);
+    add(b, tuft, compose(0.0125 + t * 0.0085, 0.0355 + t * 0.0085, 0, 0, 0, -0.5), dark);
   }
-  strut(b, new THREE.Vector3(-0.0175, 0.03, 0), new THREE.Vector3(-0.021, 0.017, 0), 0.0012, coat);
-  add(b, smoothSphere(0.0022, 0), compose(-0.0212, 0.0158, 0), dark);
-  add(b, new THREE.TorusGeometry(0.0055, 0.0016, 4, 12).rotateY(Math.PI / 2), compose(0.0155, 0.032, 0, 0, 0, -0.75), leather);
+  // Chubby head with velvety pale muzzle, twin nostrils, glossy catchlight eyes and long cupped ears.
+  b.surfaceId = SURFACE.velvet;
+  const head = smoothSphere(0.0058, 2);
+  head.scale(1.55, 1.02, 0.94);
+  add(b, head, compose(0.0258, 0.0398, 0, 0, 0, -0.58), coat);
+  const muzzle = smoothSphere(0.0039, 1);
+  muzzle.scale(1.12, 0.95, 1.0);
+  add(b, muzzle, compose(0.0316, 0.0352, 0), pale);
+  for (const s of [-1, 1]) {
+    add(b, smoothSphere(0.00075, 0), compose(0.035, 0.0356, s * 0.0014), dark);
+    // Long iconic donkey ears angled cutely outward, with soft rosy inner cups.
+    const ear = new THREE.ConeGeometry(0.0022, 0.013, 6);
+    ear.scale(0.62, 1, 1.05);
+    add(b, ear, compose(0.0222, 0.0492, s * 0.0034, s * -0.34, 0, 0.28), coat);
+    const inner = new THREE.ConeGeometry(0.0013, 0.0095, 5);
+    inner.scale(0.45, 1, 0.88);
+    add(b, inner, compose(0.023, 0.0486, s * 0.0035, s * -0.34, 0, 0.28), earPink);
+  }
+  b.surfaceId = SURFACE.gloss;
+  for (const s of [-1, 1]) {
+    add(b, smoothSphere(0.00145, 1), compose(0.0276, 0.0414, s * 0.0046), eye);
+    add(b, smoothSphere(0.00052, 0), compose(0.0285, 0.0421, s * 0.0052), catchlight);
+  }
+  // Sturdy little legs with glossy cloven hooves.
+  for (const [dx, dz] of [[0.011, 0.0046], [0.011, -0.0046], [-0.011, 0.0046], [-0.011, -0.0046]]) {
+    b.surfaceId = SURFACE.velvet;
+    cyl(b, 0.0025, 0.0021, 0.017, 7, compose(dx, 0.0085, dz), coat);
+    b.surfaceId = SURFACE.gloss;
+    cyl(b, 0.0021, 0.0024, 0.0022, 7, compose(dx, 0.0011, dz), dark);
+  }
+  // Tapered tail with a fluffy dark tassel.
+  b.surfaceId = SURFACE.velvet;
+  cyl(b, 0.0009, 0.0007, 0.0135, 5, compose(-0.0195, 0.0232, 0, 0, 0, -0.26), coat);
+  b.surfaceId = SURFACE.wool;
+  const tassel = smoothSphere(0.0024, 1);
+  tassel.scale(0.85, 1.25, 0.85);
+  add(b, tassel, compose(-0.0214, 0.0156, 0), dark);
+  // Leather harness collar with a brushed-brass bell hanging beneath the throat.
+  b.surfaceId = SURFACE.velvet;
+  add(b, new THREE.TorusGeometry(0.0058, 0.0016, 5, 14).rotateY(Math.PI / 2), compose(0.0155, 0.032, 0, 0, 0, -0.75), leather);
+  b.surfaceId = SURFACE.metal;
+  add(b, new THREE.CylinderGeometry(0.001, 0.0018, 0.0026, 8), compose(0.0202, 0.0268, 0), brass);
+  b.surfaceId = SURFACE.plain;
   return b.build(false);
 }
 
 /** A hurricane lantern's frame round (x, y, z): a cap, a base, guard wires and a bail. */
 function lanternFrame(b: MeshBuilder, at: THREE.Vector3) {
-  const metal = S('#2c2824');
+  const metal = S('#34302c');
+  b.surfaceId = SURFACE.metal;
   add(b, new THREE.ConeGeometry(0.0055, 0.0045, 8), compose(at.x, at.y + 0.0068, at.z), metal);
   cyl(b, 0.005, 0.0052, 0.0018, 8, compose(at.x, at.y - 0.0055, at.z), metal);
   for (const a of [0.6, 2.7, 4.8]) box(b, 0.0007, 0.0105, 0.0007, compose(at.x + Math.cos(a) * 0.0045, at.y, at.z + Math.sin(a) * 0.0045), metal);
   add(b, new THREE.TorusGeometry(0.0024, 0.0005, 3, 8, Math.PI), compose(at.x, at.y + 0.0088, at.z), metal);
+  b.surfaceId = SURFACE.plain;
 }
 
 const LANTERN = lampColor(1.5, 0.8, 0.35);

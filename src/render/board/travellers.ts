@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu';
 import type { Board, PlayerColor, PlayerId } from '../../engine';
 import { MeshBuilder, compose, smoothSphere } from './geom';
 import { PLAYER_PALETTE, ROAD_LENGTH } from './pieces';
+import { SURFACE } from './surfaces';
 import { BRIDGE, deckY, edgeFrame, roadFrame } from './layout';
 import type { LampLights } from '../fx/lampLights';
 import { WINDOW_LIGHT, lampColor } from '../fx/lamps';
@@ -25,16 +26,20 @@ const STRAW = '#d9b66a';
 const BOOT = '#3a2a1e';
 const TROUSERS = '#5a4636';
 
-/** The shared piece material reads per-vertex window-glow and sway attributes. */
+/** The shared piece material reads per-vertex window-glow, sway and surface attributes. */
 function finish(g: THREE.BufferGeometry, glow = 0) {
   const n = g.getAttribute('position').count;
   g.setAttribute('glow', new THREE.Float32BufferAttribute(new Float32Array(n).fill(glow), 1));
   g.setAttribute('sway', new THREE.Float32BufferAttribute(new Float32Array(n), 1));
+  if (!g.getAttribute('surface')) g.setAttribute('surface', new THREE.Float32BufferAttribute(new Float32Array(n), 1));
   return g;
 }
 
-function add(b: MeshBuilder, g: THREE.BufferGeometry, m: THREE.Matrix4, c: string | THREE.Color) {
+function add(b: MeshBuilder, g: THREE.BufferGeometry, m: THREE.Matrix4, c: string | THREE.Color, surf: number = SURFACE.plain) {
+  const was = b.surfaceId;
+  b.surfaceId = surf;
   b.addGeometry(g, m, typeof c === 'string' ? C(c) : c);
+  b.surfaceId = was;
   g.dispose();
 }
 
@@ -57,50 +62,53 @@ interface Look {
 function makeTorso(look: Look, seated = false): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const y0 = seated ? 0.004 : HIP;
-  // Tunic flaring to a short skirt, a belt and a collar in the trim colour.
-  add(b, new THREE.CylinderGeometry(0.0044, 0.0064, 0.0165, 10), compose(0, y0 + 0.0065, 0), look.tunic);
-  add(b, new THREE.CylinderGeometry(0.0055, 0.0057, 0.0018, 10), compose(0, y0 + 0.003, 0), '#4a3424');
-  add(b, new THREE.CylinderGeometry(0.0034, 0.0044, 0.0016, 10), compose(0, y0 + 0.0145, 0), look.trim);
+  // Tunic flaring to a short skirt, a leather belt with brass buckle, and a collar in the trim colour.
+  add(b, new THREE.CylinderGeometry(0.0044, 0.0064, 0.0165, 10), compose(0, y0 + 0.0065, 0), look.tunic, SURFACE.canvas);
+  add(b, new THREE.CylinderGeometry(0.0055, 0.0057, 0.0018, 10), compose(0, y0 + 0.003, 0), '#4a3424', SURFACE.velvet);
+  add(b, new THREE.BoxGeometry(0.0012, 0.0022, 0.0022), compose(0.0055, y0 + 0.003, 0), '#d8b252', SURFACE.metal);
+  add(b, new THREE.CylinderGeometry(0.0034, 0.0044, 0.0016, 10), compose(0, y0 + 0.0145, 0), look.trim, SURFACE.canvas);
   const hy = y0 + 0.0195;
   add(b, smoothSphere(0.0041, 2), compose(0.0003, hy, 0), look.skin);
   add(b, smoothSphere(0.0011, 1), compose(0.0042, hy - 0.0003, 0), look.skin);
+  // Expressive glossy bead eyes flanking the nose.
+  for (const s of [-1, 1]) add(b, smoothSphere(0.00062, 0), compose(0.0038, hy + 0.0005, s * 0.0016), '#241c18', SURFACE.gloss);
   if (look.hat === 'straw') {
-    add(b, new THREE.CylinderGeometry(0.0082, 0.0082, 0.0006, 16), compose(0, hy + 0.0028, 0), STRAW);
-    add(b, new THREE.CylinderGeometry(0.0031, 0.0038, 0.0034, 12), compose(0, hy + 0.0045, 0), STRAW);
-    add(b, new THREE.CylinderGeometry(0.0039, 0.0039, 0.0009, 12), compose(0, hy + 0.0034, 0), look.trim);
+    add(b, new THREE.CylinderGeometry(0.0082, 0.0082, 0.0006, 16), compose(0, hy + 0.0028, 0), STRAW, SURFACE.canvas);
+    add(b, new THREE.CylinderGeometry(0.0031, 0.0038, 0.0034, 12), compose(0, hy + 0.0045, 0), STRAW, SURFACE.canvas);
+    add(b, new THREE.CylinderGeometry(0.0039, 0.0039, 0.0009, 12), compose(0, hy + 0.0034, 0), look.trim, SURFACE.canvas);
   } else if (look.hat === 'hood') {
     const hood = smoothSphere(0.0049, 2);
     hood.scale(1, 1.05, 1);
-    add(b, hood, compose(-0.0009, hy + 0.0006, 0), C(look.tunic).multiplyScalar(0.75));
+    add(b, hood, compose(-0.0009, hy + 0.0006, 0), C(look.tunic).multiplyScalar(0.75), SURFACE.wool);
     const cape = new THREE.CylinderGeometry(0.0046, 0.0074, 0.012, 10, 1, true, Math.PI * 0.55, Math.PI * 0.9);
-    add(b, cape, compose(0, y0 + 0.0095, 0, 0, Math.PI, 0), C(look.tunic).multiplyScalar(0.75));
+    add(b, cape, compose(0, y0 + 0.0095, 0, 0, Math.PI, 0), C(look.tunic).multiplyScalar(0.75), SURFACE.wool);
   } else if (look.hat === 'cap') {
     const cap = smoothSphere(0.0044, 2);
     cap.scale(1.15, 0.55, 1.1);
-    add(b, cap, compose(-0.0004, hy + 0.0025, 0), look.trim);
+    add(b, cap, compose(-0.0004, hy + 0.0025, 0), look.trim, SURFACE.velvet);
   } else {
     const hair = smoothSphere(0.0043, 2);
     hair.scale(1, 0.75, 1);
-    add(b, hair, compose(-0.0007, hy + 0.0016, 0), look.hair);
+    add(b, hair, compose(-0.0007, hy + 0.0016, 0), look.hair, SURFACE.velvet);
   }
   if (look.pack && !seated) {
     const pack = new THREE.BoxGeometry(0.0045, 0.0085, 0.0075);
-    add(b, pack, compose(-0.0062, y0 + 0.009, 0), '#7d5f40');
+    add(b, pack, compose(-0.0062, y0 + 0.009, 0), '#7d5f40', SURFACE.canvas);
     const roll = new THREE.CylinderGeometry(0.0018, 0.0018, 0.0082, 8);
-    add(b, roll, compose(-0.0062, y0 + 0.0142, 0, Math.PI / 2, 0, 0), '#b8a27a');
+    add(b, roll, compose(-0.0062, y0 + 0.0142, 0, Math.PI / 2, 0, 0), '#b8a27a', SURFACE.wool);
   }
   if (seated) {
     // Thighs forward along the bench, shins hanging down.
     for (const s of [-1, 1]) {
-      add(b, new THREE.CylinderGeometry(0.0021, 0.0021, 0.009, 6), compose(0.004, y0 + 0.0014, s * 0.0025, 0, 0, Math.PI / 2), TROUSERS);
-      add(b, new THREE.CylinderGeometry(0.0019, 0.0017, 0.009, 6), compose(0.0085, y0 - 0.0031, s * 0.0025), TROUSERS);
-      add(b, new THREE.BoxGeometry(0.004, 0.0015, 0.0026), compose(0.0095, y0 - 0.0081, s * 0.0025), BOOT);
+      add(b, new THREE.CylinderGeometry(0.0021, 0.0021, 0.009, 6), compose(0.004, y0 + 0.0014, s * 0.0025, 0, 0, Math.PI / 2), TROUSERS, SURFACE.canvas);
+      add(b, new THREE.CylinderGeometry(0.0019, 0.0017, 0.009, 6), compose(0.0085, y0 - 0.0031, s * 0.0025), TROUSERS, SURFACE.canvas);
+      add(b, new THREE.BoxGeometry(0.004, 0.0015, 0.0026), compose(0.0095, y0 - 0.0081, s * 0.0025), BOOT, SURFACE.velvet);
     }
     // Arms reaching forward to the reins.
     for (const s of [-1, 1]) {
-      add(b, smoothSphere(0.0023, 1), compose(0, y0 + 0.0122, s * 0.0049), look.tunic);
+      add(b, smoothSphere(0.0023, 1), compose(0, y0 + 0.0122, s * 0.0049), look.tunic, SURFACE.canvas);
       // Shoulder (0, y0 + 0.0122) down and forward to the hand (0.0085, y0 + 0.0065).
-      add(b, new THREE.CylinderGeometry(0.0017, 0.0014, 0.0106, 6), compose(0.00425, y0 + 0.00935, s * 0.0049, 0, 0, -(Math.PI / 2 + 0.59)), look.tunic);
+      add(b, new THREE.CylinderGeometry(0.0017, 0.0014, 0.0106, 6), compose(0.00425, y0 + 0.00935, s * 0.0049, 0, 0, -(Math.PI / 2 + 0.59)), look.tunic, SURFACE.canvas);
       add(b, smoothSphere(0.0017, 1), compose(0.0087, y0 + 0.0064, s * 0.0049), look.skin);
     }
   }
@@ -109,18 +117,18 @@ function makeTorso(look: Look, seated = false): THREE.BufferGeometry {
 
 function makeLeg(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  add(b, new THREE.CylinderGeometry(0.0021, 0.0018, 0.0145, 7), compose(0, -0.0072, 0), TROUSERS);
-  add(b, new THREE.BoxGeometry(0.0052, 0.0022, 0.0031), compose(0.001, -0.0148, 0), BOOT);
+  add(b, new THREE.CylinderGeometry(0.0021, 0.0018, 0.0145, 7), compose(0, -0.0072, 0), TROUSERS, SURFACE.canvas);
+  add(b, new THREE.BoxGeometry(0.0052, 0.0022, 0.0031), compose(0.001, -0.0148, 0), BOOT, SURFACE.velvet);
   return finish(b.build(false));
 }
 
 function makeArm(look: Look, staff: boolean): THREE.BufferGeometry {
   const b = new MeshBuilder();
   // A rounded shoulder at the pivot, sunk into the torso, so the joint never shows a gap.
-  add(b, smoothSphere(0.0024, 1), compose(0, -0.0004, 0), look.tunic);
-  add(b, new THREE.CylinderGeometry(0.0019, 0.0014, 0.0125, 7), compose(0, -0.0062, 0), look.tunic);
+  add(b, smoothSphere(0.0024, 1), compose(0, -0.0004, 0), look.tunic, SURFACE.canvas);
+  add(b, new THREE.CylinderGeometry(0.0019, 0.0014, 0.0125, 7), compose(0, -0.0062, 0), look.tunic, SURFACE.canvas);
   add(b, smoothSphere(0.0017, 1), compose(0, -0.0133, 0), look.skin);
-  if (staff) add(b, new THREE.CylinderGeometry(0.0006, 0.0006, 0.036, 5), compose(0.001, -0.012, 0.0004, 0, 0, -0.12), '#7c5a3a');
+  if (staff) add(b, new THREE.CylinderGeometry(0.0006, 0.0006, 0.036, 5), compose(0.001, -0.012, 0.0004, 0, 0, -0.12), '#7c5a3a', SURFACE.timber);
   return finish(b.build(false));
 }
 
@@ -152,17 +160,18 @@ function makeHorseBody(coat: string, mane: string, harness: string): THREE.Buffe
   const b = new MeshBuilder();
   const barrel = smoothSphere(0.0105, 2);
   barrel.scale(1.75, 0.95, 0.78);
-  add(b, barrel, compose(0, 0.027, 0), coat);
+  add(b, barrel, compose(0, 0.027, 0), coat, SURFACE.velvet);
   const rump = smoothSphere(0.0085, 2);
-  add(b, rump, compose(-0.012, 0.0285, 0), coat);
+  add(b, rump, compose(-0.012, 0.0285, 0), coat, SURFACE.velvet);
   const chest = smoothSphere(0.0082, 2);
-  add(b, chest, compose(0.0125, 0.0275, 0), coat);
+  add(b, chest, compose(0.0125, 0.0275, 0), coat, SURFACE.velvet);
   // Tail hanging from the rump.
   const tail = new THREE.ConeGeometry(0.0028, 0.016, 7);
-  add(b, tail, compose(-0.0205, 0.0225, 0, 0, 0, -0.35 + Math.PI), mane);
-  // Harness: a collar band and a saddle pad in the player's colour.
-  add(b, new THREE.CylinderGeometry(0.0104, 0.0104, 0.0042, 14), compose(0.002, 0.027, 0, 0, 0, Math.PI / 2, 1, 1, 0.82), harness);
-  add(b, new THREE.CylinderGeometry(0.0088, 0.0088, 0.0022, 14), compose(0.0122, 0.028, 0, 0, 0, Math.PI / 2 - 0.3, 1, 1, 0.92), '#3a2a1e');
+  add(b, tail, compose(-0.0205, 0.0225, 0, 0, 0, -0.35 + Math.PI), mane, SURFACE.wool);
+  // Harness: a saddle pad in the player's colour, leather collar and brass hame rings.
+  add(b, new THREE.CylinderGeometry(0.0104, 0.0104, 0.0042, 14), compose(0.002, 0.027, 0, 0, 0, Math.PI / 2, 1, 1, 0.82), harness, SURFACE.canvas);
+  add(b, new THREE.CylinderGeometry(0.0088, 0.0088, 0.0022, 14), compose(0.0122, 0.028, 0, 0, 0, Math.PI / 2 - 0.3, 1, 1, 0.92), '#3a2a1e', SURFACE.velvet);
+  for (const s of [-1, 1]) add(b, smoothSphere(0.0012, 0), compose(0.0126, 0.0282, s * 0.0084), '#d8b252', SURFACE.metal);
   return finish(b.build(false));
 }
 
@@ -170,25 +179,30 @@ function makeHorseBody(coat: string, mane: string, harness: string): THREE.Buffe
 function makeHorseHead(coat: string, mane: string): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const neck = new THREE.CylinderGeometry(0.0038, 0.0058, 0.017, 9);
-  add(b, neck, compose(0.0045, 0.0062, 0, 0, 0, -0.62), coat);
-  const crest = new THREE.BoxGeometry(0.0016, 0.016, 0.0018);
-  add(b, crest, compose(0.0026, 0.0084, 0, 0, 0, -0.62), mane);
+  add(b, neck, compose(0.0045, 0.0062, 0, 0, 0, -0.62), coat, SURFACE.velvet);
+  const crest = new THREE.BoxGeometry(0.0018, 0.016, 0.002);
+  add(b, crest, compose(0.0026, 0.0084, 0, 0, 0, -0.62), mane, SURFACE.wool);
   const head = smoothSphere(0.0046, 2);
   head.scale(1.75, 0.82, 0.78);
-  add(b, head, compose(0.0128, 0.0118, 0, 0, 0, -0.55), coat);
+  add(b, head, compose(0.0128, 0.0118, 0, 0, 0, -0.55), coat, SURFACE.velvet);
   const muzzle = smoothSphere(0.0032, 1);
-  add(b, muzzle, compose(0.0178, 0.0083, 0), C(coat).multiplyScalar(0.7));
+  add(b, muzzle, compose(0.0178, 0.0083, 0), C(coat).multiplyScalar(0.7), SURFACE.velvet);
+  // Leather cheek-strap bridle & brass bit rings.
+  add(b, new THREE.TorusGeometry(0.0034, 0.00045, 4, 12).rotateY(Math.PI / 2), compose(0.0162, 0.0095, 0, 0, 0, -0.55), '#3a2a1e', SURFACE.velvet);
   for (const s of [-1, 1]) {
-    add(b, new THREE.ConeGeometry(0.0012, 0.004, 5), compose(0.0092, 0.0168, s * 0.0019, s * 0.2, 0, -0.2), coat);
-    add(b, smoothSphere(0.0007, 1), compose(0.0149, 0.0131, s * 0.0034), '#15100c');
+    add(b, new THREE.ConeGeometry(0.0012, 0.0042, 5), compose(0.0092, 0.0168, s * 0.0019, s * 0.2, 0, -0.2), coat, SURFACE.velvet);
+    // Expressive glossy eyes with crisp baked cream catchlights.
+    add(b, smoothSphere(0.00085, 1), compose(0.0148, 0.0131, s * 0.0034), '#241c18', SURFACE.gloss);
+    add(b, smoothSphere(0.00034, 0), compose(0.0153, 0.0135, s * 0.0039), '#f6f2e8', SURFACE.gloss);
+    add(b, smoothSphere(0.00065, 0), compose(0.0168, 0.0086, s * 0.0033), '#d8b252', SURFACE.metal);
   }
   return finish(b.build(false));
 }
 
 function makeHorseLeg(coat: string): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  add(b, new THREE.CylinderGeometry(0.0026, 0.0016, 0.0185, 7), compose(0, -0.0092, 0), coat);
-  add(b, new THREE.CylinderGeometry(0.0019, 0.0022, 0.0028, 7), compose(0, -0.0198, 0), '#2a201a');
+  add(b, new THREE.CylinderGeometry(0.0026, 0.0016, 0.0185, 7), compose(0, -0.0092, 0), coat, SURFACE.velvet);
+  add(b, new THREE.CylinderGeometry(0.0019, 0.0022, 0.0028, 7), compose(0, -0.0198, 0), '#2a201a', SURFACE.gloss);
   return finish(b.build(false));
 }
 
@@ -199,64 +213,65 @@ function makeCart(load: CartLoad, color: string, trim: string): THREE.BufferGeom
   const wood = '#8a6440', dark = '#5e4128';
   const y = WHEEL_R + 0.0015;
   // Bed and side boards.
-  add(b, new THREE.BoxGeometry(0.03, 0.0022, 0.0205), compose(0.002, y, 0), wood);
-  for (const s of [-1, 1]) add(b, new THREE.BoxGeometry(0.03, 0.0045, 0.0012), compose(0.002, y + 0.003, s * 0.0098), C(color).lerp(C(wood), 0.35));
-  add(b, new THREE.BoxGeometry(0.0012, 0.0045, 0.0205), compose(-0.013, y + 0.003, 0), wood);
+  add(b, new THREE.BoxGeometry(0.03, 0.0022, 0.0205), compose(0.002, y, 0), wood, SURFACE.timber);
+  for (const s of [-1, 1]) add(b, new THREE.BoxGeometry(0.03, 0.0045, 0.0012), compose(0.002, y + 0.003, s * 0.0098), C(color).lerp(C(wood), 0.35), SURFACE.timber);
+  add(b, new THREE.BoxGeometry(0.0012, 0.0045, 0.0205), compose(-0.013, y + 0.003, 0), wood, SURFACE.timber);
   // Axle, shafts out to the horse and a driver's bench at the front.
-  add(b, new THREE.CylinderGeometry(0.0008, 0.0008, 0.026, 6), compose(0, WHEEL_R, 0, Math.PI / 2, 0, 0), dark);
-  for (const s of [-1, 1]) add(b, new THREE.BoxGeometry(0.036, 0.0011, 0.0011), compose(0.033, y + 0.006, s * 0.0096, 0, 0, 0.3), dark);
-  add(b, new THREE.BoxGeometry(0.0055, 0.0016, 0.0185), compose(0.0135, y + 0.007, 0), dark);
-  add(b, new THREE.BoxGeometry(0.0012, 0.006, 0.0185), compose(0.0168, y + 0.0035, 0), dark);
+  add(b, new THREE.CylinderGeometry(0.0008, 0.0008, 0.026, 6), compose(0, WHEEL_R, 0, Math.PI / 2, 0, 0), dark, SURFACE.timber);
+  for (const s of [-1, 1]) add(b, new THREE.BoxGeometry(0.036, 0.0011, 0.0011), compose(0.033, y + 0.006, s * 0.0096, 0, 0, 0.3), dark, SURFACE.timber);
+  add(b, new THREE.BoxGeometry(0.0055, 0.0016, 0.0185), compose(0.0135, y + 0.007, 0), dark, SURFACE.timber);
+  add(b, new THREE.BoxGeometry(0.0012, 0.006, 0.0185), compose(0.0168, y + 0.0035, 0), dark, SURFACE.timber);
   if (load === 'wagon') {
     // A covered wagon: hoops and a canvas tilt.
     // Half a tube: theta 0..π is its +x half, which the roll below turns to face up.
     const tilt = new THREE.CylinderGeometry(0.0108, 0.0108, 0.018, 14, 1, true, 0, Math.PI);
-    add(b, tilt, compose(-0.0035, y + 0.0045, 0, 0, 0, Math.PI / 2), '#efe6d2');
+    add(b, tilt, compose(-0.0035, y + 0.0045, 0, 0, 0, Math.PI / 2), '#efe6d2', SURFACE.canvas);
     for (const x of [-0.0125, 0.0055]) {
       const hoop = new THREE.TorusGeometry(0.0109, 0.0006, 4, 14, Math.PI);
-      add(b, hoop, compose(x, y + 0.0045, 0, 0, 0, 0), trim);
+      add(b, hoop, compose(x, y + 0.0045, 0, 0, 0, 0), trim, SURFACE.timber);
     }
-    add(b, new THREE.CylinderGeometry(0.0007, 0.0007, 0.018, 4), compose(-0.0035, y + 0.0153, 0, 0, 0, Math.PI / 2), color);
+    add(b, new THREE.CylinderGeometry(0.0007, 0.0007, 0.018, 4), compose(-0.0035, y + 0.0153, 0, 0, 0, Math.PI / 2), color, SURFACE.timber);
   } else if (load === 'hay') {
     const hay = smoothSphere(0.012, 2);
     hay.scale(1.15, 0.6, 0.78);
-    add(b, hay, compose(-0.002, y + 0.0065, 0), '#d8b45a');
+    add(b, hay, compose(-0.002, y + 0.0065, 0), '#d8b45a', SURFACE.wool);
     const hay2 = smoothSphere(0.0075, 1);
-    add(b, hay2, compose(-0.004, y + 0.0115, 0.002), '#e2c26b');
+    add(b, hay2, compose(-0.004, y + 0.0115, 0.002), '#e2c26b', SURFACE.wool);
   } else {
     for (const [x, z] of [[-0.0075, -0.0045], [-0.0075, 0.0045], [0.001, -0.0045], [0.001, 0.0045]]) {
-      add(b, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0075, 10), compose(x, y + 0.005, z), '#7a5232');
-      add(b, new THREE.CylinderGeometry(0.0036, 0.0036, 0.0009, 10), compose(x, y + 0.0062, z), '#3d3a36');
+      add(b, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0075, 10), compose(x, y + 0.005, z), '#7a5232', SURFACE.timber);
+      add(b, new THREE.CylinderGeometry(0.0036, 0.0036, 0.0009, 10), compose(x, y + 0.0062, z), '#3d3a36', SURFACE.metal);
     }
     const sack = smoothSphere(0.0042, 1);
     sack.scale(1.2, 0.8, 1);
-    add(b, sack, compose(-0.0035, y + 0.0118, 0), '#cdb58a');
+    add(b, sack, compose(-0.0035, y + 0.0118, 0), '#cdb58a', SURFACE.canvas);
   }
   return finish(b.build(false));
 }
 
 function makeWheel(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  add(b, new THREE.TorusGeometry(WHEEL_R - 0.0007, 0.0009, 5, 18), compose(0, 0, 0), '#4f3420');
-  add(b, new THREE.CylinderGeometry(0.0017, 0.0017, 0.0026, 8), compose(0, 0, 0, Math.PI / 2, 0, 0), '#3a2818');
-  for (let i = 0; i < 4; i++) add(b, new THREE.BoxGeometry(0.0006, WHEEL_R * 2 - 0.002, 0.0008), compose(0, 0, 0, 0, 0, (i * Math.PI) / 4), '#6b4a2e');
+  add(b, new THREE.TorusGeometry(WHEEL_R - 0.0009, 0.0008, 5, 18), compose(0, 0, 0), '#4f3420', SURFACE.timber);
+  add(b, new THREE.TorusGeometry(WHEEL_R - 0.0002, 0.00038, 4, 18), compose(0, 0, 0), '#3d3a36', SURFACE.metal);
+  add(b, new THREE.CylinderGeometry(0.0017, 0.0017, 0.0026, 8), compose(0, 0, 0, Math.PI / 2, 0, 0), '#3a2818', SURFACE.timber);
+  for (let i = 0; i < 4; i++) add(b, new THREE.BoxGeometry(0.0006, WHEEL_R * 2 - 0.002, 0.0008), compose(0, 0, 0, 0, 0, (i * Math.PI) / 4), '#6b4a2e', SURFACE.timber);
   return finish(b.build(false));
 }
 
 /** A porter's crate of the harvest, in its colour, with dark slats. */
 function makeCrate(color: string): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  add(b, new THREE.BoxGeometry(0.0085, 0.0095, 0.0085), compose(0, 0, 0), color);
-  for (const y of [-0.0035, 0.0035]) add(b, new THREE.BoxGeometry(0.009, 0.0012, 0.009), compose(0, y, 0), '#5e4128');
+  add(b, new THREE.BoxGeometry(0.0085, 0.0095, 0.0085), compose(0, 0, 0), color, SURFACE.timber);
+  for (const y of [-0.0035, 0.0035]) add(b, new THREE.BoxGeometry(0.009, 0.0012, 0.009), compose(0, y, 0), '#5e4128', SURFACE.timber);
   return finish(b.build(false));
 }
 
 /** A lantern on a pole at the front of the cart. */
 function makeLanternFrame(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  add(b, new THREE.CylinderGeometry(0.0005, 0.0005, 0.012, 4), compose(0, 0.006, 0), '#3a2818');
-  add(b, new THREE.BoxGeometry(0.0034, 0.0007, 0.0034), compose(0, 0.0148, 0), '#2a2420');
-  add(b, new THREE.ConeGeometry(0.0026, 0.0018, 4), compose(0, 0.0192, 0, 0, Math.PI / 4, 0), '#2a2420');
+  add(b, new THREE.CylinderGeometry(0.0005, 0.0005, 0.012, 4), compose(0, 0.006, 0), '#3a2818', SURFACE.timber);
+  add(b, new THREE.BoxGeometry(0.0034, 0.0007, 0.0034), compose(0, 0.0148, 0), '#2a2420', SURFACE.metal);
+  add(b, new THREE.ConeGeometry(0.0026, 0.0018, 4), compose(0, 0.0192, 0, 0, Math.PI / 4, 0), '#2a2420', SURFACE.metal);
   return finish(b.build(false));
 }
 
@@ -273,9 +288,9 @@ function makeLanternFlame(): THREE.BufferGeometry {
  */
 function makeHandLantern(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  add(b, new THREE.TorusGeometry(0.0012, 0.00035, 3, 8, Math.PI), compose(0, -0.0021, 0), '#2a2420');
-  add(b, new THREE.ConeGeometry(0.0022, 0.0016, 4), compose(0, -0.0042, 0, 0, Math.PI / 4, 0), '#2a2420');
-  add(b, new THREE.BoxGeometry(0.0032, 0.0007, 0.0032), compose(0, -0.0089, 0), '#2a2420');
+  add(b, new THREE.TorusGeometry(0.0012, 0.00035, 3, 8, Math.PI), compose(0, -0.0021, 0), '#2a2420', SURFACE.metal);
+  add(b, new THREE.ConeGeometry(0.0022, 0.0016, 4), compose(0, -0.0042, 0, 0, Math.PI / 4, 0), '#2a2420', SURFACE.metal);
+  add(b, new THREE.BoxGeometry(0.0032, 0.0007, 0.0032), compose(0, -0.0089, 0), '#2a2420', SURFACE.metal);
   return finish(b.build(false));
 }
 
