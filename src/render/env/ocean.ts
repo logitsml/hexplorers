@@ -326,6 +326,16 @@ export class Ocean {
   bedFollow = uniform(1);
   /** Where that sandbank lies: the island's centre (x, z) and its radius. */
   bank = uniform(new THREE.Vector3(0, 0, 4));
+  /**
+   * How far the floor at (x, z) stands off where it lies in play: nothing in play; as the title's
+   * sandbank, all of it goes 0.33 down, then swells up to 0.3 towards the island's middle in a
+   * rounded, uneven mound (not the tiles' outline), so the bank crests just under the surface
+   * (the in-play floor under the land is only 0.09 down). What grows on the floor moves with it.
+   */
+  bankLift = (xz: Node<'vec2'>): Node<'float'> =>
+    this.bedFollow
+      .oneMinus()
+      .mul(smoothstep(this.bank.z.add(0.4), this.bank.z.sub(2.4), xz.sub(this.bank.xy).length().add(mx_noise_float(vec3(xz.mul(0.55), 7)).mul(0.9))).mul(0.3).sub(0.33));
   /** 0..1 rain on the sea (raindrop rings in the detail normals). */
   rain = uniform(0);
   /**
@@ -1246,14 +1256,7 @@ export class Ocean {
         (opts.rise.element(int(attribute<'float'>('aTile', 'float'))) as unknown as Node<'float'>)
           .mul(this.bedFollow)
           .mul(attribute<'float'>('aLift', 'float'))
-          // As a sandbank it swells a little higher towards its middle, in a rounded, uneven
-          // mound (not the tiles' outline), so its sand shows through the shallows.
-          .add(
-            this.bedFollow
-              .oneMinus()
-              .mul(0.3)
-              .mul(smoothstep(this.bank.z.add(0.4), this.bank.z.sub(2.4), positionLocal.xz.sub(this.bank.xy).length().add(mx_noise_float(vec3(positionLocal.xz.mul(0.55), 7)).mul(0.9)))),
-          ),
+          .add(this.bankLift(positionLocal.xz)),
         0,
       ),
     );

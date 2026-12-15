@@ -34,7 +34,8 @@ export function useSailing() {
     }
     let raf = 0, at = 0, furthest = 0, last = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
+      // (Never below nothing: a frame's time can be before `last`, see the loading screen's Route.)
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       furthest = Math.max(furthest, Math.min(1, Math.max(0, useUI.getState().loading.progress)));
       at = furthest - at < 0.0005 ? furthest : at + (furthest - at) * Math.min(1, dt * 5);

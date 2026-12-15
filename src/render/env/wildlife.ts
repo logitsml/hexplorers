@@ -606,6 +606,77 @@ export class Wildlife {
     this.ripples.push({ x, z, age: 0, life, size, fluke });
   }
 
+  /**
+   * The ripples spreading and fading. (Also while the island rests under the sea and the rest of
+   * the wildlife holds still: the rings the sinking tiles threw up, or a whale's out at sea, would
+   * otherwise stay printed on the water.)
+   */
+  updateRipples(dt: number) {
+    const { m, q, s, p } = this;
+    // Ripples: smooth decelerating expansion (u^0.72) matching real capillary waves. Major rings
+    // (whale breaches/flukeprints, dice drops, lightning strikes) route directly into the ocean
+    // surface shader (`seaRipples`) so they ride and bend real 3D swells instead of clipping flat
+    // discs through waves; minor fish and swell rings use the lightweight instanced capillary mesh.
+    let n = 0;
+    const alpha = this.rippleAlpha.array as Float32Array;
+    const seaArr = seaRipples.array as THREE.Vector4[];
+    let live = 0;
+    for (const r of this.ripples) if ((r.age += dt) < r.life) this.ripples[live++] = r;
+    this.ripples.length = live;
+    // Select up to RIPPLE_SLOTS strongest major ripples (size >= 0.35) for the ocean surface.
+    const majorIdx: number[] = [];
+    const majorScore: number[] = [];
+    for (let i = 0; i < live; i++) {
+      const r = this.ripples[i];
+      if (r.size < 0.35) continue;
+      const u = r.age / r.life;
+      const env = THREE.MathUtils.smoothstep(u, 0, 0.08) * (r.fluke ? 1 - u : (1 - u) * (1 - u));
+      const score = env * (r.fluke ? r.size * 1.4 : r.size);
+      if (score <= 0.002) continue;
+      let pos = majorIdx.length;
+      while (pos > 0 && score > majorScore[pos - 1]) pos--;
+      if (pos < RIPPLE_SLOTS) {
+        majorIdx.splice(pos, 0, i);
+        majorScore.splice(pos, 0, score);
+        if (majorIdx.length > RIPPLE_SLOTS) {
+          majorIdx.length = RIPPLE_SLOTS;
+          majorScore.length = RIPPLE_SLOTS;
+        }
+      }
+    }
+    for (let slot = 0; slot < RIPPLE_SLOTS; slot++) {
+      if (slot < majorIdx.length) {
+        const r = this.ripples[majorIdx[slot]];
+        const u = r.age / r.life;
+        const size = r.size * (0.28 + Math.pow(u, 0.72) * 1.48);
+        const env = THREE.MathUtils.smoothstep(u, 0, 0.08) * (r.fluke ? 1 - u : (1 - u) * (1 - u));
+        seaArr[slot].set(r.x, r.z, size, (r.fluke ? -1 : 1) * env);
+      } else {
+        seaArr[slot].set(0, 0, -1, 0);
+      }
+    }
+    seaRipplesOn.value = majorIdx.length > 0 ? 1 : 0;
+    for (let i = 0; i < live; i++) {
+      if (majorIdx.includes(i)) continue;
+      const r = this.ripples[i];
+      const u = r.age / r.life;
+      const size = r.size * (0.28 + Math.pow(u, 0.72) * 1.48);
+      p.set(r.x, SEA_LEVEL + 0.012, r.z);
+      q.identity();
+      s.set(size, 1, size);
+      m.compose(p, q, s);
+      this.rippleMesh.setMatrixAt(n, m);
+      alpha[n] = THREE.MathUtils.smoothstep(u, 0, 0.1) * (1 - u) * (1 - u) * 0.32;
+      n++;
+    }
+    if (n > 0) {
+      this.rippleMesh.instanceMatrix.needsUpdate = true;
+      this.rippleAlpha.needsUpdate = true;
+    }
+    this.rippleMesh.count = n;
+    this.rippleMesh.visible = n > 0;
+  }
+
   update(dt: number, t: number) {
     const { m, q, e, s, p } = this;
     // Gulls: mostly effortless soaring glides (3.5..7.5 s) punctuated by short flap bursts (1.2..2.2 s),
@@ -748,68 +819,7 @@ export class Wildlife {
       this.addRipple(lp.x, lp.z, 0.05 + Math.random() * 0.05, 1.2);
     }
 
-    // Ripples: smooth decelerating expansion (u^0.72) matching real capillary waves. Major rings
-    // (whale breaches/flukeprints, dice drops, lightning strikes) route directly into the ocean
-    // surface shader (`seaRipples`) so they ride and bend real 3D swells instead of clipping flat
-    // discs through waves; minor fish and swell rings use the lightweight instanced capillary mesh.
-    let n = 0;
-    const alpha = this.rippleAlpha.array as Float32Array;
-    const seaArr = seaRipples.array as THREE.Vector4[];
-    let live = 0;
-    for (const r of this.ripples) if ((r.age += dt) < r.life) this.ripples[live++] = r;
-    this.ripples.length = live;
-    // Select up to RIPPLE_SLOTS strongest major ripples (size >= 0.35) for the ocean surface.
-    const majorIdx: number[] = [];
-    const majorScore: number[] = [];
-    for (let i = 0; i < live; i++) {
-      const r = this.ripples[i];
-      if (r.size < 0.35) continue;
-      const u = r.age / r.life;
-      const env = THREE.MathUtils.smoothstep(u, 0, 0.08) * (r.fluke ? 1 - u : (1 - u) * (1 - u));
-      const score = env * (r.fluke ? r.size * 1.4 : r.size);
-      if (score <= 0.002) continue;
-      let pos = majorIdx.length;
-      while (pos > 0 && score > majorScore[pos - 1]) pos--;
-      if (pos < RIPPLE_SLOTS) {
-        majorIdx.splice(pos, 0, i);
-        majorScore.splice(pos, 0, score);
-        if (majorIdx.length > RIPPLE_SLOTS) {
-          majorIdx.length = RIPPLE_SLOTS;
-          majorScore.length = RIPPLE_SLOTS;
-        }
-      }
-    }
-    for (let slot = 0; slot < RIPPLE_SLOTS; slot++) {
-      if (slot < majorIdx.length) {
-        const r = this.ripples[majorIdx[slot]];
-        const u = r.age / r.life;
-        const size = r.size * (0.28 + Math.pow(u, 0.72) * 1.48);
-        const env = THREE.MathUtils.smoothstep(u, 0, 0.08) * (r.fluke ? 1 - u : (1 - u) * (1 - u));
-        seaArr[slot].set(r.x, r.z, size, (r.fluke ? -1 : 1) * env);
-      } else {
-        seaArr[slot].set(0, 0, -1, 0);
-      }
-    }
-    seaRipplesOn.value = majorIdx.length > 0 ? 1 : 0;
-    for (let i = 0; i < live; i++) {
-      if (majorIdx.includes(i)) continue;
-      const r = this.ripples[i];
-      const u = r.age / r.life;
-      const size = r.size * (0.28 + Math.pow(u, 0.72) * 1.48);
-      p.set(r.x, SEA_LEVEL + 0.012, r.z);
-      q.identity();
-      s.set(size, 1, size);
-      m.compose(p, q, s);
-      this.rippleMesh.setMatrixAt(n, m);
-      alpha[n] = THREE.MathUtils.smoothstep(u, 0, 0.1) * (1 - u) * (1 - u) * 0.32;
-      n++;
-    }
-    if (n > 0) {
-      this.rippleMesh.instanceMatrix.needsUpdate = true;
-      this.rippleAlpha.needsUpdate = true;
-    }
-    this.rippleMesh.count = n;
-    this.rippleMesh.visible = n > 0;
+    this.updateRipples(dt);
 
     // Butterflies: erratic meadow flight with flower-perching pauses, frame-rate-independent drag,
     // and rain/dusk sheltering.

@@ -2,6 +2,7 @@
 // clear shallows; meadows undulate together as travelling underwater surges pass over them.
 
 import * as THREE from 'three/webgpu';
+import type { Node } from 'three/webgpu';
 import { Fn, attribute, cameraPosition, clamp, cos, dot, max, mix, normalize, positionGeometry, positionLocal, positionWorld, pow, sin, time, uniform, vec3, vec4, vertexColor } from 'three/tsl';
 import { DETAIL_LAYER, SEA_LEVEL, type SdfField } from '../board/layout';
 import { instancedMesh } from '../board/instancing';
@@ -58,7 +59,8 @@ export class Seagrass {
   private phase: THREE.InstancedBufferAttribute;
   private tint: THREE.InstancedBufferAttribute;
 
-  constructor(sdf: SdfField) {
+  /** `lift`: how far the floor stands off its in-play depth (the title's sandbank, see Ocean.bankLift). */
+  constructor(sdf: SdfField, lift: (xz: Node<'vec2'>) => Node<'float'>) {
     const geo = bladeGeometry();
     this.phase = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
     this.tint = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
@@ -78,6 +80,7 @@ export class Seagrass {
       const crossSurge = cos(wavePhase.mul(0.75).add(ph.mul(1.3))).mul(0.028);
       p.x.addAssign(surge.mul(windDir.x).sub(crossSurge.mul(windDir.y)).mul(h2));
       p.z.addAssign(surge.mul(windDir.y).add(crossSurge.mul(windDir.x)).mul(h2));
+      p.y.addAssign(lift(positionLocal.xz));
       return p;
     })();
     mat.colorNode = vec4(vertexColor().rgb.mul(tintAttr), 1);

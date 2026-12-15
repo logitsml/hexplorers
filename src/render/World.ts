@@ -618,7 +618,7 @@ export class World {
       });
       this.oceanDetail = null;
       this.ocean.setMirror(this.stage.quality.reflections);
-      this.seagrass = new Seagrass(this.sdf);
+      this.seagrass = new Seagrass(this.sdf, this.ocean.bankLift);
       this.stage.scene.add(this.ocean.mesh, this.ocean.seabed, this.seagrass.mesh);
       this.stage.passOwners.add(this.ocean.mesh);
     } else {
@@ -1064,7 +1064,7 @@ export class World {
         this.fireflies(dt, night);
         this.pollen(dt, night);
         this.rainMist(dt);
-      }
+      } else this.wildlife?.updateRipples(dt);
       if (this.wildlife) {
         this.wildlife.daylight.value = 1 - night;
         this.wildlife.rain = this.weather.rain.value;

@@ -478,7 +478,9 @@ function Route({ progress }: { progress: number }) {
     let last = performance.now();
     const sail = (now: number) => {
       rafRef.current = 0;
-      const dt = Math.min(0.1, (now - last) / 1000);
+      // (A frame's time is when it was due, which on a page busy compiling shaders can be before
+      // `last` was read: below nothing, the step would sail the ship backwards.)
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       const to = furthest.current;
       const cur = atRef.current;
