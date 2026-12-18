@@ -140,6 +140,8 @@ export interface RoomMeta {
   from?: string;
   /** The room's revision when this was stored (a harbour's carry newer than it wins on a rebuild). */
   rev?: number;
+  /** Highest hand-off generation ever issued on a removed trailing seat, so re-expanding never reuses an old token. */
+  seatGen?: number;
 }
 
 /** The volatile part of a game: the turn under way and the table's clocks (the journal's newest chunk keeps it; the carry, anything newer). */
@@ -613,7 +615,9 @@ export class Room {
     if (this.meta) return json(409, { error: 'That room exists.' });
     const host = body?.host;
     if (!host || typeof host.user !== 'string' || typeof host.name !== 'string') return json(400, { error: 'A room needs a host.' });
-    const custom = body.custom !== undefined ? checkRoomMap(body.custom, { ...DEFAULT_SETTINGS, ...(body.settings ?? {}) }) : null;
+    // Expand preset modules/knobs/target before checking a custom map, then run the full settings check.
+    const expanded = applySettings(DEFAULT_SETTINGS, { ...(body.settings ?? {}), map: body.custom !== undefined ? 'classic' : (body.settings?.map ?? DEFAULT_SETTINGS.map) }, null);
+    const custom = body.custom !== undefined ? checkRoomMap(body.custom, expanded.ok ? expanded.settings : { ...DEFAULT_SETTINGS, ...(body.settings ?? {}) }) : null;
     if (custom && !custom.ok) return json(400, { error: custom.error });
     const settingsResult = applySettings(DEFAULT_SETTINGS, body.settings ?? {}, custom?.ok ? custom.map : null);
     if (!settingsResult.ok) return json(400, { error: settingsResult.error });
@@ -1270,12 +1274,15 @@ export class Room {
         this.seats[to] = { ...s, seat: to, gen: this.seats[to].gen + 1 };
         this.moveUser(s.user!, to);
       }
+      // Preserve the highest removed generation so re-expanding can never revive an earlier hand-off token.
+      for (const s of this.seats.slice(r.settings.seats)) m.seatGen = Math.max(m.seatGen ?? 0, s.gen);
       // (The rows of seats no longer here go when the harbour is next stored.)
       this.seats = this.seats.slice(0, r.settings.seats);
       this.harbourDirty = true;
     }
     while (this.seats.length < r.settings.seats) {
-      const s: SeatState = { seat: this.seats.length, kind: 'open', name: '', color: '', gen: 0 };
+      const nextGen = m.seatGen !== undefined ? m.seatGen + 1 : 0;
+      const s: SeatState = { seat: this.seats.length, kind: 'open', name: '', color: '', gen: nextGen };
       this.seats.push(s);
       this.saveRoom();
     }
@@ -1364,7 +1371,7 @@ export class Room {
   private transfer(ws: RoomSocket, a: Attachment, seat: PlayerId) {
     if (!this.isHost(ws, a)) return;
     const s = this.seats[seat];
-    if (!s || s.kind !== 'human' || !s.user) return this.error(ws, 'seat', 'Nobody sits there.');
+    if (!s || s.kind !== 'human' || !s.user || s.kicked || s.conceded) return this.error(ws, 'seat', 'Nobody sits there.');
     this.meta!.host = s.user;
     this.setHostGone(null);
     this.saveRoom();
@@ -1599,18 +1606,21 @@ export class Room {
       this.takeTalk();
     }
     for (const e of r.events) this.recent = momentOf(e, (p) => this.seats[p]?.name ?? 'Someone') ?? this.recent;
+    // (Looking for / Spare was for the speaker's own full turn: clear it as soon as that full turn
+    // ends—including when passing into a 5–6p paired build turn—and never wipe a paired partner's tags.)
+    if (!isPairedTurn(before) && (t.state.turn !== before.turn || isPairedTurn(t.state))) {
+      const turnOf = before.currentPlayer;
+      if (this.open.wants?.[turnOf] && (isPairedTurn(t.state) || t.state.currentPlayer !== turnOf)) {
+        this.open.wants[turnOf] = null;
+        this.broadcastRoom();
+      }
+    }
     if (t.state.turn !== before.turn || t.over) {
       // The closed turn goes into the journal (written once, as this handler ends, with its reveals).
       this.journal.turns.push([this.open.turn, this.open.entries]);
       this.journalDue = true;
       this.revealPending = false;
       this.storedEntries = 0;
-      // (Looking for / Spare was for the turn: it goes as the speaker's own turn passes to another.)
-      const turnOf = before.currentPlayer;
-      if (this.open.wants?.[turnOf] && t.state.turn !== before.turn && t.state.currentPlayer !== turnOf) {
-        this.open.wants[turnOf] = null;
-        this.broadcastRoom();
-      }
       const closed = this.open.turn;
       this.open = { ...this.open, turn: t.state.turn, entries: [] };
       if (closed > 0 && closed % CHECKPOINT_EVERY === 0 && !t.over) {
@@ -1759,11 +1769,11 @@ export class Room {
     const allDue = owed(this.table!.state);
     const due = allDue.find((o) => o.seat === seat);
     if (!due) return;
-    // Don't hail the turn player while another seat owes a blocking pending decision or discard.
-    if (due.kind === 'turn' && allDue.some((o) => o.kind === 'decision' && !o.key.startsWith('x'))) return;
-    // (A turn only just begun isn't kept waiting yet: the hail comes once it has been.)
-    const since = this.open.turnSince;
-    if (due.kind === 'turn' && since?.key === due.key && now - since.at < HAIL_AFTER_MS - 5000) return this.error(ws, 'slow', 'Give them a moment.');
+    // Don't hail the turn (or paired build) player while another seat owes a blocking pending decision or discard.
+    if ((due.kind === 'turn' || due.key.startsWith('pair')) && allDue.some((o) => o.kind === 'decision' && !o.key.startsWith('x') && !o.key.startsWith('pair'))) return;
+    // (A turn or decision only just begun isn't kept waiting yet: the hail comes once it has been.)
+    const startedAt = due.kind === 'turn' ? (this.open.turnSince?.key === due.key ? this.open.turnSince.at : undefined) : this.open.decisionSince?.[due.key];
+    if (startedAt !== undefined && now - startedAt < HAIL_AFTER_MS - 5000) return this.error(ws, 'slow', 'Give them a moment.');
     m.nudgedAt = now;
     this.notice({ seat }, 'nudged', a.s);
     if (target.user && !this.online(seat)) {
@@ -1797,25 +1807,48 @@ export class Room {
     const m = this.memoOf(ws);
     m.seen = Math.max(m.seen, seq);
     // (Most `seen`s change nothing: no clocks to look at, nothing to keep. One that starts a clock
-    // is a handler like any other: the timers go out, and the turn under way carries the clock.)
-    if (a.w || a.s == null || this.meta?.phase !== 'playing' || !this.table || !this.releaseSeen()) this.out!.light = true;
+    // or lets a paused bot run resume is a handler like any other.)
+    if (a.w || a.s == null || this.meta?.phase !== 'playing' || !this.table) {
+      this.out!.light = true;
+      return;
+    }
+    const released = this.releaseSeen();
+    let resumedBots = false;
+    if (this.botsAt !== null && this.leastSeen() >= this.table.state.seq) {
+      this.botsAt = null;
+      this.advance();
+      resumedBots = true;
+    }
+    if (!released && !resumedBots) this.out!.light = true;
   }
 
-  /** The clocks waiting on records every person here has now shown start now (true when one did). */
-  private releaseSeen(): boolean {
-    if (!this.open.clocks.clocks.some((c) => c.seq !== undefined)) return false;
+  /** Lowest `seen` seq across online non-spectator humans (Infinity if none are connected). */
+  private leastSeen(): number {
     let least = Infinity;
     for (const x of this.live()) {
       if (x.a.w || x.a.s == null || !this.personAt(x.a.s)) continue;
       least = Math.min(least, this.memoOf(x.ws).seen);
     }
+    return least;
+  }
+
+  /** The clocks waiting on records every person here has now shown start now (true when one did). */
+  private releaseSeen(): boolean {
+    if (!this.open.clocks.clocks.some((c) => c.seq !== undefined)) return false;
+    const least = this.leastSeen();
     if (least === Infinity) return false;
     const now = this.rt.now();
     const next = release(this.open.clocks, least, now);
     if (!next) return false;
-    // (The turn began when its clock did: being gone on it, and the hail, count from then.)
+    // (The turn or decision began when its clock did: being gone on it, and the hail, count from then.)
     const since = this.open.turnSince;
     if (since && since.at > now && this.open.clocks.clocks.some((c) => c.kind === 'turn' && c.key === since.key && c.seq !== undefined && c.seq <= least)) since.at = now;
+    const ds = this.open.decisionSince;
+    if (ds) {
+      for (const c of this.open.clocks.clocks) {
+        if (c.kind === 'decision' && c.seq !== undefined && c.seq <= least && ds[c.key] !== undefined && ds[c.key] > now) ds[c.key] = now;
+      }
+    }
     this.open.clocks = next;
     return true;
   }
@@ -2057,7 +2090,7 @@ export class Room {
     // leave an offer be, so with no timers, an open offer and its proposer gone, the table would
     // wait on no one.)
     const timed = TIMERS[this.meta!.settings.timer] !== null;
-    const decisions = due.filter((o) => o.kind === 'decision' && (timed || !o.key.startsWith('x')));
+    const decisions = due.filter((o) => o.kind === 'decision' && !o.key.startsWith('pair') && (timed || !o.key.startsWith('x')));
     const active = decisions.length > 0 ? decisions : due;
     const now = this.rt.now();
     let best: { seat: PlayerId; at: number; tradeOffer?: number; pairedTurn?: boolean } | null = null;

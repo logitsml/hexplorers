@@ -77,7 +77,7 @@ const ACTION_FIELDS = {
   'sea/placeSetupShip': { edge: at },
   'sea/moveRobber': { hex: at },
   'sea/moveCorsair': { hex: at },
-  'sea/pickBounty': { resources: v.pipe(v.array(resource), v.maxLength(3)) },
+  'sea/pickBounty': { resources: v.pipe(v.array(resource), v.maxLength(24)) },
   // Guilds & Garrisons
   'guilds/improve': { track, hoist: opt(v.boolean()), vertex: opt(at) },
   'guilds/play': {

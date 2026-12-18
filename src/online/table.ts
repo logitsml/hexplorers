@@ -3,7 +3,7 @@
 // typing, the offer kept to make again at your next turn, a game's awards and its results in a
 // line to share. Pure, or nearly (the hail's first-seen times are kept here, by key).
 
-import { CARDS, hasResources, totalCards, type Card, type CardCounts, type GameState, type PlayerId } from '../engine';
+import { CARDS, hasResources, isPairedTurn, totalCards, type Card, type CardCounts, type GameState, type PlayerId } from '../engine';
 import { CARD_NAMES } from '../game/names';
 import { HAIL_AFTER_MS, type QuickTalk, type Results, type SeatInfo } from '../net/protocol';
 
@@ -19,7 +19,8 @@ export function owedKey(s: GameState, seat: PlayerId): string | null {
   // Blocking decisions (expansion prompts and 7-discards) take precedence over the turn player so
   // nobody is hailed (or kept awake) while waiting on another seat to finish its decision.
   const top = s.pending.at(-1);
-  if (top) return top.players.includes(seat) ? `p${s.turn}:${s.pending.length}:${top.kind}` : null;
+  if (top) return top.players.includes(seat) ? `p${s.turn}${isPairedTurn(s) ? 'P' : ''}:${s.pending.length}:${top.kind}` : null;
+  if (isPairedTurn(s)) return s.currentPlayer === seat ? `pair${s.turn}:${seat}` : null;
   if (s.phase === 'discard') return s.pendingDiscards[seat] !== undefined ? `d${s.turn}` : null;
   const t = s.trade;
   if (s.phase === 'main' && t && t.proposer !== seat && (t.to.length === 0 || t.to.includes(seat)) && t.responses[seat] === undefined && t.counters[seat] === undefined) return `x${t.id}`;
@@ -171,7 +172,7 @@ export interface KeptOffer {
  */
 export function offerAgain(kept: KeptOffer | null, s: GameState, me: PlayerId | null): KeptOffer | null {
   if (!kept || me === null) return null;
-  if (s.phase !== 'main' || s.currentPlayer !== me || s.trade || s.pending.length > 0) return null;
+  if (isPairedTurn(s) || s.phase !== 'main' || s.currentPlayer !== me || s.trade || s.pending.length > 0) return null;
   if (s.turn <= kept.turn) return null;
   if (totalCards(kept.give) === 0 || totalCards(kept.get) === 0 || !hasResources(s.players[me].hand, kept.give)) return null;
   if (kept.to.some((p) => !s.players[p] || p === me)) return null;

@@ -79,7 +79,7 @@ export function roomInviteCard(input: RoomInviteInput): string {
       island(1010, 150, 26),
       text(72, 180, title, { size: fitSize(title, 830, 64, 36), weight: 'bold' }),
       text(72, 232, sub, { size: 30, family: SANS, fill: PALETTE.seaDeep, weight: 'bold' }),
-      text(72, 278, details, { size: 26, family: SANS, fill: PALETTE.inkSoft }),
+      text(72, 278, details, { size: fitSize(details, 1056, 26, 18), family: SANS, fill: PALETTE.inkSoft }),
       codeBadge(input.code, 72, 312),
       underway
         ? ''
@@ -96,6 +96,8 @@ export interface ResultsInput {
   mix: string;
   /** Best first. */
   standings: { name: string; color?: string; points: number; conceded?: boolean }[];
+  /** Explicit winner name, or null when nobody won (abandoned / island lost); omitted defaults to standings[0]. */
+  winner?: string | null;
   turns: number;
   durationMs?: number;
 }
@@ -103,9 +105,9 @@ export interface ResultsInput {
 /** The results card for a finished game or its replay. */
 export function resultsCard(input: ResultsInput): string {
   const rows = input.standings.slice(0, 6);
-  const winner = rows[0];
+  const winnerName = input.winner === undefined ? (rows[0]?.name ?? null) : input.winner;
   const host = clip(input.host || 'A sailor', 18);
-  const title = winner ? `${clip(winner.name, 16)} won on ${possessive(host)} island` : `${possessive(host)} island`;
+  const title = winnerName ? `${clip(winnerName, 16)} won on ${possessive(host)} island` : `${possessive(host)} island`;
   const score = rows.map((r) => Math.max(0, Math.round(r.points))).join('–');
   const minutes = input.durationMs ? Math.max(1, Math.round(input.durationMs / 60_000)) : 0;
   const details = [clip(input.mix || 'Classic island', 40), `${input.turns} turns`, minutes ? `${minutes} min` : ''].filter(Boolean).join(' · ');
@@ -120,10 +122,11 @@ export function resultsCard(input: ResultsInput): string {
       const y = startY + i * step;
       const color = safeColor(r.color);
       const w = Math.round((Math.max(0, r.points) / max) * 440);
+      const label = r.conceded ? `${clip(r.name, 14)} (struck colours)` : clip(r.name, 16);
       return [
         text(72, y + fontSize, `${i + 1}`, { size: fontSize, family: SANS, weight: 'bold', fill: PALETTE.gold }),
         seatDot(124, y + dotR, dotR, color, ''),
-        text(156, y + fontSize, r.conceded ? `${clip(r.name, 14)} (struck colours)` : clip(r.name, 16), { size: fontSize, family: SANS, weight: i === 0 ? 'bold' : undefined }),
+        text(156, y + fontSize, label, { size: fitSize(label, 428, fontSize, 16), family: SANS, weight: i === 0 && winnerName ? 'bold' : undefined }),
         `<rect x="600" y="${y + 4}" width="${Math.max(6, w)}" height="${barH}" rx="6" fill="${color}" opacity="0.85"/>`,
         text(610 + Math.max(6, w), y + fontSize, String(Math.max(0, Math.round(r.points))), { size: Math.max(20, fontSize - 2), family: SANS, weight: 'bold' }),
       ].join('');

@@ -47,12 +47,10 @@ export interface Owed {
 export function owed(s: GameState): Owed[] {
   if (s.phase === 'gameOver') return [];
   if (isPairedTurn(s)) {
-    const out: Owed[] = [];
+    const out: Owed[] = [{ seat: s.currentPlayer, key: `pair${s.turn}:${s.currentPlayer}`, kind: 'decision' }];
     const top = s.pending.at(-1);
     if (top) {
-      for (const p of s.players) if (top.players.includes(p.id)) out.push({ seat: p.id, key: `p${s.turn}:${s.pending.length}:${top.kind}`, kind: 'decision' });
-    } else {
-      out.push({ seat: s.currentPlayer, key: `pair${s.turn}:${s.currentPlayer}`, kind: 'decision' });
+      for (const p of s.players) if (top.players.includes(p.id)) out.push({ seat: p.id, key: `p${s.turn}P:${s.pending.length}:${top.kind}:${p.id}`, kind: 'decision' });
     }
     return out;
   }
@@ -61,7 +59,7 @@ export function owed(s: GameState): Owed[] {
   for (const p of s.players) {
     if (p.id === s.currentPlayer) continue;
     if (top) {
-      if (top.players.includes(p.id)) out.push({ seat: p.id, key: `p${s.turn}:${s.pending.length}:${top.kind}`, kind: 'decision' });
+      if (top.players.includes(p.id)) out.push({ seat: p.id, key: `p${s.turn}:${s.pending.length}:${top.kind}:${p.id}`, kind: 'decision' });
       continue;
     }
     if (s.phase === 'discard' && s.pendingDiscards[p.id] !== undefined) out.push({ seat: p.id, key: `d${s.turn}`, kind: 'decision' });
@@ -96,16 +94,17 @@ export function nextClocks(prev: ClockState, x: ClockInput): ClockState {
   const preset = TIMERS[x.settings.timer];
   if (!preset) return emptyClocks();
   const due = owed(x.state).filter((o) => x.people(o.seat));
-  const others = due.some((o) => o.kind === 'decision');
+  const others = due.some((o) => o.kind === 'decision' && !o.key.startsWith('pair'));
   const clocks: Clock[] = [];
   for (const o of due) {
     const kind: ClockKind = o.kind;
+    const isPair = o.key.startsWith('pair');
     const full = (kind === 'turn' ? preset.turn : preset.decision) * 1000;
     const old = prev.clocks.find((c) => c.seat === o.seat && c.key === o.key);
     const c: Clock = old ? { ...old } : { seat: o.seat, key: o.key, kind, left: full, since: null };
-    if ((kind === 'turn' || o.key.startsWith('pair')) && old) c.left = Math.min(full * 2, c.left + (x.acted.get(o.seat) ?? 0) * preset.bonus * 1000);
-    // A turn waits (its clock stopped) while others owe their answers; everything waits while stopped.
-    const run = !x.stopped && !(kind === 'turn' && others);
+    if ((kind === 'turn' || isPair) && old) c.left = Math.min(full * 2, c.left + (x.acted.get(o.seat) ?? 0) * preset.bonus * 1000);
+    // A turn (or paired build turn) waits while others owe answers; everything waits while stopped.
+    const run = !x.stopped && !((kind === 'turn' || isPair) && others);
     if (run && c.since === null) {
       c.since = x.startAt;
       delete c.slack;

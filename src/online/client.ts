@@ -149,7 +149,10 @@ export class RoomClient {
     const twin = kept && !this.watch && !this.seatToken ? aboardElsewhere(this.code, kept.user) : Promise.resolve(false);
     const cfg = await fetchConfig();
     if (this.left) return;
-    if (!cfg.ok) return this.fail(unavailableText(cfg.why));
+    if (!cfg.ok) {
+      if (cfg.why === 'upgrade') useOnline.getState().set({ upgrade: true });
+      return this.fail(unavailableText(cfg.why));
+    }
     // (A code that names no room would only be knocked at again and again: say so instead.)
     const card = await getRoom(this.code).catch(() => undefined);
     if (this.left) return;

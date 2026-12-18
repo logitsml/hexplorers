@@ -437,6 +437,9 @@ export class RemoteHost implements GameHost {
   onReconnect(ackN?: number) {
     if (ackN !== undefined) this.n = Math.max(this.n, ackN);
     this.clearInflight();
+    // The room starts a fresh socket memo with seen = -1: tell it what this client already showed.
+    this.seenSeq = -1;
+    if (this.started && !this.disposed) this.reportSeen();
   }
 
   /** A move is on its way and unanswered. */

@@ -4,9 +4,9 @@
 
 import { DEFAULT_OPTIONS, MODULE_IDS, createGame, validateOptions, type GameOptions } from '../../src/engine';
 import { MODULES } from '../../src/engine/modules';
-import { checkCustomMap, parseCustomMap, type CustomMap } from '../../src/engine/maps/custom';
+import { checkCustomMap, checkRoomMap as checkEngineRoomMap, type CustomMap } from '../../src/engine/maps/custom';
 import { PRESETS, mixOf, poolFor, targetFor, expansionsOf, type Expansion } from '../../src/engine/presets';
-import { CUSTOM_MAP_MAX_BYTES, CUSTOM_MAP_MAX_HARBOURS, type RoomSettings } from '../../src/net/protocol';
+import { CUSTOM_MAP_MAX_HARBOURS, type RoomSettings } from '../../src/net/protocol';
 
 export const DEFAULT_SETTINGS: RoomSettings = {
   seats: 4,
@@ -108,15 +108,9 @@ export function gameOptions(s: RoomSettings, custom: CustomMap | null, seed: num
 
 /** A custom map sent to a room: parsed and checked by the engine for this room's game, or why not. */
 export function checkRoomMap(raw: unknown, s: RoomSettings): { ok: true; map: CustomMap } | { ok: false; error: string } {
-  let size = 0;
-  try {
-    size = JSON.stringify(raw)?.length ?? 0;
-  } catch {
-    return { ok: false, error: 'Not a map.' };
-  }
-  if (size > CUSTOM_MAP_MAX_BYTES) return { ok: false, error: 'That map is too large.' };
-  const map = parseCustomMap(raw);
-  if (!map) return { ok: false, error: 'Not a map.' };
+  const checked = checkEngineRoomMap(raw);
+  if (!checked.map || checked.errors.length > 0) return { ok: false, error: checked.errors[0] ?? 'Not a map.' };
+  const map = checked.map;
   if (map.ports.length > CUSTOM_MAP_MAX_HARBOURS) return { ok: false, error: 'Too many harbours.' };
   const exps = expansionsOf(s.modules) as Expansion[];
   const extra = Math.max(0, targetFor(exps, 'custom') - 10);

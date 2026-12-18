@@ -22,7 +22,7 @@ const COLOURS: Record<string, string> = {
   charcoal: '#4a4c55',
 };
 
-export const hexColour = (c: unknown): string | undefined => (typeof c !== 'string' ? undefined : /^#[0-9a-f]{6}$/i.test(c) ? c : COLOURS[c]);
+export const hexColour = (c: unknown): string | undefined => (typeof c !== 'string' ? undefined : /^#[0-9a-f]{6}$/i.test(c) ? c : COLOURS[c.toLowerCase()]);
 
 /** The mix in words, as the harbour shows it: a preset's name, the expansions, or the base game. */
 export function mixName(o: { preset?: string; modules?: readonly string[] }): string {
@@ -70,7 +70,8 @@ export function roomResults(c: RoomCard): ResultsInput | null {
     const seat = c.seats.find((x) => x.seat === s.seat);
     return { name: seat?.name || `Seat ${s.seat + 1}`, color: hexColour(seat?.color), points: s.points, conceded: s.conceded };
   });
-  return { host: hostOf(c.seats), mix: mixName(c.settings), standings, turns: c.results.turns };
+  const winner = c.results.winner === null ? null : (c.seats.find((x) => x.seat === c.results!.winner)?.name ?? null);
+  return { host: hostOf(c.seats), mix: mixName(c.settings), standings, winner, turns: c.results.turns };
 }
 
 /** A short version for an image's URL: it changes whenever what the card shows does (crawlers keep a URL's image for days). */
@@ -119,10 +120,11 @@ export async function replaySummary(ctx: Pick<HttpContext, 'services'>, id: stri
         .sort((a, b) => (b.seat === r.winner ? 1 : 0) - (a.seat === r.winner ? 1 : 0) || b.points - a.points);
       const turns = Number(r.turns) || 0;
       const duration = Number(r.endedAt) - Number(r.startedAt);
+      const winner = typeof r.winner === 'number' ? (seats.find((s) => s.seat === r.winner)?.name ?? null) : null;
       out = {
         id,
-        card: { host: hostOf(seats.map((s) => ({ kind: s.bot ? 'bot' : 'human', name: s.name }))), mix: mixName({ modules: r.options?.modules }), standings: rows, turns, durationMs: duration > 0 ? duration : undefined },
-        winner: typeof r.winner === 'number' ? (seats.find((s) => s.seat === r.winner)?.name ?? null) : null,
+        card: { host: hostOf(seats.map((s) => ({ kind: s.bot ? 'bot' : 'human', name: s.name }))), mix: mixName({ modules: r.options?.modules }), standings: rows, winner, turns, durationMs: duration > 0 ? duration : undefined },
+        winner,
         turns,
       };
     }

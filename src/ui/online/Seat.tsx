@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { session } from '../../app/session';
 import { sfx } from '../../audio/sfx';
-import { cardKinds, type Card, type PlayerId } from '../../engine';
+import { cardKinds, isPairedTurn, type Card, type PlayerId } from '../../engine';
 import { CARD_ICON, CARD_NAMES, asset } from '../../game/names';
 import { useUI } from '../../game/store';
 import { localTime, useOnline } from '../../online/store';
@@ -51,6 +51,7 @@ export function SeatClock({ player, chip = false }: { player: PlayerId; chip?: b
   const clock = useClockOf(player);
   const now = useNow(!!clock && !clock.paused);
   const name = useUI((s) => s.view?.players[player]?.name ?? '');
+  const paired = useUI((s) => !!s.view && isPairedTurn(s.view) && s.view.currentPlayer === player && s.view.pending.length === 0);
   const mine = useOnline((s) => !s.watch && s.you?.seat === player);
   const warnedAt = useRef<number | null>(null);
   const left = clock ? Math.max(0, Math.ceil((clock.endsAt - now) / 1000)) : 0;
@@ -62,7 +63,17 @@ export function SeatClock({ player, chip = false }: { player: PlayerId; chip?: b
     sfx.play('bell', { volume: 0.42, rate: 0.9 });
   }, [clock, mine, left]);
   if (!clock) return null;
-  const what = clock.answer ? (mine ? 'Your answer' : `${name}'s answer`) : mine ? 'Your turn' : `${name}'s turn`;
+  const what = paired
+    ? mine
+      ? 'Your paired build'
+      : `${name}'s paired build`
+    : clock.answer
+      ? mine
+        ? 'Your answer'
+        : `${name}'s answer`
+      : mine
+        ? 'Your turn'
+        : `${name}'s turn`;
   return (
     <span className={`${chip ? 'pchip-clock' : 'seat-clock'}${left <= 10 ? ' low' : ''}${clock.paused ? ' paused' : ''}${clock.answer ? ' answer' : ''}`} role="timer" aria-label={`${what}: ${clock.paused ? 'paused' : `${left} seconds left`}`}>
       {!chip && <span className="clock-dot" aria-hidden />}

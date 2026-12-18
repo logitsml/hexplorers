@@ -44,7 +44,9 @@ export function seatView(state: GameState, viewer: Viewer): WireView {
  * intent arrives at (another seat answered first, the offer moved on), the intent is stale.
  */
 export const decisionContext = (s: GameState): string =>
-  `${s.phase}|${s.currentPlayer}|${s.trade?.id ?? '-'}|${s.pending.length}:${s.pending.at(-1)?.kind ?? ''}:${(s.pending.at(-1)?.players ?? []).join(',')}`;
+  `${s.turn}|${s.pairedFrom ?? '-'}|${s.phase}|${s.currentPlayer}|${s.trade?.id ?? '-'}|${s.pending.length}:${s.pending.at(-1)?.kind ?? ''}:${(s.pending.at(-1)?.players ?? []).join(',')}`;
+
+const turnContext = (s: GameState): string => `${s.turn}|${s.pairedFrom ?? '-'}|${s.currentPlayer}`;
 
 /** A seat's own moves on its own turn: these don't depend on what anyone else did since, only on being legal. */
 const OWN_MOVES = new Set<Action['type']>([
@@ -81,7 +83,7 @@ const QUIET_EVENTS = new Set<GameEvent['type']>([
 ]);
 
 /** Ventures whose play shows another seat's hidden cards or holdings without drawing from the stream. */
-const REVEALING_VENTURES = new Set(['spymaster', 'tribute', 'barter']);
+const REVEALING_VENTURES = new Set(['spymaster', 'tribute', 'barter', 'customs', 'cornerMarket', 'cartel']);
 
 /** Quiet for this actor: cards moved from the supply or its own hand show nothing of anyone else's. */
 const quiet = (e: GameEvent, actor: PlayerId) =>
@@ -129,6 +131,9 @@ export class Table {
   /** The seq the decision context last changed at. */
   ctxSince = 0;
   private ctxKey: string;
+  /** The seq the current turn or paired build turn began at (own moves never carry across turns). */
+  turnSince = 0;
+  private turnKey: string;
   stats: TableStats;
   readonly humans: boolean;
 
@@ -142,6 +147,7 @@ export class Table {
     this.state = state;
     this.initialEvents = events;
     this.ctxKey = decisionContext(state);
+    this.turnKey = turnContext(state);
     this.stats = emptyStats(setups.length);
     this.humans = setups.some((s) => !s.isBot);
     this.count(events);
@@ -168,6 +174,7 @@ export class Table {
    */
   isStale(actor: PlayerId, action: Action, at: number): boolean {
     if (at >= this.ctxSince) return false;
+    if (at < this.turnSince) return true;
     return !(actor === this.state.currentPlayer && OWN_MOVES.has(action.type));
   }
 
@@ -186,6 +193,11 @@ export class Table {
     if (key !== this.ctxKey) {
       this.ctxKey = key;
       this.ctxSince = res.state.seq;
+    }
+    const tKey = turnContext(res.state);
+    if (tKey !== this.turnKey) {
+      this.turnKey = tKey;
+      this.turnSince = res.state.seq;
     }
     this.count(res.events);
     return { ok: true, events: res.events };
@@ -307,6 +319,7 @@ export class Table {
       bots: [...this.bots].map(([p, b]) => ({ p, memory: b.memory })),
       stats: this.stats,
       ctxSince: this.ctxSince,
+      turnSince: this.turnSince,
     };
   }
 
@@ -315,6 +328,8 @@ export class Table {
     this.state = state;
     this.ctxKey = decisionContext(state);
     this.ctxSince = extra.ctxSince;
+    this.turnKey = turnContext(state);
+    this.turnSince = extra.turnSince ?? extra.ctxSince;
     this.stats = extra.stats;
     this.bots.clear();
     for (const { p, memory } of extra.bots) {

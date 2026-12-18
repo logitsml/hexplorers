@@ -50,8 +50,8 @@ export async function pageMeta(path: string, ctx: HttpContext): Promise<PageMeta
     const island = `${possessive(invite.host)} island`;
     const results = card.phase === 'over' || card.phase === 'abandoned' ? roomResults(card) : null;
     if (results) {
-      const winner = results.standings[0];
-      return { title: `${winner ? `${clip(winner.name, 24)} won on ` : ''}${island} · ${scoreLine(results)}`, description: `${details}. ${results.turns} turns.`, image, imageAlt: `The results on ${island}`, url, noindex: true };
+      const winner = results.winner === undefined ? (results.standings[0]?.name ?? null) : results.winner;
+      return { title: `${winner ? `${clip(winner, 24)} won on ` : ''}${island} · ${scoreLine(results)}`, description: `${details}. ${results.turns} turns.`, image, imageAlt: `The results on ${island}`, url, noindex: true };
     }
     if (card.phase === 'playing') {
       return { title: `${island} · voyage under way`, description: `${watch ? 'Watch from the quay: ' : ''}${details}.`, image, imageAlt: `${island}, voyage under way`, url, noindex: true };
