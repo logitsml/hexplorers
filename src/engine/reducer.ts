@@ -1108,7 +1108,7 @@ export function applyAction(state: GameState, player: PlayerId, action: Action):
       // refreshes the awards itself where it goes on to count the points, so they aren't worked
       // out twice.)
       const check = ctx.s.phase !== 'setupSettlement' && ctx.s.phase !== 'setupRoad';
-      if (!check || isOver(ctx.s) || endOfTurnVictory(ctx.s)) refreshAwards(ctx);
+      if (!check || isOver(ctx.s) || endOfTurnVictory(ctx.s) || isPairedTurn(ctx.s)) refreshAwards(ctx);
       if (check) checkVictory(ctx);
     }
   } catch (e) {
