@@ -266,7 +266,7 @@ function siegeMove(ctx: BotCtx, legal: Action[]): Action | null {
     for (const f of sg.fronts.values()) if (f.raiders > 0 && (!target || f.stake * DANGER[Math.min(3, f.raiders + 1)] > target.stake * DANGER[Math.min(3, target.raiders + 1)])) target = f;
     const near = (e: number) => {
       if (!target) return 0;
-      const within = edgesWithin(s.board, e, 12);
+      const within = edgesWithin(s.board, e, s.board.hexes.length > 25 ? 24 : 12);
       let d = Infinity;
       for (const t of s.board.hexes[target.hex].edges) d = Math.min(d, within.get(t) ?? Infinity);
       return -d;
@@ -325,7 +325,8 @@ function handValue(ctx: BotCtx, hand: CardCounts): number {
   if (invaded(ctx.s)) return ctx.s.ext.invasion ? siegeHandValue(ctx, hand) : 0;
   const t = threat(ctx);
   if (!t || t.share === 0) return 0;
-  const urgency = t.steps <= 5 ? 1 : 0.5;
+  const lead = ctx.s.players.length >= 5 ? 1 : 0;
+  const urgency = t.steps <= 5 + lead ? 1 : 0.5;
   let v = 0;
   if (t.total < t.share && freePieces(ctx.s, ctx.me, 1) > 0) v += 0.25 * Math.min(1, hand.wool) + 0.25 * Math.min(1, hand.ore) + (hand.wool >= 1 && hand.ore >= 1 ? 0.3 : 0);
   const resting = wardensOf(ctx.s, ctx.me).filter((w) => !w.mustered).length;
@@ -372,7 +373,8 @@ function routeRegained(ctx: BotCtx, id: number): number {
 /** Whether the fleet is close enough that no warden should rest now. */
 function fleetNear(ctx: BotCtx): boolean {
   const t = threat(ctx);
-  return !!t && t.share > 0 && t.steps <= 5 && t.mine <= t.share;
+  const lead = ctx.s.players.length >= 5 ? 1 : 0;
+  return !!t && t.share > 0 && t.steps <= 5 + lead && t.mine <= t.share;
 }
 
 /**
@@ -449,9 +451,10 @@ function main(ctx: BotCtx): Action | null {
 
   const t = threat(ctx);
   if (t && t.share > 0) {
-    // The fleet sails about two steps between a bot's turns: stand wardens up while it's still four out.
+    // The fleet sails about two steps between a bot's turns (three on a 5–6 seat table): stand wardens up in time.
+    const lead = s.players.length >= 5 ? 1 : 0;
     const want = Math.max(t.share, t.atRisk ? t.least + 1 : 0);
-    if (t.steps <= 4 && t.mine < want) {
+    if (t.steps <= 4 + lead && t.mine < want) {
       const muster = of('garrisons/muster');
       if (muster.length > 0) return bestOf(muster, (a) => wardenById(s, a.warden)!.rank);
     }
@@ -466,8 +469,8 @@ function main(ctx: BotCtx): Action | null {
     const mine = wardensOf(s, ctx.me);
     const resting = mine.some((w) => !w.mustered);
     const short = t.total < t.share || (resting && t.mine < want);
-    if (short && t.steps <= 5) {
-      const need = resting && t.steps <= 3 ? MUSTER_COST : freePieces(s, ctx.me, 1) > 0 ? RECRUIT_COST : PROMOTE_COST;
+    if (short && t.steps <= 5 + lead) {
+      const need = resting && t.steps <= 3 + lead ? MUSTER_COST : freePieces(s, ctx.me, 1) > 0 ? RECRUIT_COST : PROMOTE_COST;
       if (ctx.mem.bankTrades < ctx.prof.bankTrades) {
         const plan = bankPlan(ctx, need, need);
         if (plan && plan.length > 0) return bankAction(plan[0]);

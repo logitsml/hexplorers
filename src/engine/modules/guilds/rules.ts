@@ -11,8 +11,10 @@ export const TRACKS: readonly Track[] = ['learning', 'commerce', 'statecraft'];
 /** What each track's improvements are paid in. */
 export const TRACK_COMMODITY: Record<Track, Commodity> = { learning: 'paper', commerce: 'cloth', statecraft: 'silver' };
 
-/** Each commodity's supply. */
+/** Each commodity's supply for three or four seats (18 for five or six). */
 export const COMMODITY_SUPPLY = 12;
+export const COMMODITY_SUPPLY_56 = 18;
+export const commoditySupply = (s: GameState): number => (s.players.length >= 5 ? COMMODITY_SUPPLY_56 : COMMODITY_SUPPLY);
 
 export const MAX_LEVEL = 5;
 /** The level whose lasting ability a track grants. */

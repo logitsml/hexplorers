@@ -18,7 +18,7 @@ import { destroyedHex, disasterStep, survivingNumbers } from './disaster';
 import { partReds } from '../../maps/shape';
 import { placeWells } from './map';
 import { foundryYields, oilOwed, produceOil, startingOil } from './production';
-import { FOUNDRIES, OIL_LIMIT, OIL_SUPPLY, STEWARD_AT, TRACK_MAX, foundriesBuilt, oilOf, oilPoints, oilRoom, pollutionLimit } from './rules';
+import { OIL_LIMIT, STEWARD_AT, TRACK_MAX, foundriesBuilt, foundryLimit, oilOf, oilPoints, oilRoom, oilSupply, pollutionLimit } from './rules';
 
 export const oil: RuleModule = {
   id: 'oil',
@@ -26,7 +26,7 @@ export const oil: RuleModule = {
   endOfTurnVictory: true,
 
   init(s) {
-    s.bank.oil = OIL_SUPPLY;
+    s.bank.oil = oilSupply(s);
     // The robber starts beside the board, and with Sea Lanes so does the corsair (rule 4: a blocker
     // any module delays starts off the board); they enter on the first 7.
     s.robberHex = null;
@@ -93,10 +93,10 @@ export const oil: RuleModule = {
     if (!st) return ['no oil state'];
     const sequestered = st.sequestered.reduce((a, b) => a + b, 0);
     const held = s.bank.oil + s.players.reduce((n, p) => n + p.hand.oil, 0);
-    if (held + sequestered + st.destroyed !== OIL_SUPPLY) out.push(`oil not conserved: ${held} held, ${sequestered} sequestered, ${st.destroyed} destroyed`);
+    if (held + sequestered + st.destroyed !== oilSupply(s)) out.push(`oil not conserved: ${held} held, ${sequestered} sequestered, ${st.destroyed} destroyed`);
     for (const p of s.players) if (p.hand.oil > OIL_LIMIT) out.push(`player ${p.id} holds ${p.hand.oil} oil`);
     if (st.track < 0 || st.track > TRACK_MAX) out.push(`disaster track at ${st.track}`);
-    if (foundriesBuilt(s) > FOUNDRIES) out.push(`${foundriesBuilt(s)} foundries`);
+    if (foundriesBuilt(s) > foundryLimit(s)) out.push(`${foundriesBuilt(s)} foundries`);
     s.buildings.forEach((b, v) => {
       if (!b?.foundry) return;
       if (b.kind !== 'city') out.push(`foundry at ${v} on a ${b.kind}`);

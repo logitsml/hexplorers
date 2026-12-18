@@ -8,7 +8,7 @@ import type { RuleModule } from '../api';
 import { handleAuction, auctionActions, openAuction, BID, VOTE, PLACE } from './auction';
 import { caravansBot } from './bot';
 import { shapeOasis } from './map';
-import { WAGONS, caravansOf, hasWagon, wagonPoint } from './trains';
+import { wagonSupply, caravansOf, hasWagon, wagonPoint } from './trains';
 
 /**
  * Wagon Trains play to two points more (rule 9): 12 on the classic island. The target is the game's
@@ -22,7 +22,7 @@ export const caravans: RuleModule = {
 
   init(s) {
     const origins = s.board.features.oasis?.origins ?? [];
-    s.ext.caravans = { supply: WAGONS, trains: origins.map((o) => ({ origin: o, edges: [], head: o })), owed: false, auction: null, lastAuction: null };
+    s.ext.caravans = { supply: wagonSupply(s), trains: origins.map((o) => ({ origin: o, edges: [], head: o })), owed: false, auction: null, lastAuction: null };
     // The robber waits beside the board until the first 7 or Knight brings it onto any land hex.
     s.robberHex = null;
   },
@@ -83,7 +83,7 @@ export const caravans: RuleModule = {
       });
       if (t.head !== v) out.push(`train ${i}'s front is at ${t.head}, its last wagon at ${v}`);
     });
-    if (st.supply < 0 || st.supply + seen.size !== WAGONS) out.push(`wagons not conserved: ${st.supply} beside the board, ${seen.size} on it`);
+    if (st.supply < 0 || st.supply + seen.size !== wagonSupply(s)) out.push(`wagons not conserved: ${st.supply} beside the board, ${seen.size} on it`);
     if (st.lastAuction && !validIndex(st.lastAuction.edge, s.board.edges.length)) out.push(`the last auction's wagon went on no edge (${st.lastAuction.edge})`);
     if (s.phase !== 'gameOver') {
       const top = s.pending[s.pending.length - 1];

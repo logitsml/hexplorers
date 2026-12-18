@@ -11,7 +11,7 @@ import { cardKinds, freeRouteOpen, hasResources, legalCities, legalRobberHexes, 
 import { buildingConquered, captureRaider, oilRoom, raidersOn, returnShip } from '../shared';
 import type { Card, CardCounts, CardMoveReason, GameState, ModuleId, PlayerId, Resource, Track } from '../../types';
 import { COMMODITIES, RESOURCES } from '../../types';
-import { COMMODITY_SUPPLY, guildsOf, owe, traderHexes } from './rules';
+import { commoditySupply, guildsOf, owe, traderHexes } from './rules';
 import type { VentureId, VentureParams } from './types';
 import {
   canMuster,
@@ -442,7 +442,7 @@ export const VENTURES: Record<VentureId, VentureDef> = {
       const mine = RESOURCES.some((r) => s.players[p].hand[r] > 0);
       // The supply and our own hand tell us whether any commodity is held elsewhere, without
       // needing to know which opponent holds it (their redacted hands keep no commodity kinds).
-      const theirs = COMMODITIES.some((c) => s.bank[c] + s.players[p].hand[c] < COMMODITY_SUPPLY);
+      const theirs = COMMODITIES.some((c) => s.bank[c] + s.players[p].hand[c] < commoditySupply(s));
       return mine && theirs ? [{}] : [];
     },
     play: (ctx, p) => {

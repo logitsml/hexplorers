@@ -8,7 +8,6 @@ import type { Action, Card, DevCardType, GameState, PlayerId } from '../../types
 import { RESOURCES } from '../../types';
 import {
   BURN_YIELD,
-  FOUNDRIES,
   FOUNDRY_COST,
   FOUNDRY_TRACK,
   OIL_LIMIT,
@@ -18,6 +17,7 @@ import {
   canSequester,
   canUseOil,
   foundriesBuilt,
+  foundryLimit,
   foundrySites,
   oilOf,
   oilRoom,
@@ -53,7 +53,7 @@ export function handleOil(ctx: Ctx, player: PlayerId, action: Action) {
       assert(b && b.owner === player && b.kind === 'city', 'A foundry goes under one of your towns.');
       assert(!b.foundry, 'That town already has a foundry.');
       assert(foundrySites(s, player).includes(a.vertex), b.seat ? 'A town holds a seat or a foundry, not both.' : 'Not allowed here.');
-      assert(foundriesBuilt(s) < FOUNDRIES, 'Every foundry is built.');
+      assert(foundriesBuilt(s) < foundryLimit(s), 'Every foundry is built.');
       assert(hasResources(me.hand, FOUNDRY_COST), 'A foundry costs a brick, a wheat, an ore and 2 oil.');
       assert(!st.sequesteredThisTurn, 'You sequestered oil this turn: you cannot use any.');
       assert(st.track + FOUNDRY_TRACK <= TRACK_MAX, 'A foundry would take the disaster track past 5.');

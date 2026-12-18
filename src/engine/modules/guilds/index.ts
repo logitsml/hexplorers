@@ -3,6 +3,7 @@
 // are set aside (rule 3): anything that grants a development card grants a venture instead.
 
 import { TERRAIN_COMMODITY, TERRAIN_RESOURCE, emptyCards } from '../../constants';
+import { isPairedTurn } from '../../rules';
 import { RESOURCES, COMMODITIES, type CardCounts, type Production, type Track } from '../../types';
 import type { RuleModule } from '../api';
 import { cutOff, isConquered } from '../shared';
@@ -11,7 +12,6 @@ import { guildsBot } from './bot';
 import { buildDecks, checkVentureLimit, drawVenture } from './deck';
 import {
   ABILITY_LEVEL,
-  COMMODITY_SUPPLY,
   EVENT_FACES,
   MAX_LEVEL,
   PREFERRED_RATE,
@@ -19,6 +19,7 @@ import {
   TRACKS,
   TRADER_POINTS,
   VENTURE_LIMIT,
+  commoditySupply,
   covers,
   guildsOf,
   owe,
@@ -36,7 +37,7 @@ export const guilds: RuleModule = {
   init(s, rng) {
     // The ventures replace the development deck, and the commodities join the supply.
     s.devDeck = [];
-    for (const c of COMMODITIES) s.bank[c] = COMMODITY_SUPPLY;
+    for (const c of COMMODITIES) s.bank[c] = commoditySupply(s);
     s.ext.guilds = {
       eventDie: null,
       levels: s.players.map(levelsZero),
@@ -66,8 +67,8 @@ export const guilds: RuleModule = {
       g.charter = [];
       g.eventDie = null;
       if (g.wind) g.wind = false;
-      // A lighthouse burns until its owner's next turn begins.
-      if (g.lit?.some((l) => l.owner === ctx.s.currentPlayer)) g.lit = g.lit.filter((l) => l.owner !== ctx.s.currentPlayer);
+      // A lighthouse burns until its owner's next full turn begins (not cut short by a paired build turn).
+      if (!isPairedTurn(ctx.s) && g.lit?.some((l) => l.owner === ctx.s.currentPlayer)) g.lit = g.lit.filter((l) => l.owner !== ctx.s.currentPlayer);
     },
 
     rollDice(ctx, settled) {

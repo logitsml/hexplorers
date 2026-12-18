@@ -6,7 +6,7 @@
 import { cards } from '../../constants';
 import { assert, fail, moveCards, validIndex, type Ctx } from '../../ctx';
 import { doSteal, finishRobber } from '../../reducer';
-import { canAfford, canTakeOil, robbable } from '../../rules';
+import { canAfford, canTakeOil, isPairedTurn, robbable } from '../../rules';
 import type { Action, Card, GameState, PlayerId, Pending } from '../../types';
 import { CARDS, COMMODITIES, RESOURCES } from '../../types';
 import type { RuleModule } from '../api';
@@ -21,7 +21,7 @@ import {
   landingHex,
   musterDeckInPlay,
   prisonerPoints,
-  RAIDERS,
+  raiderSupply,
   unlimitedRaiders,
   withGarrisons,
   withGuilds,
@@ -193,7 +193,7 @@ function invariants(s: GameState): string[] {
   const onBoard = i.raiders.reduce((a, b) => a + b, 0);
   const held = i.prisoners.reduce((a, b) => a + b, 0);
   if (i.prisoners.some((p) => p < 0) || i.tokens.some((p) => p < 0) || i.supply < 0) out.push('negative prisoners, tokens or supply');
-  if (onBoard + held + i.supply !== RAIDERS + i.extra) out.push(`raiders not conserved: ${onBoard} on the board, ${held} prisoners, ${i.supply} beside it (${RAIDERS + i.extra})`);
+  if (onBoard + held + i.supply !== raiderSupply(s) + i.extra) out.push(`raiders not conserved: ${onBoard} on the board, ${held} prisoners, ${i.supply} beside it (${raiderSupply(s) + i.extra})`);
   if (!unlimitedRaiders(s) && (i.extra !== 0 || i.tokens.some((k) => k !== 0))) out.push('raiders from beyond the box in a game where they run out');
   if (s.robberHex !== null) out.push('the robber is on the board');
   if (musterDeckInPlay(s)) {
@@ -245,7 +245,7 @@ export const invasion: RuleModule = {
     const n = s.players.length;
     const state: InvasionState = {
       raiders: s.board.hexes.map(() => 0),
-      supply: RAIDERS,
+      supply: raiderSupply(s),
       extra: 0,
       prisoners: Array(n).fill(0),
       tokens: Array(n).fill(0),
@@ -357,8 +357,8 @@ export const invasion: RuleModule = {
     },
 
     endOfTurn: [
-      { rank: 10, run: startMarch },
-      { rank: 20, run: fightBattles },
+      { rank: 10, run: (ctx) => { if (!isPairedTurn(ctx.s)) startMarch(ctx); } },
+      { rank: 20, run: (ctx) => { if (!isPairedTurn(ctx.s)) fightBattles(ctx); } },
     ],
 
     redact(s) {

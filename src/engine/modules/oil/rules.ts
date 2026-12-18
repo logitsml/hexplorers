@@ -7,14 +7,16 @@ import type { GameState, PlayerId } from '../../types';
 import { buildingConquered } from '../shared';
 import type { OilState } from './types';
 
-/** Oil in the game for three or four seats. */
+/** Oil in the game for three or four seats (21 for five or six). */
 export const OIL_SUPPLY = 15;
+export const OIL_SUPPLY_56 = 21;
 /** The most oil a player may hold. */
 export const OIL_LIMIT = 4;
 /** The disaster track's top: a disaster follows at the end of the turn it's reached. */
 export const TRACK_MAX = 5;
-/** Foundry pieces in the game (shared by everyone). */
+/** Foundry pieces in the game for three or four seats (6 for five or six, shared by everyone). */
 export const FOUNDRIES = 4;
+export const FOUNDRIES_56 = 6;
 export const FOUNDRY_COST = cards({ brick: 1, wheat: 1, ore: 1, oil: 2 });
 /** How far a foundry moves the disaster track (its two oil). */
 export const FOUNDRY_TRACK = 2;
@@ -25,14 +27,19 @@ export const SEQUESTER_PER_POINT = 3;
 export const STEWARD_AT = 3;
 /** Oil a polluted well takes out of the game. */
 export const WELL_LOSS = 3;
-/** Lost numbers that end the game, unless the pollutionLimit knob says otherwise. */
+/** Lost numbers that end the game (7 on a 5–6 seat island), unless the pollutionLimit knob says otherwise. */
 export const DEFAULT_POLLUTION_LIMIT = 5;
+export const DEFAULT_POLLUTION_LIMIT_56 = 7;
 /** The published target for a game with oil (the base 10 plus rule 9's 2). Presets set options.victoryPoints. */
 export const OIL_TARGET = 12;
 
 export const oilOf = (s: GameState): OilState => s.ext.oil!;
 
-export const pollutionLimit = (s: GameState): number => s.options.knobs.pollutionLimit ?? DEFAULT_POLLUTION_LIMIT;
+export const oilSupply = (s: GameState): number => (s.players.length >= 5 ? OIL_SUPPLY_56 : OIL_SUPPLY);
+export const foundryLimit = (s: GameState): number => (s.players.length >= 5 ? FOUNDRIES_56 : FOUNDRIES);
+
+export const pollutionLimit = (s: GameState): number =>
+  s.options.knobs.pollutionLimit ?? (s.players.length >= 5 ? DEFAULT_POLLUTION_LIMIT_56 : DEFAULT_POLLUTION_LIMIT);
 
 /**
  * Floods strike one island at random rather than every coast: the floodOneIsland knob if it's set
@@ -75,7 +82,7 @@ export function foundrySites(s: GameState, player: PlayerId): number[] {
 export function canBuildFoundry(s: GameState, player: PlayerId): boolean {
   return (
     canUseOil(s, player, FOUNDRY_TRACK) &&
-    foundriesBuilt(s) < FOUNDRIES &&
+    foundriesBuilt(s) < foundryLimit(s) &&
     hasResources(s.players[player].hand, FOUNDRY_COST) &&
     foundrySites(s, player).length > 0
   );

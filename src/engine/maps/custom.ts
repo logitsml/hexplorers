@@ -58,7 +58,7 @@ export const MAX_REACH = 16;
 /** The most hexes a map lists, however it's spread (a reach of 16 would allow 817). Equal to the carried board's. */
 export const MAX_HEXES = 600;
 /** The most home islands, rivers and hexes in one river a map may mark (the carried board's check, stored.ts, holds the same). */
-export const MAX_HOMES = 4;
+export const MAX_HOMES = 6;
 export const MAX_RIVERS = 4;
 export const MAX_RIVER_LEN = 8;
 /** The limits of format 2, which clients from before the grid grew still read: a map beyond them is written as format 3. */

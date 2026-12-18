@@ -13,7 +13,6 @@ import type { ModuleBot } from '../api';
 import { legalOil } from './actions';
 import {
   BURN_YIELD,
-  FOUNDRIES,
   FOUNDRY_TRACK,
   SEQUESTER_PER_POINT,
   STEWARD_AT,
@@ -23,6 +22,7 @@ import {
   canUseOil,
   floodsOneIsland,
   foundriesBuilt,
+  foundryLimit,
   foundrySites,
   isCoastal,
   oilOf,
@@ -82,7 +82,7 @@ export function disasterAcceptable(ctx: BotCtx, step: number): boolean {
 /** Whether a foundry is still in reach this cycle of the track (a city for it, a piece left, room on the track). */
 function foundryHope(ctx: BotCtx): boolean {
   const s = ctx.s;
-  return foundriesBuilt(s) < FOUNDRIES && foundrySites(s, ctx.me).length > 0 && oilOf(s).track + FOUNDRY_TRACK <= TRACK_MAX;
+  return foundriesBuilt(s) < foundryLimit(s) && foundrySites(s, ctx.me).length > 0 && oilOf(s).track + FOUNDRY_TRACK <= TRACK_MAX;
 }
 
 /** Burns needed to cover `missing`, each giving two of one resource, or Infinity if the supply can't. */

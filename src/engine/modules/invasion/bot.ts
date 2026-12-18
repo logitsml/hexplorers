@@ -125,7 +125,7 @@ class Judge {
     if (!d) {
       d = new Map();
       for (const e of this.s.board.hexes[hex].edges) {
-        for (const [f, k] of edgesWithin(this.s.board, e, 12)) if ((d.get(f) ?? Infinity) > k) d.set(f, k);
+        for (const [f, k] of edgesWithin(this.s.board, e, this.s.board.hexes.length > 25 ? 24 : 12)) if ((d.get(f) ?? Infinity) > k) d.set(f, k);
       }
       this.reach.set(hex, d);
     }

@@ -14,6 +14,8 @@ export const HIDDEN: Token = -1;
 
 /** The token mix: 12 one-fish, 9 two-fish and 7 three-fish tokens, and the Soggy Boot (fisheries rules 2 on). */
 export const TOKEN_COUNTS: Readonly<Record<1 | 2 | 3, number>> = { 1: 12, 2: 9, 3: 7 };
+/** The scaled token mix for five or six seats: 16, 12 and 10, plus the Soggy Boot. */
+export const TOKEN_COUNTS_56: Readonly<Record<1 | 2 | 3, number>> = { 1: 16, 2: 12, 3: 10 };
 /** The mix in games recorded under the first rules: 11, 10 and 8. */
 const FIRST_TOKEN_COUNTS: Readonly<Record<1 | 2 | 3, number>> = { 1: 11, 2: 10, 3: 8 };
 
@@ -21,7 +23,7 @@ const FIRST_TOKEN_COUNTS: Readonly<Record<1 | 2 | 3, number>> = { 1: 11, 2: 10, 
 export const newFisheries = (s: GameState): boolean => (s.options.moduleRules.fisheries ?? 1) >= 2;
 
 /** The token mix this game plays with. */
-export const tokenCounts = (s: GameState) => (newFisheries(s) ? TOKEN_COUNTS : FIRST_TOKEN_COUNTS);
+export const tokenCounts = (s: GameState) => (newFisheries(s) ? (s.players.length >= 5 ? TOKEN_COUNTS_56 : TOKEN_COUNTS) : FIRST_TOKEN_COUNTS);
 
 /** A player holds at most this many fish tokens (the boot aside). */
 export const FISH_LIMIT = 7;

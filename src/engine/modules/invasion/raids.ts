@@ -7,8 +7,10 @@ import type { GameState, PlayerId } from '../../types';
 import { topology } from './topology';
 import type { InvasionState, LandingCause } from './types';
 
-/** Raiders in the box. */
+/** Raiders in the box for three or four seats (48 for five or six). */
 export const RAIDERS = 36;
+export const RAIDERS_56 = 48;
+export const raiderSupply = (s: GameState): number => (s.players.length >= 5 ? RAIDERS_56 : RAIDERS);
 /** Coins for each tied participant who loses the roll for a prisoner, each one left without, and each warden lost. */
 export const BATTLE_COINS = 3;
 

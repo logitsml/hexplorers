@@ -21,8 +21,12 @@ export interface Outline {
   art: string;
   /** The drawing for three seats, where it differs. */
   art3?: string;
+  /** The drawing for five or six seats, where it differs. */
+  art56?: string;
   /** How many harbours the home coast takes (nine, as on the classic island, unless said). */
   harbours?: number;
+  /** How many harbours the home coast takes for five or six seats (eleven unless said). */
+  harbours56?: number;
 }
 
 /** The classic proportions: 3 hills, 4 forest, 4 pasture, 4 fields and 3 mountains in every 18. */
@@ -116,8 +120,11 @@ export interface Cells {
 }
 
 /** A drawn map's board as the dealer starts from it (see `fromCells`). */
-export const drawnMap = (outline: Outline, options: GameOptions, rng: Rng): BoardSpec =>
-  fromCells(parseArt(options.playerCount === 3 && outline.art3 ? outline.art3 : outline.art), outline.harbours ?? 9, rng);
+export const drawnMap = (outline: Outline, options: GameOptions, rng: Rng): BoardSpec => {
+  const art = options.playerCount >= 5 && outline.art56 ? outline.art56 : options.playerCount === 3 && outline.art3 ? outline.art3 : outline.art;
+  const harbours = options.playerCount >= 5 ? (outline.harbours56 ?? 11) : (outline.harbours ?? 9);
+  return fromCells(parseArt(art), harbours, rng);
+};
 
 /**
  * A map's board from its cells, as the dealer starts from it. The home island takes the classic bag
@@ -191,32 +198,38 @@ export function fromCells({ home, islets, fog, sea: open }: Cells, harbours: num
 }
 
 /**
- * A wild island: 19 hexes grown from the middle, a new shape every game. It starts from the middle
- * and the six round it and grows a hex at a time onto the sea beside it, each new hex touching at
- * least two of the island's and lying within three steps of the middle. An island that closes a
- * pocket of sea inside itself, has a coast of under 12 hexes or over 15, or fewer than four hexes
- * inland is grown again, so it stays one island with room for a lake, two rivers and the oasis.
+ * A wild island: 19 hexes grown from the middle (30 for five or six seats), a new shape every game.
+ * It starts from the middle and the six round it and grows a hex at a time onto the sea beside it,
+ * each new hex touching at least two of the island's and lying within three (or four) steps of the
+ * middle. An island that closes a pocket of sea inside itself, has too narrow or straggling a coast,
+ * or too few hexes inland is grown again, so it stays one island with room for a lake, two rivers
+ * and the oasis.
  */
-export function wildIsland(_options: GameOptions, rng: Rng): BoardSpec {
-  const SIZE = 19;
-  const RADIUS = 3;
+export function wildIsland(options: GameOptions, rng: Rng): BoardSpec {
+  const large = options.playerCount >= 5;
+  const SIZE = large ? 30 : 19;
+  const RADIUS = large ? 4 : 3;
+  const minCoast = large ? 14 : 12;
+  const maxCoast = large ? 21 : 15;
+  const minInland = large ? 9 : 4;
+  const harbours = large ? 11 : 9;
   for (let tries = 0; tries < 200; tries++) {
     const land = new Map<string, QR>([[key(0, 0), [0, 0]], ...neighbors([0, 0]).map((h): [string, QR] => [key(...h), h])]);
     while (land.size < SIZE) {
-      const options = new Map<string, QR>();
+      const next = new Map<string, QR>();
       for (const h of land.values()) {
         for (const n of neighbors(h)) {
           const k = key(...n);
-          if (!land.has(k) && distance(n, [0, 0]) <= RADIUS && neighbors(n).filter((m) => land.has(key(...m))).length >= 2) options.set(k, n);
+          if (!land.has(k) && distance(n, [0, 0]) <= RADIUS && neighbors(n).filter((m) => land.has(key(...m))).length >= 2) next.set(k, n);
         }
       }
-      const pick = [...options.values()].sort(byRow)[rng.int(options.size)];
+      const pick = [...next.values()].sort(byRow)[rng.int(next.size)];
       land.set(key(...pick), pick);
     }
     const cells = [...land.values()];
     const inland = cells.filter((h) => neighbors(h).every((n) => land.has(key(...n)))).length;
-    if (SIZE - inland < 12 || SIZE - inland > 15 || inland < 4 || enclosed(land, RADIUS)) continue;
-    return fromCells({ home: cells.sort(byRow), islets: [], fog: [], sea: [] }, 9, rng);
+    if (SIZE - inland < minCoast || SIZE - inland > maxCoast || inland < minInland || enclosed(land, RADIUS)) continue;
+    return fromCells({ home: cells.sort(byRow), islets: [], fog: [], sea: [] }, harbours, rng);
   }
   throw new Error('No wild island grew to shape.');
 }

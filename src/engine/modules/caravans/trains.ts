@@ -11,8 +11,10 @@ import type { GameState } from '../../types';
 import { buildingConquered, isConquered } from '../shared';
 import type { CaravansState, Train } from './types';
 
-/** Wagons in the game. */
+/** Wagons in the game for three or four seats (28 for five or six). */
 export const WAGONS = 22;
+export const WAGONS_56 = 28;
+export const wagonSupply = (s: GameState): number => (s.players.length >= 5 ? WAGONS_56 : WAGONS);
 
 export const caravansOf = (s: GameState): CaravansState => s.ext.caravans!;
 
