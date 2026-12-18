@@ -74,7 +74,8 @@ export function validateOptions(o: GameOptions) {
     const problems = structuralProblems(parsed!);
     if (problems.length > 0) bad(`custom: ${problems[0]}`);
   }
-  if (o.layout === 'beginner' && (o.map !== 'classic' || o.playerCount > 4)) bad("layout: the beginner set-up is for 3 or 4 players on the classic island");
+  if (o.layout === 'beginner' && o.map !== 'classic') bad('layout: the beginner set-up is the classic island’s');
+  if (o.layout === 'beginner' && o.playerCount > 4) bad('layout: the beginner set-up is for 3 or 4 players');
   if (o.board !== undefined) {
     const problems = boardProblems(o.board);
     if (problems.length > 0) bad(`board: ${problems[0]}`);

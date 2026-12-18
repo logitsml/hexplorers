@@ -27,13 +27,13 @@ describe('the map editor', () => {
       if (res) ({ map, drawing } = res);
     }
     expect(map.rivers?.[0].path).toHaveLength(MAX_RIVER_LEN);
-    // Five islands can't all be home: the fifth mark is refused, and the map still reads back.
+    // Seven islands can't all be home: the seventh mark is refused, and the map still reads back.
     let homes: CustomMap = { ...blankMap('Homes', 5, 5), hexes: [] };
-    homes = { ...homes, hexes: [-8, -4, 0, 4, 8].map((q) => ({ q, r: 0, terrain: 'hills' as const })) };
+    homes = { ...homes, hexes: [-12, -8, -4, 0, 4, 8, 12].map((q) => ({ q, r: 0, terrain: 'hills' as const })) };
     let made: CustomMap | null = homes;
-    for (const q of [-8, -4, 0, 4]) made = toggleHome(made!, q, 0);
-    expect(made?.home).toHaveLength(4);
-    expect(toggleHome(made!, 8, 0)).toBeNull();
+    for (const q of [-12, -8, -4, 0, 4, 8]) made = toggleHome(made!, q, 0);
+    expect(made?.home).toHaveLength(6);
+    expect(toggleHome(made!, 12, 0)).toBeNull();
     expect(parseCustomMap(JSON.parse(JSON.stringify(made)))).not.toBeNull();
   });
 
