@@ -7,12 +7,12 @@
 // player would put them right (pieces left, then the price, then somewhere to build), from the
 // engine's own tests, and the engine's word on a blocked spot (`placeReason`) where it has one.
 
-import { CARDS, placeReason, type Action, type Card, type CardCounts, type GameState, type PlayerId } from '../engine';
+import { CARDS, isPairedTurn, placeReason, type Action, type Card, type CardCounts, type GameState, type PlayerId } from '../engine';
 import { SHIP_COST, legalShips } from '../engine/modules/sea/rules';
 import { BRIDGE_COST, bridgesLeft, legalBridges } from '../engine/modules/rivers/queries';
 import { RECRUIT_COST, WALL_COST } from '../engine/modules/garrisons/actions';
 import { WALL_LIMIT, castleEdges, freePieces, invaded, recruitSpots, wallSites, wallsOf } from '../engine/modules/garrisons/wardens';
-import { FOUNDRIES, FOUNDRY_COST, FOUNDRY_TRACK, TRACK_MAX, foundriesBuilt, foundrySites } from '../engine/modules/oil/rules';
+import { FOUNDRY_COST, FOUNDRY_TRACK, TRACK_MAX, foundriesBuilt, foundryLimit, foundrySites } from '../engine/modules/oil/rules';
 import { CARD_NAMES, TOKEN_ICON, UI_ICON } from './names';
 import { legalOf } from './modulePanels';
 import type { SpotKind } from './moduleActions';
@@ -89,6 +89,7 @@ export function extraBuilds(s: GameState, me: PlayerId): ExtraBuild[] {
     add(
       { key: 'warden', label: 'Warden', icon: TOKEN_ICON.warden, type: 'garrisons/recruit', cost: RECRUIT_COST, target: castle ? 'edge' : 'vertex', hint: castle ? 'Warden: choose a glowing edge of the castle' : 'Warden: choose a glowing corner beside your routes' },
       [
+        () => (castle && isPairedTurn(s) ? { why: 'Recruiting onto the castle waits for your own turn', note: 'paired turn' } : null),
         () => (freePieces(s, me, 1) > 0 ? null : { why: 'No recruit left: promote one of your wardens first', note: 'none left' }),
         () => need(RECRUIT_COST),
         () => ((castle ? castleEdges(s) : recruitSpots(s, me)).length ? null : room(castle ? 'Every edge of the castle has a warden' : 'No empty corner beside your routes')),
@@ -103,8 +104,9 @@ export function extraBuilds(s: GameState, me: PlayerId): ExtraBuild[] {
   }
   const oil = s.ext.oil;
   if (oil) {
+    const maxFoundries = foundryLimit(s);
     add({ key: 'foundry', label: 'Foundry', icon: UI_ICON.foundry, type: 'oil/foundry', cost: FOUNDRY_COST, target: 'vertex', hint: 'Foundry: choose one of your towns' }, [
-      () => (foundriesBuilt(s) < FOUNDRIES ? null : { why: `All ${FOUNDRIES} foundries are built`, note: 'none left' }),
+      () => (foundriesBuilt(s) < maxFoundries ? null : { why: `All ${maxFoundries} foundries are built`, note: 'none left' }),
       () => (oil.sequesteredThisTurn ? { why: 'Not in a turn you’ve sequestered oil', note: 'sequestered' } : null),
       () => (oil.track + FOUNDRY_TRACK > TRACK_MAX ? { why: `It would take the disaster track past ${TRACK_MAX}`, note: 'track too high' } : null),
       () => need(FOUNDRY_COST),

@@ -777,6 +777,18 @@ const markPath = (seat: number, x: number, y: number, s: number) => {
   if (m === 'triangle') return <polygon points={pts([[x, y - s], [x + s * 0.9, y + s * 0.7], [x - s * 0.9, y + s * 0.7]])} />;
   if (m === 'square') return <rect x={x - s * 0.72} y={y - s * 0.72} width={s * 1.44} height={s * 1.44} rx={s * 0.12} />;
   if (m === 'diamond') return <polygon points={pts([[x, y - s], [x + s, y], [x, y + s], [x - s, y]])} />;
+  if (m === 'star') {
+    const star: Pt[] = Array.from({ length: 10 }, (_, i) => {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const r = i % 2 === 0 ? s * 1.05 : s * 0.45;
+      return [x + Math.cos(a) * r, y + Math.sin(a) * r];
+    });
+    return <polygon points={pts(star)} />;
+  }
+  if (m === 'cross') {
+    const a = s * 0.9, b = s * 0.32;
+    return <polygon points={pts([[x - b, y - a], [x + b, y - a], [x + b, y - b], [x + a, y - b], [x + a, y + b], [x + b, y + b], [x + b, y + a], [x - b, y + a], [x - b, y + b], [x - a, y + b], [x - a, y - b], [x - b, y - b]])} />;
+  }
   return <circle cx={x} cy={y} r={s * 0.8} />;
 };
 

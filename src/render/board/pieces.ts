@@ -342,11 +342,11 @@ export function box(w: number, h: number, d: number, r = 0.004): THREE.BufferGeo
 // ---------------------------------------------------------------------------
 
 /**
- * Each seat's mark (seat 0 a circle, 1 a triangle, 2 a square, 3 a diamond), so players can be
+ * Each seat's mark (circle, triangle, square, diamond, star, cross), so up to six players can be
  * told apart by more than colour: on a wooden plaque in each building's front gable, and beside
  * them in the HUD (see ui/SeatMark.tsx).
  */
-export const SEAT_MARKS = ['circle', 'triangle', 'square', 'diamond'] as const;
+export const SEAT_MARKS = ['circle', 'triangle', 'square', 'diamond', 'star', 'cross'] as const;
 
 function markShape(seat: number): THREE.Shape {
   const s = new THREE.Shape();
@@ -363,6 +363,21 @@ function markShape(seat: number): THREE.Shape {
     case 'diamond':
       s.moveTo(0, 0.48).lineTo(0.46, 0).lineTo(0, -0.48).lineTo(-0.46, 0).closePath();
       break;
+    case 'star':
+      for (let i = 0; i < 10; i++) {
+        const a = Math.PI / 2 - (i * Math.PI) / 5;
+        const r = i % 2 === 0 ? 0.48 : 0.21;
+        if (i === 0) s.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else s.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      s.closePath();
+      break;
+    case 'cross': {
+      const a = 0.42, b = 0.15;
+      s.moveTo(-b, a).lineTo(b, a).lineTo(b, b).lineTo(a, b).lineTo(a, -b).lineTo(b, -b)
+        .lineTo(b, -a).lineTo(-b, -a).lineTo(-b, -b).lineTo(-a, -b).lineTo(-a, b).lineTo(-b, b).closePath();
+      break;
+    }
   }
   return s;
 }

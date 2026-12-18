@@ -409,7 +409,7 @@ export class Stage {
     // Clustered lighting needs compute shaders: WebGPU only (the WebGL fallback keeps glowing lamps).
     // 64×64×16 tiles × 16 lamps (~1 MB) fits cleanly in GPU L2 cache while covering every harbour & town.
     const backend = (this.renderer as unknown as { backend: { isWebGPUBackend?: boolean } }).backend;
-    if (backend.isWebGPUBackend) this.lampLighting = new IslandLighting(128, 64, 16, 16);
+    if (backend.isWebGPUBackend) this.lampLighting = new IslandLighting(192, 64, 16, 16);
     this.applyLighting();
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     // The bake's shaders compile first, asynchronously: built in the bake itself they would hold

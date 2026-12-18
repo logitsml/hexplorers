@@ -80,7 +80,7 @@ export function validSave(s: unknown): s is SavedGame {
   // (The board it was dealt, one a game can be built from.)
   if (!cfg.board || boardProblems(cfg.board).length > 0) return false;
   if (!optional(cfg.knobs, (x) => !!x && typeof x === 'object' && Object.entries(x).every(([k, v]) => k in KNOB_TYPES && typeof v === KNOB_TYPES[k as keyof Knobs]))) return false;
-  if (!Array.isArray(g.seats) || g.seats.length < 3 || g.seats.length > 4) return false;
+  if (!Array.isArray(g.seats) || g.seats.length < 3 || g.seats.length > 6) return false;
   if (!g.seats.every((x) => x && typeof x.name === 'string' && typeof x.color === 'string' && typeof x.isBot === 'boolean' && optional(x.difficulty, (d) => DIFFICULTIES.includes(d as BotDifficulty)))) return false;
   if (!Array.isArray(g.avatars) || g.avatars.length !== g.seats.length || !g.avatars.every((a) => Number.isInteger(a))) return false;
   const n = g.seats.length;

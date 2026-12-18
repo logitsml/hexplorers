@@ -405,7 +405,8 @@ class Session {
     // The bots take the first presets that can't be mistaken for the player's colour.
     // (Or, with the colour-blind-safe palette, from the Okabe–Ito colours.)
     const safe = useUI.getState().settings.palette === 'colorblind';
-    const others = (safe ? ['#0072b2', '#e69f00', '#f2ede2', '#cc79a7', '#009e73', '#d55e00'] : PRESET_COLORS.map((c) => c.id)).filter((c) => c !== cfg.color && !colorsClash(c, cfg.color));
+    const palette = safe ? ['#0072b2', '#e69f00', '#f2ede2', '#cc79a7', '#009e73', '#d55e00', '#56b4e9', '#3b3733'] : PRESET_COLORS.map((c) => c.id);
+    const others = palette.filter((c) => c !== cfg.color && !colorsClash(c, cfg.color));
     const n = cfg.opponents + 1;
     let seats: SeatConfig[] = [{ name: cfg.watch ? 'Spectated Bot' : cfg.name || 'You', color: cfg.color, isBot: !!cfg.watch, difficulty: cfg.difficulty }];
     // (A new game takes the seed its island was built ahead for, if it was: see prepare.)
@@ -416,9 +417,12 @@ class Session {
     const dice = new Rng(seedFrom(seed ^ 0x63726577));
     const crew = pickCrew(n - 1, () => dice.next(), { faces: cfg.avatar !== undefined && cfg.avatar >= 0 ? [cfg.avatar] : [] });
     this.avatars = [cfg.watch ? -1 : (cfg.avatar ?? -1)];
+    const usedColors = new Set<string>([cfg.color]);
     for (let i = 1; i < n; i++) {
       const name = crew[i - 1] ?? `Crew ${i}`;
-      seats.push({ name, color: others[i - 1], isBot: true, difficulty: cfg.difficulty });
+      const color = others[i - 1] ?? palette.find((c) => !usedColors.has(c)) ?? PRESET_COLORS[i % PRESET_COLORS.length].id;
+      usedColors.add(color);
+      seats.push({ name, color, isBot: true, difficulty: cfg.difficulty });
       this.avatars.push(avatarOf(name));
     }
     if (resume ?? replay) {

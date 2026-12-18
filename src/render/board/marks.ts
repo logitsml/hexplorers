@@ -164,17 +164,16 @@ const FOUNDRY_WALLED = 0.52;
  * when it was first drawn, and a grown batch overflows it every frame (a RangeError: the
  * travellers' batch is sized so for the same reason, see BATCH_PARTS in travellers.ts).
  */
-export const MARKS_CAPACITY = 512;
+export const MARKS_CAPACITY = 768;
 
 export class ModuleMarks {
   readonly group = new THREE.Group();
   private batch: THREE.BatchedMesh | null = null;
   /**
-   * The batch's geometry room, made big enough at the start for a full game's models (a late All
-   * Hands board holds 33-40 of them, about 120k vertices): growing it mid-game rebuilds the
-   * batch's geometry on the frame a new model first appears.
+   * The batch's geometry room, made big enough at the start for a full 6-player All Hands board's
+   * models: growing it mid-game rebuilds the batch's geometry on the frame a new model first appears.
    */
-  private room = { vertices: 131072, indices: 393216 };
+  private room = { vertices: 196608, indices: 589824 };
   private used = { vertices: 0, indices: 0 };
   private geos = new Map<string, { geo: THREE.BufferGeometry; id: number }>();
   private pieces = new Map<string, Piece>();

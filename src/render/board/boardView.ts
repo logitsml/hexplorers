@@ -188,8 +188,11 @@ interface ViewParts {
 
 let parts: ViewParts | null = null;
 
+/** Marker capacities: large enough for 30–61 hex 5–6 player and custom islands without clipping legal spots. */
+const VERTEX_MARKS = 160;
+const EDGE_MARKS = 240;
 /** Hexes a pick can outline at once (six bars each): the largest board has fewer than this. */
-const HEX_MARKS = 64;
+const HEX_MARKS = 96;
 /** The length of one outline bar before it is scaled to its side: the capsule's body and both caps. */
 const HEX_BAR = ROAD_LENGTH * 0.8 + 0.06;
 
@@ -224,10 +227,10 @@ function viewParts(): ViewParts {
   const ring = new THREE.TorusGeometry(0.13, 0.022, 8, 36);
   ring.rotateX(-Math.PI / 2);
   ring.scale(1, 0.35, 1);
-  addPhase(ring, 64);
+  addPhase(ring, VERTEX_MARKS);
   const bar = new THREE.CapsuleGeometry(0.03, ROAD_LENGTH * 0.8, 4, 12);
   bar.rotateZ(Math.PI / 2);
-  addPhase(bar, 80);
+  addPhase(bar, EDGE_MARKS);
   // A hex's outline is six of these, one to a side, and the six pulse as one.
   const hexBar = new THREE.CapsuleGeometry(0.03, ROAD_LENGTH * 0.8, 4, 12);
   hexBar.rotateZ(Math.PI / 2);
@@ -462,11 +465,11 @@ export class BoardView {
 
     // Placement markers (instanced, pulsing gold).
     const { markerMat, ring, bar } = this.parts;
-    this.vertexMarkers = instancedMesh(ring, markerMat, 64);
+    this.vertexMarkers = instancedMesh(ring, markerMat, VERTEX_MARKS);
     this.vertexMarkers.count = 0;
     this.vertexMarkers.visible = false;
     this.vertexMarkers.renderOrder = 30;
-    this.edgeMarkers = instancedMesh(bar, markerMat, 80);
+    this.edgeMarkers = instancedMesh(bar, markerMat, EDGE_MARKS);
     this.edgeMarkers.count = 0;
     this.edgeMarkers.visible = false;
     this.edgeMarkers.renderOrder = 30;
@@ -487,13 +490,13 @@ export class BoardView {
 
     // (A URL's ?nobatch draws them as meshes, to compare.)
     if ((world.stage.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend && !new URLSearchParams(location.search).has('nobatch')) {
-      // Room for every seat's settlements and cities (it grows if a game needs more).
-      const verts = (k: 'settlement' | 'city') => this.geo(k, this.colors[0], 0).getAttribute('position').count;
-      const idx = (k: 'settlement' | 'city') => this.geo(k, this.colors[0], 0).index?.count ?? 0;
+      // Room for every seat's settlements and cities (summed across actual seat-mark geometries).
       const seats = this.colors.length;
       // (Every seat's shapes joined now, so its shaders are built for them by the game's start: see standInBatch.ts.)
       const shapes = this.colors.flatMap((c, seat) => [this.geo('settlement', c, seat), this.geo('city', c, seat)]);
-      this.buildBatch = new StandInBatch(this.parts.buildBatchMat, { instances: 16 * seats, vertices: (verts('settlement') + verts('city')) * seats, indices: (idx('settlement') + idx('city')) * seats }, { castShadow: true, receiveShadow: true }, this.group, world.stage, 'buildings', shapes);
+      const totalVerts = shapes.reduce((n, g) => n + g.getAttribute('position').count, 0);
+      const totalIdx = shapes.reduce((n, g) => n + (g.index?.count ?? 0), 0);
+      this.buildBatch = new StandInBatch(this.parts.buildBatchMat, { instances: 16 * seats, vertices: totalVerts, indices: totalIdx }, { castShadow: true, receiveShadow: true }, this.group, world.stage, 'buildings', shapes);
     }
     for (let v = 0; v < state.buildings.length; v++) {
       const b = state.buildings[v];
@@ -1856,12 +1859,12 @@ export class BoardView {
   showMarkers(kind: 'vertex' | 'edge' | 'hex' | null, ids: number[] = []) {
     const m = new THREE.Matrix4();
     if (kind === 'vertex') {
-      ids.slice(0, 64).forEach((v, i) => {
+      ids.slice(0, VERTEX_MARKS).forEach((v, i) => {
         const p = this.vertexPos(v);
         m.makeTranslation(p.x, p.y + 0.012, p.z);
         this.vertexMarkers.setMatrixAt(i, m);
       });
-      this.vertexMarkers.count = Math.min(64, ids.length);
+      this.vertexMarkers.count = Math.min(VERTEX_MARKS, ids.length);
       this.vertexMarkers.visible = this.vertexMarkers.count > 0;
       this.vertexMarkers.instanceMatrix.needsUpdate = true;
     } else {
@@ -1869,14 +1872,14 @@ export class BoardView {
       this.vertexMarkers.visible = false;
     }
     if (kind === 'edge') {
-      ids.slice(0, 80).forEach((e, i) => {
+      ids.slice(0, EDGE_MARKS).forEach((e, i) => {
         const f = roadFrame(this.board, e);
         // Sea edges (ships) sit on the water surface rather than sampling the nearest land rim.
         const y = (this.board.edges[e].land ? this.groundY(f.x, f.z) : SEA_LEVEL) + 0.03;
         m.compose(new THREE.Vector3(f.x, y, f.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -f.angle), new THREE.Vector3(1, 1, 1));
         this.edgeMarkers.setMatrixAt(i, m);
       });
-      this.edgeMarkers.count = Math.min(80, ids.length);
+      this.edgeMarkers.count = Math.min(EDGE_MARKS, ids.length);
       this.edgeMarkers.visible = this.edgeMarkers.count > 0;
       this.edgeMarkers.instanceMatrix.needsUpdate = true;
     } else {

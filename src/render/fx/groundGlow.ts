@@ -11,7 +11,7 @@ import { DETAIL_LAYER } from '../board/layout';
 import { instancedMesh } from '../board/instancing';
 
 /** The most pools at once (settlements, cities, harbours, kilns, mines, camps, foundries and gins). */
-const POOLS = 128;
+const POOLS = 192;
 
 export class GroundGlow {
   readonly mesh: THREE.InstancedMesh;

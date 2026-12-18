@@ -1379,7 +1379,8 @@ export class World {
     const rise = fx.rise.array as number[];
     const dry = fx.dry.array as number[];
     this.setAutoOrbit(false);
-    void this.rig.flyTo({ ...AT_SEA, yaw: this.rig.pose.yaw - 0.5, pitch: 0.24, distance: 22 }, gentle ? 1 : 2.4);
+    const span = Math.max(1, this.islandRadius / 5);
+    void this.rig.flyTo({ ...AT_SEA, yaw: this.rig.pose.yaw - 0.5, pitch: 0.24, distance: 22 * span }, gentle ? 1 : 2.4);
     view?.sinkAll(gentle ? 0.2 : 0.8);
     void view?.sinkHarbours(gentle);
     await this.animator.wait(gentle ? 0.25 : 0.9);
@@ -1473,7 +1474,8 @@ export class World {
     // First down to the water (from the title's view, or the last game's), then the sweep in.
     // (Brisk: it runs every game, and play waits on it. About four and a half seconds, all told.)
     this.setAutoOrbit(false);
-    await this.rig.flyTo(AT_SEA, 0.85);
+    const span = Math.max(1, this.islandRadius / 5);
+    await this.rig.flyTo({ ...AT_SEA, distance: AT_SEA.distance * span }, 0.85);
     if (cancelled()) return;
     // (Home as the HUD's panels leave it: they are in the page, unseen, and measured just before.)
     this.measureHome();

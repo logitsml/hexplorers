@@ -526,7 +526,7 @@ export class Travellers {
   private geoIds = new Map<THREE.BufferGeometry, number>();
   private batchVertices = 0;
   private batchIndices = 0;
-  private batchRoom = { vertices: 24000, indices: 72000 };
+  private batchRoom = { vertices: 36000, indices: 108000 };
   /** Parts made for the traveller being built (see mesh). */
   private making: Part[] = [];
   private porters: Porter[] = [];

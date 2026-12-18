@@ -59,8 +59,8 @@ import { sfx } from '../../audio/sfx';
 import { LampLights } from '../fx/lampLights';
 import { Noise } from '../util/noise';
 
-/** Hex ids the fog's per-hex values reach (a sea map's land runs to MAX_TILES; its sea further). */
-const FOG_HEXES = MAX_TILES + 27;
+/** Hex ids the fog's per-hex values reach (a sea map's land runs to MAX_TILES; 5–6p sea maps run further). */
+const FOG_HEXES = MAX_TILES + 59;
 
 /** The fog's own noise, for the ragged edges of its footprint. */
 const fogNoise = new Noise(907);

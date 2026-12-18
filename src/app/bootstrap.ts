@@ -203,13 +203,15 @@ async function start() {
     await step('Land ho!', 1);
     store.set({ worldReady: true });
     world.stage.refreshSurface();
+    const rawPlayers = Number(params.get('players'));
+    const players = rawPlayers === 3 || rawPlayers === 4 || rawPlayers === 5 || rawPlayers === 6 ? rawPlayers : 4;
     await session.start({
       ...(mix?.playable && { modules: mix.modules, map: mix.map === 'classic' ? undefined : mix.map, knobs: mix.knobs, victoryPoints: mix.target }),
       name: 'You',
       color: 'red',
-      opponents: 3,
+      opponents: (players - 1) as 2 | 3 | 4 | 5,
       difficulty: (['easy', 'normal', 'hard'] as const).find((d) => d === params.get('difficulty')) ?? 'normal',
-      layout: params.get('layout') === 'beginner' ? 'beginner' : 'random',
+      layout: players <= 4 && params.get('layout') === 'beginner' ? 'beginner' : 'random',
       numberPlacement: 'spiral',
       seed,
       watch,

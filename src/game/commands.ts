@@ -1,6 +1,6 @@
 // Player commands shared by the HUD buttons and keyboard shortcuts.
 
-import { CARDS, canAfford, canUndo, devCardsInGame, legalCities, legalRoads, legalSettlements, type Action, type Card, type GameState, type Resource } from '../engine';
+import { CARDS, canAfford, canUndo, devCardsInGame, isPairedTurn, legalCities, legalRoads, legalSettlements, type Action, type Card, type GameState, type Resource } from '../engine';
 import { musterDeckInPlay } from '../engine/modules/invasion/raids';
 import { MAIN_HINT, useUI } from './store';
 import { extraBuilds, type ExtraBuildKey } from './builds';
@@ -35,7 +35,7 @@ export function availability() {
     road: main && canAfford(view, me, 'road') && p.roadsLeft > 0 && legalRoads(view, me).length > 0,
     settlement: main && canAfford(view, me, 'settlement') && legalSettlements(view, me).length > 0,
     city: main && canAfford(view, me, 'city') && legalCities(view, me).length > 0,
-    dev: main && canAfford(view, me, 'devCard') && (cardForSale(view) === 'muster' || view.devDeck.length > 0),
+    dev: main && canAfford(view, me, 'devCard') && (cardForSale(view) === 'muster' ? !isPairedTurn(view) : view.devDeck.length > 0),
     // Taking back the last piece you placed (never a bot's, when spectating).
     undo: !busy && canUndo(view, me) && !session.presenter?.spectating,
   };
@@ -211,6 +211,8 @@ export function takeTradeStart(): Card | null {
 export function openModal(modal: 'trade' | 'bank', beforeRoll = false) {
   const a = availability();
   if (!(a?.main || (beforeRoll && a?.roll))) return;
+  const view = useUI.getState().view;
+  const next = modal === 'trade' && view && isPairedTurn(view) ? 'bank' : modal;
   sfx.play('click');
-  useUI.getState().set({ modal });
+  useUI.getState().set({ modal: next });
 }
