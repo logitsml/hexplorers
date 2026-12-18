@@ -3,17 +3,18 @@
 import {
   CARDS,
   RESOURCES,
-  RESOURCE_SUPPLY,
-  DEV_DECK,
   PIECES,
   LONGEST_ROAD_MIN,
   LARGEST_ARMY_MIN,
   Rng,
   applyAction,
   createGame,
+  devDeckFor,
   emptyCards,
+  isPairedTurn,
   legalActions,
   longestRoadFor,
+  resourceSupply,
   seedFrom,
   totalVictoryPoints,
   victoryTarget,
@@ -22,6 +23,7 @@ import {
   type Card,
   type GameOptions,
   type GameState,
+  type PlayerCount,
   type PlayerSetup,
 } from '../src/engine';
 import { modulesOf } from '../src/engine/modules';
@@ -29,8 +31,7 @@ import { EXPANSIONS, mixOf, poolFor, type Expansion } from '../src/engine/preset
 import { endOfTurnVictory } from '../src/engine/reducer';
 import { actionKey, botDecide, createBotMemory, type BotDifficulty, type BotMemory } from '../src/engine/ai';
 
-const DEV_TOTAL = Object.values(DEV_DECK).reduce((a, b) => a + b, 0);
-const COLORS = ['red', 'blue', 'white', 'orange'] as const;
+const COLORS = ['red', 'blue', 'white', 'orange', 'purple', 'teal'] as const;
 
 export function setups(n: number): PlayerSetup[] {
   return Array.from({ length: n }, (_, i) => ({ name: `P${i}`, color: COLORS[i], isBot: true }));
@@ -74,7 +75,7 @@ export function checkInvariants(s: GameState, label: string, supply?: Partial<Re
       if (p.hand[r] < 0) fail(`player ${p.id} ${r} negative`);
       sum += p.hand[r];
     }
-    const want = supply?.[r] ?? (RESOURCES.includes(r as never) ? RESOURCE_SUPPLY : 0);
+    const want = supply?.[r] ?? (RESOURCES.includes(r as never) ? resourceSupply(s.players.length) : 0);
     if (sum !== want) fail(`${r} not conserved: ${sum} (want ${want})`);
   }
   for (const p of s.players) if (p.coins < 0) fail(`player ${p.id} coins negative`);
@@ -108,7 +109,7 @@ export function checkInvariants(s: GameState, label: string, supply?: Partial<Re
     if (k[h] < LARGEST_ARMY_MIN) fail(`biggest army holder ${h} has only ${k[h]}`);
     if (k.some((x) => x > k[h])) fail(`biggest army holder ${h} (${k[h]}) beaten: ${k}`);
   }
-  if (s.phase !== 'gameOver' && s.phase !== 'setupSettlement' && s.phase !== 'setupRoad' && !endOfTurnVictory(s)) {
+  if (s.phase !== 'gameOver' && s.phase !== 'setupSettlement' && s.phase !== 'setupRoad' && !endOfTurnVictory(s) && !isPairedTurn(s)) {
     const vp = totalVictoryPoints(s, s.currentPlayer);
     if (vp >= victoryTarget(s, s.currentPlayer)) fail(`current player ${s.currentPlayer} has ${vp} VP but the game continues`);
   }
@@ -141,7 +142,7 @@ export interface GameResult {
 
 export interface BotGameOptions {
   seed: number;
-  players: 3 | 4;
+  players: PlayerCount;
   layout: 'beginner' | 'random';
   /** Any other game options: modules, a map, knobs, a target. */
   options?: Partial<GameOptions>;
@@ -209,7 +210,7 @@ export function runBotGame(o: BotGameOptions): GameResult {
       res.actions++;
       checkInvariants(state, label, supply(state));
       for (const pl of state.players) {
-        if (pl.id === state.currentPlayer || totalVictoryPoints(state, pl.id) < state.options.victoryPoints) continue;
+        if ((pl.id === state.currentPlayer && !isPairedTurn(state)) || totalVictoryPoints(state, pl.id) < state.options.victoryPoints) continue;
         // (The action that ends the game counts only for those it lifted to the target: battles
         // hand out prisoners to several players at once, and only the player whose turn it is wins.)
         if (state.phase !== 'gameOver' || totalVictoryPoints(before, pl.id) < before.options.victoryPoints) reachedOffTurn.add(pl.id);
@@ -236,7 +237,7 @@ export function runBotGame(o: BotGameOptions): GameResult {
 /** Development cards in play: the base deck's, or with modules, as many as the first state checked of the game held. */
 const devTotals = new WeakMap<object, number>();
 function devTotal(s: GameState, count: number): number {
-  if (s.options.modules.length === 0) return DEV_TOTAL;
+  if (s.options.modules.length === 0) return Object.values(devDeckFor(s.players.length)).reduce((a, b) => a + b, 0);
   let total = devTotals.get(s.options);
   if (total === undefined) {
     total = count;
@@ -291,7 +292,7 @@ function randomOffer(s: GameState, p: number, rng: Rng): Action | null {
  */
 export function runFuzzGame(
   seed: number,
-  players: 3 | 4,
+  players: PlayerCount,
   layout: 'beginner' | 'random',
   steps: number,
   verifyAll: boolean,
@@ -326,7 +327,7 @@ export function runFuzzGame(
       actor = actors.includes(state.currentPlayer) ? state.currentPlayer : actors[rng.int(actors.length)];
     }
     const choices = [...per[actor]];
-    if (state.phase === 'main' && actor === state.currentPlayer && !state.trade && rng.next() < 0.15) {
+    if (state.phase === 'main' && actor === state.currentPlayer && !state.trade && !isPairedTurn(state) && rng.next() < 0.15) {
       const offer = randomOffer(state, actor, rng);
       if (offer) choices.push(offer);
     }

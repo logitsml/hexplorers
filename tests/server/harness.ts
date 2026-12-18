@@ -5,7 +5,7 @@
 
 import * as zlib from 'node:zlib';
 import { applyPatch, inflateView, viewHash, type WireView } from '../../src/engine/wire';
-import { legalActions, type Action, type GameState, type PlayerId } from '../../src/engine';
+import { legalActions, type Action, type GameState, type PlayerCount, type PlayerId } from '../../src/engine';
 import { botDecide, cloneMemory, createBotMemory, type BotMemory } from '../../src/engine/ai';
 import { PROTO, type ClientMsg, type GameRecord, type RoomInfo, type ServerMsg } from '../../src/net/protocol';
 import type { BlobStore, RoomRuntime, RoomSocket, ServerEnv } from '../../server/core/ports';
@@ -428,7 +428,7 @@ export interface TestTable {
 }
 
 /** A room with `humans` people in the first seats (each having sent a nonce), bots in the rest, started. */
-export async function startTable(o: { seed: number; humans: number; seats?: 3 | 4; settings?: Partial<import('../../src/net/protocol').RoomSettings> }): Promise<TestTable> {
+export async function startTable(o: { seed: number; humans: number; seats?: PlayerCount; settings?: Partial<import('../../src/net/protocol').RoomSettings> }): Promise<TestTable> {
   const world = await new World(o.seed).init();
   const tokens: string[] = [];
   for (let i = 0; i < o.humans; i++) tokens.push((await world.guest(`Person ${i}`)).token);
