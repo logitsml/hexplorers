@@ -3,13 +3,13 @@
 // src/net/schema.ts before it reaches the room; the client trusts ServerMsg only as far as the
 // engine's own checks go.
 
-import type { Action, Card, CardCounts, GameOptions, Knobs, ModuleId, PlayerId } from '../engine';
+import type { Action, Card, CardCounts, GameOptions, Knobs, ModuleId, PlayerCount, PlayerId } from '../engine';
 import type { BotDifficulty } from '../engine/ai/profiles';
 import type { WireEvent } from '../engine/visibility';
 import type { PatchOp, WireView } from '../engine/wire';
 
 /** Bumped whenever a message changes shape; a client on another version is told to reload. */
-export const PROTO = 1;
+export const PROTO = 2;
 
 // ------------------------------------------------------------------ limits
 
@@ -133,7 +133,7 @@ export interface SeatInfo {
 /** What the host sets in the harbour. Validated on the server: knobs only from presets. */
 export interface RoomSettings {
   /** Seats at the table. */
-  seats: 3 | 4;
+  seats: PlayerCount;
   /** A preset id (presets.ts) or 'custom'. */
   preset: string;
   modules: ModuleId[];

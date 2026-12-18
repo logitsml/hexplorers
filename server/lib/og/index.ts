@@ -45,16 +45,19 @@ function codeBadge(code: string, x: number, y: number): string {
 
 function seatRow(seats: CardSeat[], y: number): string {
   const shown = seats.slice(0, 6);
-  const gap = 200;
+  const gap = shown.length <= 4 ? 200 : shown.length === 5 ? 190 : 172;
+  const r = shown.length <= 4 ? 34 : shown.length === 5 ? 31 : 28;
+  const nameSize = shown.length <= 4 ? 22 : shown.length === 5 ? 20 : 18;
+  const nameClip = shown.length <= 4 ? 14 : shown.length === 5 ? 13 : 11;
   const startX = WIDTH / 2 - ((shown.length - 1) * gap) / 2;
   return shown
     .map((seat, i) => {
       const cx = startX + i * gap;
       const open = seat.kind === 'open' || !seat.name;
-      const name = open ? 'Open' : clip(seat.name!, 14);
-      const dot = seatDot(cx, y, 34, open ? null : safeColor(seat.color), open ? '' : initialOf(seat.name!));
-      const label = text(cx, y + 66, name, { size: 22, family: SANS, weight: open ? undefined : 'bold', fill: open ? PALETTE.inkSoft : PALETTE.ink, anchor: 'middle' });
-      const crew = seat.kind === 'bot' ? text(cx, y + 90, 'crew', { size: 17, family: SANS, fill: PALETTE.inkSoft, anchor: 'middle', italic: true }) : '';
+      const name = open ? 'Open' : clip(seat.name!, nameClip);
+      const dot = seatDot(cx, y, r, open ? null : safeColor(seat.color), open ? '' : initialOf(seat.name!));
+      const label = text(cx, y + r + 32, name, { size: nameSize, family: SANS, weight: open ? undefined : 'bold', fill: open ? PALETTE.inkSoft : PALETTE.ink, anchor: 'middle' });
+      const crew = seat.kind === 'bot' ? text(cx, y + r + 54, 'crew', { size: Math.max(15, nameSize - 5), family: SANS, fill: PALETTE.inkSoft, anchor: 'middle', italic: true }) : '';
       return dot + label + crew;
     })
     .join('');
@@ -107,17 +110,22 @@ export function resultsCard(input: ResultsInput): string {
   const minutes = input.durationMs ? Math.max(1, Math.round(input.durationMs / 60_000)) : 0;
   const details = [clip(input.mix || 'Classic island', 40), `${input.turns} turns`, minutes ? `${minutes} min` : ''].filter(Boolean).join(' · ');
   const max = Math.max(1, ...rows.map((r) => r.points));
+  const startY = rows.length <= 4 ? 300 : rows.length === 5 ? 286 : 276;
+  const step = rows.length <= 4 ? 52 : rows.length === 5 ? 46 : 42;
+  const fontSize = rows.length <= 4 ? 26 : rows.length === 5 ? 24 : 22;
+  const dotR = rows.length <= 4 ? 16 : rows.length === 5 ? 14 : 13;
+  const barH = rows.length <= 4 ? 26 : rows.length === 5 ? 23 : 21;
   const bars = rows
     .map((r, i) => {
-      const y = 300 + i * 52;
+      const y = startY + i * step;
       const color = safeColor(r.color);
       const w = Math.round((Math.max(0, r.points) / max) * 440);
       return [
-        text(72, y + 26, `${i + 1}`, { size: 26, family: SANS, weight: 'bold', fill: PALETTE.gold }),
-        seatDot(124, y + 16, 16, color, ''),
-        text(156, y + 26, r.conceded ? `${clip(r.name, 14)} (struck colours)` : clip(r.name, 16), { size: 26, family: SANS, weight: i === 0 ? 'bold' : undefined }),
-        `<rect x="600" y="${y + 4}" width="${Math.max(6, w)}" height="26" rx="6" fill="${color}" opacity="0.85"/>`,
-        text(610 + Math.max(6, w), y + 26, String(Math.max(0, Math.round(r.points))), { size: 24, family: SANS, weight: 'bold' }),
+        text(72, y + fontSize, `${i + 1}`, { size: fontSize, family: SANS, weight: 'bold', fill: PALETTE.gold }),
+        seatDot(124, y + dotR, dotR, color, ''),
+        text(156, y + fontSize, r.conceded ? `${clip(r.name, 14)} (struck colours)` : clip(r.name, 16), { size: fontSize, family: SANS, weight: i === 0 ? 'bold' : undefined }),
+        `<rect x="600" y="${y + 4}" width="${Math.max(6, w)}" height="${barH}" rx="6" fill="${color}" opacity="0.85"/>`,
+        text(610 + Math.max(6, w), y + fontSize, String(Math.max(0, Math.round(r.points))), { size: Math.max(20, fontSize - 2), family: SANS, weight: 'bold' }),
       ].join('');
     })
     .join('');

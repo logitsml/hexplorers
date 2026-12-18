@@ -2,7 +2,7 @@
 // game), and the few public moments a note can mention ("Wren built a city"). Pure functions over
 // what the room passes in.
 
-import type { CardCounts, GameEvent, GameState, PlayerId } from '../../src/engine';
+import { isPairedTurn, type CardCounts, type GameEvent, type GameState, type PlayerId } from '../../src/engine';
 import { CARD_NAMES } from '../../src/game/names';
 
 /** Cards in words: "2 wool and 1 ore". */
@@ -57,6 +57,7 @@ export function moveNote(x: MoveNoteInput): { title: string; body: string } {
   const s = x.state;
   const title = `Your move on ${x.island}`;
   if (x.kind === 'decision') {
+    if (isPairedTurn(s) && s.currentPlayer === x.seat && s.pending.length === 0) return { title, body: 'Your paired build turn — build, buy or trade with the supply.' };
     const t = s.trade;
     if (s.phase === 'main' && t && t.proposer !== x.seat) return { title, body: `${x.name(t.proposer)} offers ${cardsText(t.give)} for ${cardsText(t.get)}.` };
     const n = s.pendingDiscards[x.seat];

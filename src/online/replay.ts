@@ -43,7 +43,7 @@ const isInt = (x: unknown, lo: number, hi: number): x is number => Number.isInte
 export function validRecord(r: unknown): r is ReplayRecord {
   if (!r || typeof r !== 'object') return false;
   const x = r as Partial<ReplayRecord>;
-  if (!x.options || typeof x.options !== 'object' || !Array.isArray(x.seats) || x.seats.length < 3 || x.seats.length > 4) return false;
+  if (!x.options || typeof x.options !== 'object' || !Array.isArray(x.seats) || x.seats.length < 3 || x.seats.length > 6) return false;
   const n = x.seats.length;
   if (!x.seats.every((s, i) => s && s.seat === i && typeof s.name === 'string' && typeof s.color === 'string' && typeof s.bot === 'boolean')) return false;
   if (!Array.isArray(x.log) || !x.log.every((e) => e && isInt(e.actor, 0, n - 1) && e.action && typeof (e.action as { type?: unknown }).type === 'string')) return false;
@@ -115,7 +115,7 @@ export function toSavedGame(r: ReplayRecord, board: BoardSpec, secret: GameSecre
     cfg: {
       name: first.name,
       color: first.color as PlayerColor,
-      opponents: (r.seats.length - 1) as 2 | 3,
+      opponents: (r.seats.length - 1) as 2 | 3 | 4 | 5,
       difficulty: 'normal',
       layout: o.layout ?? 'random',
       numberPlacement: o.numberPlacement ?? 'spiral',

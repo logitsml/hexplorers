@@ -10,7 +10,7 @@ import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { AnimatePresence, motion } from 'motion/react';
 import { session } from '../../app/session';
 import { sfx } from '../../audio/sfx';
-import type { PlayerColor, PlayerId } from '../../engine';
+import type { PlayerColor, PlayerCount, PlayerId } from '../../engine';
 import type { BotDifficulty } from '../../engine/ai';
 import { DIFFICULTY_BLURBS } from '../../engine/ai/profiles';
 import { PRESETS, mixOf } from '../../engine/presets';
@@ -721,7 +721,7 @@ function HostSettings({ settings: s, people }: { settings: RoomSettings; people:
       <div className="options-body">
         <div className="field" role="group" aria-label="Players">
           <span className="field-label">Players</span>
-          <Seg<3 | 4> label="Players" opts={[[3, '3'], [4, '4']]} value={s.seats} on={(seats) => set({ seats })} disabledOf={(n) => n < people} />
+          <Seg<PlayerCount> label="Players" opts={[[3, '3'], [4, '4'], [5, '5'], [6, '6']]} value={s.seats} on={(seats) => set({ seats })} disabledOf={(n) => n < people} />
         </div>
         <div className="field" role="group" aria-label="Turn clock">
           <span className="field-label">Turn clock</span>

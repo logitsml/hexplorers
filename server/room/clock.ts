@@ -5,7 +5,7 @@
 // after it went out, so nobody loses time to the animations and a device that never says holds
 // nobody up for long.
 
-import type { GameState, PlayerId } from '../../src/engine';
+import { isPairedTurn, type GameState, type PlayerId } from '../../src/engine';
 import { SEEN_CAP_MS, TIMERS, type RoomSettings, type Timers } from '../../src/net/protocol';
 
 export type ClockKind = 'turn' | 'decision';
@@ -43,9 +43,19 @@ export interface Owed {
   kind: 'turn' | 'decision';
 }
 
-/** What each seat owes now: the turn's player its turn, the others any decision out of turn. */
+/** What each seat owes now: the turn's player its turn (or a short decision clock for a paired build turn), and the others any decision out of turn. */
 export function owed(s: GameState): Owed[] {
   if (s.phase === 'gameOver') return [];
+  if (isPairedTurn(s)) {
+    const out: Owed[] = [];
+    const top = s.pending.at(-1);
+    if (top) {
+      for (const p of s.players) if (top.players.includes(p.id)) out.push({ seat: p.id, key: `p${s.turn}:${s.pending.length}:${top.kind}`, kind: 'decision' });
+    } else {
+      out.push({ seat: s.currentPlayer, key: `pair${s.turn}:${s.currentPlayer}`, kind: 'decision' });
+    }
+    return out;
+  }
   const out: Owed[] = [{ seat: s.currentPlayer, key: `t${s.turn}:${s.currentPlayer}:${s.setupIndex}`, kind: 'turn' }];
   const top = s.pending.at(-1);
   for (const p of s.players) {
@@ -93,7 +103,7 @@ export function nextClocks(prev: ClockState, x: ClockInput): ClockState {
     const full = (kind === 'turn' ? preset.turn : preset.decision) * 1000;
     const old = prev.clocks.find((c) => c.seat === o.seat && c.key === o.key);
     const c: Clock = old ? { ...old } : { seat: o.seat, key: o.key, kind, left: full, since: null };
-    if (kind === 'turn' && old) c.left = Math.min(full * 2, c.left + (x.acted.get(o.seat) ?? 0) * preset.bonus * 1000);
+    if ((kind === 'turn' || o.key.startsWith('pair')) && old) c.left = Math.min(full * 2, c.left + (x.acted.get(o.seat) ?? 0) * preset.bonus * 1000);
     // A turn waits (its clock stopped) while others owe their answers; everything waits while stopped.
     const run = !x.stopped && !(kind === 'turn' && others);
     if (run && c.since === null) {

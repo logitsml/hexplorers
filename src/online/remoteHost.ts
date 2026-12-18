@@ -185,7 +185,8 @@ export class RemoteHost implements GameHost {
 
   private gauge() {
     const behind = this.seq - this.presentedSeq;
-    if (behind >= CATCH_UP_LAG) this.lagging = true;
+    const lag = this.view.players.length >= 5 ? this.view.players.length * 5 : CATCH_UP_LAG;
+    if (behind >= lag) this.lagging = true;
     else if (behind <= 1) this.lagging = false;
   }
 

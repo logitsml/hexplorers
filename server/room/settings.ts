@@ -65,8 +65,13 @@ export function applySettings(current: RoomSettings, patch: Partial<RoomSettings
   const made = mixOf(exps).modules;
   if (made.length !== next.modules.length || made.some((m) => !next.modules.includes(m))) return { ok: false, error: 'Those modules are not a mix of expansions.' };
   next.modules = MODULE_IDS.filter((m) => next.modules.includes(m));
+  if (next.seats > 4 && next.layout === 'beginner' && patch.layout === undefined) next.layout = 'random';
   if (next.map === 'custom') {
     if (!custom) return { ok: false, error: 'Upload the custom map first.' };
+    if (patch.seats !== undefined || patch.modules !== undefined || patch.victoryPoints !== undefined || patch.map === 'custom') {
+      const checked = checkRoomMap(custom, next);
+      if (!checked.ok) return { ok: false, error: checked.error };
+    }
   } else if (!poolFor(exps).includes(next.map)) return { ok: false, error: `The ${next.map} map isn't one that mix plays on.` };
   try {
     validateOptions(gameOptions(next, custom, 0));

@@ -67,7 +67,7 @@ const OWN_MOVES = new Set<Action['type']>([
  * event not named here) counts as a reveal, as does any draw from the game's stream (`reveals`).
  */
 const QUIET_EVENTS = new Set<GameEvent['type']>([
-  'setupSettlementPlaced', 'setupRoadPlaced', 'startingResources', 'turnStarted', 'turnEnded', 'roadBuilt', 'settlementBuilt', 'cityBuilt',
+  'setupSettlementPlaced', 'setupRoadPlaced', 'startingResources', 'turnStarted', 'turnEnded', 'pairedTurnStarted', 'pairedTurnEnded', 'roadBuilt', 'settlementBuilt', 'cityBuilt',
   'devCardPlayed', 'invention', 'bankTraded', 'tradeOffered', 'tradeResponded', 'tradeCountered', 'tradeExecuted', 'tradeCancelled',
   'longestRoadChanged', 'largestArmyChanged', 'freeRoadsFinished', 'undone', 'coins', 'coinTraded', 'robberMoved', 'nothingToSteal',
   'discardRequired', 'discarded', 'gameWon', 'gameLost',

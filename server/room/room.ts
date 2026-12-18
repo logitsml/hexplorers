@@ -21,7 +21,7 @@
 // snapshot; and since no reveal is sent before it's stored, nobody can have seen a roll or a card
 // that the rollback takes back (the keyed dice would redraw the same, but only what was kept).
 
-import { cardKinds, type Action, type Card, type GameEvent, type GameState, type PlayerId } from '../../src/engine';
+import { cardKinds, isPairedTurn, type Action, type Card, type GameEvent, type GameState, type PlayerId } from '../../src/engine';
 import type { BotDifficulty } from '../../src/engine/ai';
 import { eventsFor } from '../../src/engine/visibility';
 import { viewHash } from '../../src/engine/wire';
@@ -1473,7 +1473,7 @@ export class Room {
     const crew = pickCrew(fill.length, () => this.random01(), { taken: kept.map((x) => x.name), faces: kept.map((x) => x.avatar ?? -1) });
     for (const [i, s] of fill.entries()) {
       const name = crew[i] ?? `Crew ${s.seat + 1}`;
-      const color = COLORS.find((c) => !plan.some((x) => x.seat !== s.seat && (x.kind === 'bot' || (x.kind === 'human' && !fill.includes(x))) && x.color.toLowerCase() === c)) ?? 'red';
+      const color = COLORS.find((c) => !plan.some((x) => x.seat !== s.seat && (x.kind === 'bot' || (x.kind === 'human' && !fill.some((f) => f.seat === x.seat))) && x.color.toLowerCase() === c)) ?? 'red';
       plan[s.seat] = { seat: s.seat, kind: 'bot', name, color, avatar: avatarOf(name), difficulty: m.settings.botDifficulty, gen: s.gen };
     }
     if (!plan.some((s) => s.kind === 'human')) return fail('A game needs one person at least.');
@@ -2022,6 +2022,9 @@ export class Room {
         if (gone.tradeOffer !== undefined) {
           if (this.table.state.trade?.id !== gone.tradeOffer) break;
           if (!this.commit(gone.seat, { type: 'respondTrade', accept: false, offer: gone.tradeOffer }, { by: 'timer' }).ok) break;
+        } else if (gone.pairedTurn) {
+          if (!isPairedTurn(this.table.state) || this.table.state.currentPlayer !== gone.seat || this.table.state.pending.length > 0) break;
+          if (!this.commit(gone.seat, { type: 'endTurn' }, { by: 'timer' }).ok) break;
         } else {
           this.toBot(gone.seat, 'away');
           this.broadcastRoom();
@@ -2046,7 +2049,7 @@ export class Room {
    * unanswered trade offer, when it is declined for them). Never boots the turn's player while
    * others owe out-of-turn decisions.
    */
-  private goneDue(): { seat: PlayerId; at: number; tradeOffer?: number } | null {
+  private goneDue(): { seat: PlayerId; at: number; tradeOffer?: number; pairedTurn?: boolean } | null {
     const t = this.table;
     if (!t) return null;
     const due = owed(t.state).filter((o) => this.personAt(o.seat));
@@ -2057,7 +2060,7 @@ export class Room {
     const decisions = due.filter((o) => o.kind === 'decision' && (timed || !o.key.startsWith('x')));
     const active = decisions.length > 0 ? decisions : due;
     const now = this.rt.now();
-    let best: { seat: PlayerId; at: number; tradeOffer?: number } | null = null;
+    let best: { seat: PlayerId; at: number; tradeOffer?: number; pairedTurn?: boolean } | null = null;
     for (const o of active) {
       if (this.online(o.seat)) continue;
       // (A decision not yet stamped, in a room from before decisionSince, starts its grace now.)
@@ -2065,7 +2068,8 @@ export class Room {
       const since = Math.max(this.open.goneAt[o.seat] ?? now, base);
       const at = since + AFK_GONE_MS;
       const tradeOffer = o.key.startsWith('x') ? t.state.trade?.id : undefined;
-      if (!best || at < best.at) best = { seat: o.seat, at, ...(tradeOffer !== undefined && { tradeOffer }) };
+      const pairedTurn = o.key.startsWith('pair') ? true : undefined;
+      if (!best || at < best.at) best = { seat: o.seat, at, ...(tradeOffer !== undefined && { tradeOffer }), ...(pairedTurn && { pairedTurn }) };
     }
     return best;
   }
@@ -2082,6 +2086,13 @@ export class Room {
     if (c.key.startsWith('x')) {
       const tr = t.state.trade;
       if (tr) this.commit(seat, { type: 'respondTrade', accept: false, offer: tr.id }, { by: 'timer' });
+      return;
+    }
+    // Letting a paired build turn pass is voluntary too: end it quietly without counting toward away.
+    if (c.key.startsWith('pair')) {
+      if (isPairedTurn(t.state) && t.state.currentPlayer === seat && t.state.pending.length === 0) {
+        this.commit(seat, { type: 'endTurn' }, { by: 'timer' });
+      }
       return;
     }
     this.open.expiries[seat] = (this.open.expiries[seat] ?? 0) + 1;

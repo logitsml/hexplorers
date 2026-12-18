@@ -29,7 +29,7 @@ import { BUILD } from '../net/build';
 export interface NewGameConfig {
   name: string;
   color: PlayerColor;
-  opponents: 2 | 3;
+  opponents: 2 | 3 | 4 | 5;
   difficulty: BotDifficulty;
   layout: GameOptions['layout'];
   numberPlacement: GameOptions['numberPlacement'];

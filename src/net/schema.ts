@@ -34,9 +34,9 @@ const venture = v.picklist(Object.keys(VENTURES) as VentureId[]);
 /** A fish token: the Soggy Boot (0), a hidden one (-1) or 1-3 fish. */
 const token = int(-1, 3);
 
-/** Cards by kind: each kind optional (absent is none), 0-19 each; filled out to every kind for the engine. */
+/** Cards by kind: each kind optional (absent is none), 0-30 each (24 resource supply for 5–6 players); filled out to every kind for the engine. */
 const counts = v.pipe(
-  v.strictObject(Object.fromEntries(CARD_LIST.map((c) => [c, opt(int(0, 19))])) as Record<(typeof CARD_LIST)[number], v.OptionalSchema<ReturnType<typeof int>, undefined>>),
+  v.strictObject(Object.fromEntries(CARD_LIST.map((c) => [c, opt(int(0, 30))])) as Record<(typeof CARD_LIST)[number], v.OptionalSchema<ReturnType<typeof int>, undefined>>),
   v.transform((o) => Object.fromEntries(CARD_LIST.map((c) => [c, o[c] ?? 0]))),
 );
 
@@ -60,8 +60,8 @@ const ACTION_FIELDS = {
   playMonopoly: { resource },
   placeFreeRoad: { edge: at },
   skipFreeRoads: {},
-  bankTrade: { give: card, get: card, times: opt(int(1, 20)) },
-  offerTrade: { give: counts, get: counts, to: opt(v.pipe(v.array(seat), v.maxLength(3))) },
+  bankTrade: { give: card, get: card, times: opt(int(1, 30)) },
+  offerTrade: { give: counts, get: counts, to: opt(v.pipe(v.array(seat), v.maxLength(5))) },
   respondTrade: { accept: v.boolean(), offer: opt(int(0, 1e6)) },
   counterTrade: { give: counts, get: counts, offer: opt(int(0, 1e6)) },
   acceptTrade: { partner: seat, counter: opt(v.boolean()), offer: opt(int(0, 1e6)) },
@@ -69,7 +69,7 @@ const ACTION_FIELDS = {
   endTurn: {},
   undo: {},
   buyWithCoins: { get: resource },
-  sellForCoins: { give: card, times: opt(int(1, 20)) },
+  sellForCoins: { give: card, times: opt(int(1, 30)) },
   // Sea Lanes
   'sea/buildShip': { edge: at },
   'sea/moveShip': { from: at, to: at },
@@ -167,7 +167,7 @@ const KNOB_FIELDS = {
 } satisfies Record<keyof Knobs, AnySchema>;
 
 const SETTINGS_FIELDS = {
-  seats: opt(v.picklist([3, 4])),
+  seats: opt(v.picklist([3, 4, 5, 6])),
   preset: opt(word(32)),
   modules: opt(v.pipe(v.array(v.picklist(MODULE_LIST)), v.maxLength(MODULE_LIST.length))),
   map: opt(word(32)),
