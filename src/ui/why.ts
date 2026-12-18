@@ -51,7 +51,7 @@ function turnBlocked(): string | null {
   if (!s) return 'No game in progress';
   if (replay || session.presenter?.spectating) return 'You are watching this game';
   if (s.phase === 'gameOver') return 'The game is over';
-  if (s.currentPlayer !== me) return s.phase === 'discard' ? phaseReason(s, me) : `It's ${s.players[s.currentPlayer].name}'s turn`;
+  if (s.currentPlayer !== me) return s.phase === 'discard' ? phaseReason(s, me) : `It's ${s.players[s.currentPlayer].name}'s ${isPairedTurn(s) ? 'paired build' : 'turn'}`;
   if (busy) return 'Wait for the last move to finish';
   // (An expansion's decision owed, by you or anyone, holds up everything else.)
   const top = s.pending[s.pending.length - 1];

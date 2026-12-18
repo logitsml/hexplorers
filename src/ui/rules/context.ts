@@ -15,6 +15,8 @@ export interface RulesCtx {
   knobs: Partial<Knobs>;
   /** The game's points target, when there is a game. */
   target: number | null;
+  /** Number of seats in play, when there is a game. */
+  players: number | null;
   /** The map's id, when there is a game. */
   map: string | null;
   /** The named preset the mix makes up, if any. */
@@ -24,7 +26,7 @@ export interface RulesCtx {
 }
 
 export function rulesCtx(view: GameState | null, inGame: boolean): RulesCtx {
-  if (!view || !inGame) return { inGame: false, inPlay: [], modules: new Set(), knobs: {}, target: null, map: null, preset: null, eventDeck: false };
+  if (!view || !inGame) return { inGame: false, inPlay: [], modules: new Set(), knobs: {}, target: null, players: null, map: null, preset: null, eventDeck: false };
   const modules = view.options.modules;
   const inPlay = expansionsOf(modules);
   const preset = PRESETS.find((p) => p.expansions.length === inPlay.length && p.expansions.every((e) => inPlay.includes(e)));
@@ -34,6 +36,7 @@ export function rulesCtx(view: GameState | null, inGame: boolean): RulesCtx {
     modules: new Set(modules),
     knobs: view.options.knobs ?? {},
     target: view.options.victoryPoints,
+    players: view.players.length,
     map: view.options.map ?? null,
     preset: preset?.name ?? null,
     eventDeck: view.options.eventDeck,

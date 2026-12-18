@@ -494,6 +494,9 @@ export const emptyCounts = (): CardCounts => emptyCards();
 
 /** The status line once you've rolled and nothing is being placed: what the turn has open. */
 export const MAIN_HINT = 'Your turn!';
+/** The status line during your 5–6 player paired build turn. */
+export const PAIRED_HINT = 'Paired build — build, buy or trade with the supply';
+export const mainHint = (s: Pick<GameState, 'pairedFrom'> | null | undefined) => (s?.pairedFrom !== undefined ? PAIRED_HINT : MAIN_HINT);
 
 /** The bots' pace setting as a factor on their think time (a local game's own bots, and online the room's think times as shown here). */
 export const BOT_PACE: Record<Settings['botPace'], number> = { quick: 0.55, normal: 1, relaxed: 1.7 };

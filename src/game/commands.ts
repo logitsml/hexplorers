@@ -2,7 +2,7 @@
 
 import { CARDS, canAfford, canUndo, devCardsInGame, isPairedTurn, legalCities, legalRoads, legalSettlements, type Action, type Card, type GameState, type Resource } from '../engine';
 import { musterDeckInPlay } from '../engine/modules/invasion/raids';
-import { MAIN_HINT, useUI } from './store';
+import { MAIN_HINT, PAIRED_HINT, mainHint, useUI } from './store';
 import { extraBuilds, type ExtraBuildKey } from './builds';
 import { spotOf } from './moduleActions';
 import { session } from '../app/session';
@@ -55,7 +55,7 @@ export function toggleBuild(kind: BuildKind) {
   sfx.play('click');
   const spots = kind === 'road' ? legalRoads(view, me) : kind === 'settlement' ? legalSettlements(view, me) : legalCities(view, me);
   // (The status line gives way to what to tap, which the dock or the actions say.)
-  store.set({ interaction: { kind, spots }, hoveredCost: null, hint: store.hint === MAIN_HINT ? '' : store.hint });
+  store.set({ interaction: { kind, spots }, hoveredCost: null, hint: store.hint === MAIN_HINT || store.hint === PAIRED_HINT ? '' : store.hint });
   session.presenter?.syncMarkers();
 }
 
@@ -140,7 +140,7 @@ export function cancelPlacement(): boolean {
     ...(baseOptional || pickOptional ? { interaction: { kind: 'idle' } } : {}),
     ...(hasChoice ? { choice: null } : {}),
     hoveredCost: null,
-    ...(main ? { hint: MAIN_HINT } : {}),
+    ...(main ? { hint: mainHint(store.view) } : {}),
   });
   session.presenter?.syncMarkers();
   session.view?.showGhost(null);
@@ -197,7 +197,8 @@ export function tradeFromHand(r: Card) {
   tradeStart = r;
   openModal('trade');
   // (Refused, say out of turn: the card isn't kept for a later opening.)
-  if (useUI.getState().modal !== 'trade') tradeStart = null;
+  const opened = useUI.getState().modal;
+  if (opened !== 'trade' && opened !== 'bank') tradeStart = null;
 }
 
 /** The card `tradeFromHand` put up, if any (the dialog takes it as it opens). */

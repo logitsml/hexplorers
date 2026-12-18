@@ -4,7 +4,7 @@
 
 import { COSTS } from '../../engine';
 import { MUSTER_DECK, TURNCOAT_COINS } from '../../engine/modules/invasion/muster';
-import { BATTLE_COINS, RAIDERS } from '../../engine/modules/invasion/raids';
+import { BATTLE_COINS, RAIDERS, RAIDERS_56 } from '../../engine/modules/invasion/raids';
 import { DISPLACE_REACH, LONG_STRIDE, STRIDE, WARDENS_PER_PLAYER } from '../../engine/modules/invasion/wardens';
 import type { RulesCtx } from './context';
 import { Bullets, CostRow, Costs, ExpansionHead, Go, Points, Sec, Step, Steps, Together, useRules, Painting, Emblem, MapGlyph, type Meet } from './parts';
@@ -85,7 +85,7 @@ export function InvasionPage() {
               {TURNCOAT_COINS} coins, and lead two raiders along the coast to hexes with room (from the supply, if fewer than two hexes hold any).
             </CostRow>
           </Costs>
-          <p className="rule-note">Every card costs the same. You have {WARDENS_PER_PLAYER} wardens, and the box holds {RAIDERS} raiders: once they're all ashore, no more land.</p>
+          <p className="rule-note">Every card costs the same. You have {WARDENS_PER_PLAYER} wardens, and the box holds {ctx.inGame ? ((ctx.players ?? 4) >= 5 ? RAIDERS_56 : RAIDERS) : `${RAIDERS} (${RAIDERS_56} in 5–6p)`} raiders: once they're all ashore, no more land.</p>
         </Sec>
       )}
       <Sec title="The end of your turn" icon="knight" art={<Emblem src={TOKEN_ICON.warden} />}>

@@ -1,6 +1,6 @@
 // Wagon Trains, as the engine plays it: engine/modules/caravans (index.ts, trains.ts, auction.ts, map.ts).
 
-import { WAGONS } from '../../engine/modules/caravans/trains';
+import { WAGONS, WAGONS_56 } from '../../engine/modules/caravans/trains';
 import { Bullets, CardIcon, ExpansionHead, Points, Sec, Step, Steps, Together, useRules, Emblem, MapGlyph, type Meet } from './parts';
 import { CARD_ICON } from '../../game/names';
 import { OasisGlyph } from '../flatArt';
@@ -28,7 +28,7 @@ export function CaravansPage() {
       />
       <Sec title="The oasis and the trains" art={<MapGlyph><OasisGlyph x={50} y={50} s={100} /></MapGlyph>}>
         <p>
-          The oasis takes a hex at the centre of the island; it produces nothing and has no number. Three of its corners start a train each, and there are {WAGONS} neutral wagons in all. A train grows from its front only, nose to tail, along any edge: over a road, over open ground, anywhere free of another wagon. When its front meets another wagon, it stops for good.
+          The oasis takes a hex at the centre of the island; it produces nothing and has no number. Three of its corners start a train each, and there are {ctx.inGame ? ((ctx.players ?? 4) >= 5 ? WAGONS_56 : WAGONS) : `${WAGONS} (${WAGONS_56} in 5–6p)`} neutral wagons in all. A train grows from its front only, nose to tail, along any edge: over a road, over open ground, anywhere free of another wagon. When its front meets another wagon, it stops for good.
         </p>
       </Sec>
       <Sec title="The auction" art={<Emblem src={[CARD_ICON.wool, CARD_ICON.wheat]} />}>

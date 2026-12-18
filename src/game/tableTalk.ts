@@ -10,7 +10,7 @@
 // through a TalkIO (the clock, the dice and where a line goes). game/chat.ts puts the lines in the
 // table's chat after their delay; the room server sends them to the seats.
 
-import { RESOURCES, emptyCards, handEstimate, hasResources, publicVictoryPoints, victoryTarget, type GameEvent, type GameState, type PlayerId, type Resource, type CardCounts } from '../engine';
+import { RESOURCES, emptyCards, handEstimate, hasResources, isPairedTurn, publicVictoryPoints, victoryTarget, type GameEvent, type GameState, type PlayerId, type Resource, type CardCounts } from '../engine';
 import { wouldAccept, type BotDifficulty } from '../engine/ai';
 import type { BotPersonality } from '../engine/ai/profiles';
 import { botProfile, personalityOf } from './host';
@@ -359,7 +359,7 @@ export class TalkCore {
 
   private yourTurn() {
     const s = this.state();
-    return s.currentPlayer === this.me && s.phase === 'main' && !s.trade;
+    return s.currentPlayer === this.me && s.phase === 'main' && !s.trade && !isPairedTurn(s);
   }
 
   /**

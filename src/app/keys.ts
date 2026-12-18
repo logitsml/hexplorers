@@ -5,6 +5,7 @@
 //   Esc cancel placement / close dialog · ? rules · Ctrl/⌘+Z take back · hold . to hurry a
 //   presentation along · the arrows and 0 on the flat map · Space, Enter or Esc skips a game's opening
 
+import { isPairedTurn } from '../engine';
 import { useUI } from '../game/store';
 import { session } from './session';
 import { toggleView, zoomFlatBy, panFlatBy, fitFlat, resetCurrentView } from './viewMode';
@@ -115,10 +116,12 @@ export function installShortcuts(): () => void {
         tell(availability()?.dev, 'dev');
         buyDevCard();
         return;
-      case 'trade':
-        tell(availability()?.main, 'trade');
-        openModal('trade');
+      case 'trade': {
+        const parchPaired = store.settings.look === 'parchment' && !!store.view && isPairedTurn(store.view);
+        tell(parchPaired ? false : availability()?.main, 'trade');
+        if (!parchPaired) openModal('trade');
         return;
+      }
       case 'supply':
         tell(availability()?.main, 'bank');
         openModal('bank');

@@ -1,6 +1,6 @@
 // Fisheries, as the engine plays it: engine/modules/fisheries (index.ts, fish.ts, actions.ts, map.ts, types.ts).
 
-import { FISH_COSTS, FISH_LIMIT, GROUND_NUMBERS, LAKE_NUMBERS, TOKEN_COUNTS } from '../../engine/modules/fisheries/types';
+import { FISH_COSTS, FISH_LIMIT, GROUND_NUMBERS, LAKE_NUMBERS, TOKEN_COUNTS, TOKEN_COUNTS_56 } from '../../engine/modules/fisheries/types';
 import type { ReactNode } from 'react';
 import type { RulesCtx } from './context';
 import { Bullets, Costs, ExpansionHead, Sec, Together, useRules, Emblem, MapGlyph, type Meet } from './parts';
@@ -39,7 +39,11 @@ export function FisheriesPage() {
       </Sec>
       <Sec title="Fish tokens" art={<Emblem src={TOKEN_ICON.fish} disc="#3a93bf" />}>
         <p>
-          {TOKEN_COUNTS[1]} tokens show one fish, {TOKEN_COUNTS[2]} two and {TOKEN_COUNTS[3]} three, and one is the Soggy Boot. You hold at most {FISH_LIMIT}, the boot aside; with full nets your draws are missed, but once a turn you may throw one back for a fresh draw. Tokens are secret, don't count on a 7 and can't be stolen.
+          {(() => {
+            const c = ctx.inGame && (ctx.players ?? 4) >= 5 ? TOKEN_COUNTS_56 : TOKEN_COUNTS;
+            return `${c[1]} tokens show one fish, ${c[2]} two and ${c[3]} three`;
+          })()}
+          {!ctx.inGame && ` (${TOKEN_COUNTS_56[1]}/${TOKEN_COUNTS_56[2]}/${TOKEN_COUNTS_56[3]} in 5–6p)`}, and one is the Soggy Boot. You hold at most {FISH_LIMIT}, the boot aside; with full nets your draws are missed, but once a turn you may throw one back for a fresh draw. Tokens are secret, don't count on a 7 and can't be stolen.
         </p>
       </Sec>
       <Sec title="What fish buy">

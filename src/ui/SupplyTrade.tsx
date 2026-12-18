@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react';
 import { cardKinds, tradeRatios, usesCoins, type Action, type Card } from '../engine';
 import { useUI } from '../game/store';
+import { takeTradeStart } from '../game/commands';
 import { session } from '../app/session';
 import { holdingIcon, holdingName, tokensOf, type HoldingId } from '../game/holdings';
 import { legalOf } from '../game/modulePanels';
@@ -77,6 +78,15 @@ export function SupplyTrade() {
   /** Cards paid at a rate for cards: the kinds taken may differ. */
   const mixes = (p: Pay | null) => !!p && p !== 'coin' && p !== 'fish' && p !== 'oil';
   const cap = give && get ? (mixes(give) && get !== 'coin' ? payCap(give) : pairCap(give, get)) : give ? payCap(give) : get ? takeCap(get) : 0;
+  // Pre-select a card tapped in the hand when opening Supply directly (e.g. during a paired build turn).
+  useEffect(() => {
+    const start = takeTradeStart();
+    if (start && payCap(start) >= 1) {
+      setGive(start);
+      setSide('get');
+    }
+  }, []);
+
   // After executing a trade, clear a chosen payment that can no longer afford another deal and return to the give side.
   const giveCap = give ? payCap(give) : 1;
   useEffect(() => {

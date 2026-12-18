@@ -2,7 +2,7 @@
 // disaster.ts, map.ts).
 
 import { MAP_INFO } from '../../engine/maps';
-import { BURN_YIELD, DEFAULT_POLLUTION_LIMIT, FOUNDRIES, FOUNDRY_COST, FOUNDRY_TRACK, OIL_LIMIT, SEQUESTER_PER_POINT, STEWARD_AT, TRACK_MAX, WELL_LOSS } from '../../engine/modules/oil/rules';
+import { BURN_YIELD, DEFAULT_POLLUTION_LIMIT, DEFAULT_POLLUTION_LIMIT_56, FOUNDRIES, FOUNDRIES_56, FOUNDRY_COST, FOUNDRY_TRACK, OIL_LIMIT, SEQUESTER_PER_POINT, STEWARD_AT, TRACK_MAX, WELL_LOSS } from '../../engine/modules/oil/rules';
 import type { RulesCtx } from './context';
 import { Bullets, CardIcon, CostRow, Costs, ExpansionHead, Points, Sec, Step, Steps, Together, useRules, Painting, Emblem, MapGlyph, type Meet } from './parts';
 import { AWARD_ART, CARD_ICON } from '../../game/names';
@@ -23,7 +23,9 @@ function meets(ctx: RulesCtx): Meet[] {
 
 export function OilPage() {
   const { ctx } = useRules();
-  const limit = ctx.knobs.pollutionLimit ?? DEFAULT_POLLUTION_LIMIT;
+  const big = (ctx.players ?? 4) >= 5;
+  const limit = ctx.knobs.pollutionLimit ?? (big ? DEFAULT_POLLUTION_LIMIT_56 : DEFAULT_POLLUTION_LIMIT);
+  const foundries = big ? FOUNDRIES_56 : FOUNDRIES;
   const oneIsland = ctx.knobs.floodOneIsland ?? (ctx.inGame ? !!MAP_INFO[ctx.map ?? 'classic']?.play : null);
   const robber = !ctx.inGame || !ctx.inPlay.some((e) => e === 'guilds' || e === 'invasion');
   return (
@@ -45,7 +47,7 @@ export function OilPage() {
             {BURN_YIELD} of any one resource. The disaster track moves a step.
           </CostRow>
           <CostRow name="Foundry" cost={FOUNDRY_COST}>
-            Under one of your towns: a point more, one more of each resource it yields, and safe from floods. {FOUNDRY_TRACK} steps on the track; {FOUNDRIES} in the game.
+            Under one of your towns: a point more, one more of each resource it yields, and safe from floods. {FOUNDRY_TRACK} steps on the track; {ctx.inGame ? `${foundries}` : `${FOUNDRIES} (${FOUNDRIES_56} in 5–6p)`} in the game.
           </CostRow>
           <CostRow name="Sequester" cost={{ oil: 1 }}>
             Locked away for good, one a turn. Every {SEQUESTER_PER_POINT} make a point.
@@ -76,7 +78,7 @@ export function OilPage() {
       </Sec>
       <Sec title="On screen">
         <p>
-          The <b>Oil</b> page holds the disaster track, the numbers lost so far, everyone's oil and sequestered oil, the five <b>Burn</b> buttons and <b>Sequester</b>, with the reason whenever one can't be used. Foundries are built from the build bar (<b>9</b>), which says what stops one: the price, the track, a town to take it.{robber ? ' Hoarder and Invention offer oil beside the resources in their own dialogs.' : ''}
+          The <b>Oil</b> page holds the disaster track, the numbers lost so far, everyone's oil and sequestered oil, and <b>Sequester</b> (burning oil lives on the <b>Supply</b> tab beside the resources), with the reason whenever one can't be used. Foundries are built from the build bar (<b>9</b>), which says what stops one: the price, the track, a town to take it.{robber ? ' Hoarder and Invention offer oil beside the resources in their own dialogs.' : ''}
         </p>
       </Sec>
       <Sec title="Points" icon="vp" art={<Painting src={AWARD_ART.steward} square />}>

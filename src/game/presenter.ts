@@ -42,7 +42,7 @@ import { fogWithinReach, hiddenHexes } from '../render/board/fogBoard';
 import { reducedMotion } from '../app/display';
 import { THROW_TIME } from '../render/fx/dice3d';
 import type { GameHost, HostMessage } from './host';
-import { BOT_PACE, MAIN_HINT, animSpeed, animatorSpeed, emptyCounts, interactionSpots, showError, useUI, type Flight, type Interaction, type UIStore } from './store';
+import { BOT_PACE, MAIN_HINT, PAIRED_HINT, animSpeed, animatorSpeed, emptyCounts, interactionSpots, showError, useUI, type Flight, type Interaction, type UIStore } from './store';
 import { decisionFor, moduleActions, refreshedPick, spotOf, stagedStep } from './moduleActions';
 import { decisionText } from './decisions';
 import { handPick } from './handPicks';
@@ -536,7 +536,7 @@ export class Presenter {
     const store = ui();
     if (this.spectating) {
       // (Online, from the quay or a seat given up, it's "Watching", as the room's link says.)
-      store.set({ interaction: { kind: 'idle' }, hint: s.phase === 'gameOver' ? '' : `${this.host.scripted ? `Replay · turn ${Math.max(1, s.turn)}` : this.host.remote ? 'Watching' : 'Spectating'} · ${s.players[s.currentPlayer].name}'s turn` });
+      store.set({ interaction: { kind: 'idle' }, hint: s.phase === 'gameOver' ? '' : `${this.host.scripted ? `Replay · turn ${Math.max(1, s.turn)}` : this.host.remote ? 'Watching' : 'Spectating'} · ${s.players[s.currentPlayer].name}'s ${isPairedTurn(s) ? 'paired build' : 'turn'}` });
       if (s.phase === 'gameOver') store.set({ modal: 'gameover' });
       return;
     }
@@ -545,6 +545,10 @@ export class Presenter {
     let interaction = store.interaction;
     let modal = store.modal;
     if (modal === 'discard' || modal === 'steal') modal = null;
+    // Close turn-owned dialogs once the turn passes or the phase no longer permits them.
+    if (modal === 'trade' && (!mine || s.phase !== 'main' || isPairedTurn(s))) modal = null;
+    if ((modal === 'bank' || modal === 'invention' || modal === 'monopoly') && (!mine || (s.phase !== 'main' && s.phase !== 'roll'))) modal = null;
+    if ((modal === 'invention' || modal === 'monopoly') && isPairedTurn(s)) modal = null;
     // A hand pick opens its dialog when it falls to you, once: closed, the dock's card opens it again.
     const cards = handPick(s, me);
     if (!cards) {
@@ -613,7 +617,7 @@ export class Presenter {
         ? `Waiting for ${this.names(waiting)} to answer`
         : interaction.kind === 'idle'
           ? isPairedTurn(s)
-            ? 'Paired build — build, buy or trade with the supply'
+            ? PAIRED_HINT
             : MAIN_HINT
           : '';
     } else if (s.phase === 'gameOver') {
@@ -844,7 +848,8 @@ export class Presenter {
       case 'pairedTurnStarted': {
         const p = e.player;
         if (this.isMe(p)) {
-          sfx.play('bell', { volume: 0.62, rate: 1.04 });
+          // Use yourTurn's priority-2 cue so brisk 6-player turns never drop or crush the paired-build chime.
+          sfx.play('yourTurn', { volume: 0.72, rate: 1.08 });
           store.pushBanner({ title: 'Paired build', subtitle: 'Build, buy or trade with the supply', tone: 'player', player: p }, 2000);
         }
         this.log(p, this.isMe(p) ? '— Paired build (you) —' : `— Paired build (${this.name(p)}) —`);

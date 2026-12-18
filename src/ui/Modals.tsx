@@ -376,7 +376,7 @@ export function keptOffer(): { give: CardCounts; get: CardCounts; to: PlayerId[]
  * switches without the dialog closing.
  */
 function TradeDialog() {
-  const paired = useUI((s) => !!s.view && isPairedTurn(s.view));
+  const paired = useUI((s) => !!s.view && isPairedTurn(s.view) && s.view.currentPlayer === s.me);
   const tab = useUI((s) => (s.modal === 'bank' ? 'supply' : 'players'));
   if (paired) {
     return (

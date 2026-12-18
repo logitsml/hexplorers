@@ -1427,7 +1427,7 @@
   z-index: 6;
   width: max-content;
   /* As wide as it needs, up to what the window has room for beside the panels. */
-  max-width: min(340px, calc(100vw - var(--players-w) - 4 * var(--edge)));
+  max-width: min(340px, calc(100vw / var(--ui-scale, 1) - var(--players-w) - 4 * var(--edge)));
   text-wrap: pretty;
   overflow-wrap: anywhere;
   padding: 7px 11px;
@@ -1552,7 +1552,7 @@ body:has(.modal-backdrop) .quality-toast {
   right: 0;
   margin-inline: auto;
   width: max-content;
-  max-width: calc(100vw - 2 * max(var(--players-w), 220px) - 60px);
+  max-width: calc(100vw / var(--ui-scale, 1) - 2 * max(var(--players-w), 220px) - 60px);
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -1582,7 +1582,7 @@ body:has(.modal-backdrop) .quality-toast {
   right: 0;
   margin-inline: auto;
   width: max-content;
-  max-width: calc(100vw - 2 * max(var(--players-w), 220px) - 60px);
+  max-width: calc(100vw / var(--ui-scale, 1) - 2 * max(var(--players-w), 220px) - 60px);
   text-align: center;
   /* (One line when it fits; a long refusal in a narrower window wraps inside the parchment rather than out of it.) */
   text-wrap: balance;
@@ -1619,6 +1619,11 @@ body:has(.modal-backdrop) .quality-toast {
 @media (max-width: 1000px) {
   .hand-wrap {
     left: var(--edge);
+  }
+
+  /* With 5–6 player panels reaching near the bottom edge, keep the hand clear of the players column. */
+  .ui-layer:has(.players.many) .hand-wrap {
+    left: calc(var(--players-w) + 2 * var(--edge));
   }
 }
 
@@ -4856,6 +4861,38 @@ body:has(.modal-backdrop) .quality-toast {
   .players:has(> .ledger) > .view-toggle {
     height: 32px;
   }
+
+  /* Keep 5–6 players + folded ledger + 3D/2D toggle tighter than 4p so nothing overflows 560px windows. */
+  .players.many:has(> .ledger) {
+    gap: 2px;
+  }
+
+  .players.many:has(> .ledger) .player-panel {
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    padding: 2px 8px 2px 5px;
+    row-gap: 1px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .avatar {
+    width: 26px;
+    height: 26px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .face {
+    font-size: 11px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .pname {
+    font-size: 12px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .vp {
+    font-size: 16px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .stat {
+    font-size: 11px;
+  }
 }
 
 /* Small windows have no room for the log's few lines: it shows the newest one, and its toggle
@@ -6158,9 +6195,9 @@ kbd {
   gap: inherit;
 }
 
-/* Five or six chips on a phone: keep one row beside the menu bar, scrolling horizontally without clipping the tapped player popover. */
+/* Five or six chips on a phone: keep one row beside the menu bar, scrolling horizontally without clipping the tapped player popover or active chip glow. */
 .pchips.many {
-  max-width: calc(100vw - var(--left) - var(--right) - 96px);
+  max-width: calc(100vw / var(--ui-scale, 1) - var(--left) - var(--right) - 96px);
 }
 
 .pchips.many .pchips-row {
@@ -6168,8 +6205,8 @@ kbd {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
-  padding: 3px 3px 10px;
-  margin: -3px -3px -10px;
+  padding: 8px 8px 12px;
+  margin: -8px -8px -12px;
 }
 
 .pchips.many .pchips-row::-webkit-scrollbar {
@@ -6178,14 +6215,34 @@ kbd {
 
 .pchips.many .pchip {
   flex-shrink: 0;
-  height: 36px;
+  height: 38px;
   padding: 2px 7px 2px 2px;
   gap: 4px;
 }
 
 .pchips.many .pchip-face {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
+}
+
+.pchip-paired {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-body);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  color: #fffaf0;
+  background: var(--wood-2);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
 }
 
 .pchips.many .pchip-vp {
@@ -10067,6 +10124,19 @@ button.stack {
   }
 }
 
+/* Five or six players leave less vertical room under the stack: float the open ledger on laptop heights too. */
+@media (min-width: 961px) and (min-height: 501px) and (max-height: 820px), (min-width: 701px) and (min-height: 501px) and (max-height: 820px) and (pointer: fine) {
+  .players.many > .ledger:not(.closed, .sheet) {
+    position: absolute;
+    z-index: 1;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: min(460px, 100%);
+    box-shadow: var(--shadow), 0 -6px 24px rgba(0, 0, 0, 0.25);
+  }
+}
+
 /* (The ledger's own pill sits on its paper: the column's fade ends just above the panel's foot.) */
 .ledger-scroll .more-pill {
   bottom: 0;
@@ -11279,6 +11349,8 @@ svg.gb-key {
 
 .al-to {
   flex-basis: 100%;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 /* ----- phones: touch targets of at least 44px, and room for the board */

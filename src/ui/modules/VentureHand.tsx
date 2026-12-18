@@ -9,7 +9,7 @@
 // hand, and the Learning ability's pick, in CardPicks.tsx.
 
 import { useMemo, useState } from 'react';
-import type { Action, GameState, PlayerId, Track } from '../../engine';
+import { isPairedTurn, type Action, type GameState, type PlayerId, type Track } from '../../engine';
 import { useUI } from '../../game/store';
 import { CARD_NAMES, TRACK_ICON, asset } from '../../game/names';
 import { legalOf, listOf, meFirst, topOf } from '../../game/modulePanels';
@@ -44,6 +44,7 @@ function playReason(s: GameState, me: PlayerId, card: VentureId, legal: Play[], 
   if (!def.play) return 'Spent with an improvement, for one commodity less';
   if (legal.length) return null;
   if (busy) return 'Wait for the last move to finish';
+  if (isPairedTurn(s)) return 'Ventures wait for your own turn';
   const now = whyNotNow(def.beforeRoll ? 'roll' : 'main');
   if (now) return def.beforeRoll && now === 'Only before you roll' ? 'Played before you roll' : now;
   // (The card's own reason is the engine's, so it can't drift from the options it offers.)

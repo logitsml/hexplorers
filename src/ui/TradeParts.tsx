@@ -4,7 +4,8 @@
 // trade is then the same few taps whoever it's with, and the deal always says what it is.
 
 import { useState, type ReactNode } from 'react';
-import { CARDS, type Card, type CardCounts } from '../engine';
+import { CARDS, resourceSupply, type Card, type CardCounts } from '../engine';
+import { useUI } from '../game/store';
 import { CARD_ICON, CARD_NAMES, asset } from '../game/names';
 import { LineIcon } from './LineIcons';
 import { explain } from './why';
@@ -153,6 +154,7 @@ export const cardItems = (rc: CardCounts, kinds: readonly Card[]): DealItem[] =>
  * A kind goes one way only. `open`: asking for nothing is allowed, an open offer the others bid on.
  */
 export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, giveLabel = 'You give', getLabel = 'You get', pick = false, startSide = 'give' }: { give: CardCounts; get: CardCounts; onGive: (v: CardCounts) => void; onGet: (v: CardCounts) => void; kinds: readonly Card[]; mine: CardCounts; open?: boolean; giveLabel?: string; getLabel?: string; pick?: boolean; startSide?: 'give' | 'get' }) {
+  const maxAsk = useUI((s) => resourceSupply(s.view?.players.length ?? 4));
   const less = (rc: CardCounts, r: string) => ({ ...rc, [r]: Math.max(0, rc[r as Card] - 1) });
   // `pick` (Sea Glass): one grid of tiles, for whichever side was tapped last; what you get reads "You want".
   const [side, setSide] = useState<'give' | 'get'>(startSide);
@@ -170,7 +172,7 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
     name: CARD_NAMES[r],
     sub: get[r] ? `${get[r]} asked` : 'ask',
     picked: get[r],
-    off: give[r] > 0 ? `You're giving ${CARD_NAMES[r].toLowerCase()}` : get[r] >= 19 ? 'That’s all there are' : null,
+    off: give[r] > 0 ? `You're giving ${CARD_NAMES[r].toLowerCase()}` : get[r] >= maxAsk ? 'That’s all there are' : null,
   }));
   const addGive = (r: string, shift = false) => {
     const k = r as Card;
@@ -181,7 +183,7 @@ export function CardDeal({ give, get, onGive, onGet, kinds, mine, open = false, 
   };
   const addGet = (r: string, shift = false) => {
     const k = r as Card;
-    const next = Math.min(19, get[k] + (shift ? 2 : 1));
+    const next = Math.min(maxAsk, get[k] + (shift ? 2 : 1));
     if (next === get[k]) return;
     sfx.play('cardLand', { volume: 0.56, rate: 1.06 });
     onGet({ ...get, [k]: next });

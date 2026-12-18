@@ -729,6 +729,7 @@ export function devReason(view: GameState, me: PlayerId, busy: boolean, g: Retur
   if (g.ready === 0) return 'Bought this turn: playable from your next turn';
   if (view.currentPlayer !== me) return 'Playable on your turn';
   if (busy) return 'Wait for the last move to finish';
+  if (isPairedTurn(view)) return 'Development cards wait for your own turn';
   if (view.devCardPlayedThisTurn) return 'One development card a turn, and you have played yours';
   if (view.phase !== 'roll' && view.phase !== 'main') return 'Finish the current step first';
   if (g.type === 'roadBuilding') return 'No free edge joins your roads';
@@ -1172,11 +1173,26 @@ function Actions() {
         )}
         {/* (Sea Glass: one Trade button, its dialog's tabs holding the players and the supply.) */}
         {glass && (
-          <ReasonButton className="btn trade-btn" reason={why.trade && why.bank} onClick={() => openModal(why.trade ? 'bank' : 'trade')} title={`Trade with players${tradeKey ? ` (${tradeKey})` : ''} or the supply${supplyKey ? ` (${supplyKey})` : ''}`}>
-            <Icon name="trade" size={20} /> Trade
+          <ReasonButton
+            className="btn trade-btn"
+            reason={why.trade && why.bank}
+            onClick={() => openModal(pairedMine || why.trade ? 'bank' : 'trade')}
+            title={
+              pairedMine
+                ? `Trade with the supply${supplyKey ? ` (${supplyKey})` : ''}`
+                : `Trade with players${tradeKey ? ` (${tradeKey})` : ''} or the supply${supplyKey ? ` (${supplyKey})` : ''}`
+            }
+          >
+            <Icon name={pairedMine ? 'harbour' : 'trade'} size={20} /> {pairedMine ? 'Supply' : 'Trade'}
           </ReasonButton>
         )}
-        <ReasonButton className="btn end-btn" reason={why.end} onClick={() => endTurn()} title={endKey ? `${pairedMine ? 'Finish your paired build' : 'End your turn'} (${endKey})` : pairedMine ? 'Finish your paired build' : 'End your turn'} aria-label={confirmEnd ? 'Press again to end turn' : pairedMine ? 'Done building' : 'End turn'}>
+        <ReasonButton
+          className="btn end-btn"
+          reason={why.end}
+          onClick={() => endTurn()}
+          title={endKey ? `${pairedMine ? 'Finish your paired build' : 'End your turn'} (${endKey})` : pairedMine ? 'Finish your paired build' : 'End your turn'}
+          aria-label={confirmEnd ? (pairedMine ? 'Press again to finish' : 'Press again to end turn') : pairedMine ? 'Done building' : 'End turn'}
+        >
           <Morph>{confirmEnd ? (pairedMine ? 'Press again to finish' : 'Press again to end turn') : pairedMine ? 'Done building' : 'End turn'}</Morph>
           <LineIcon name="arrowRight" size={18} />
         </ReasonButton>

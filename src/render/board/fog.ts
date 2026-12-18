@@ -42,7 +42,7 @@ import { isLand, type Board, type GameState } from '../../engine';
 import { HEX_APOTHEM, SEA_LEVEL, hexSdf } from './layout';
 import { fogNumber, hiddenHexes, shownBoard } from './fogBoard';
 import { seenBoard } from '../../engine/modules/sea/fog';
-import { MAX_TILES, pooled, type TileEffects } from './materials';
+import { pooled, type TileEffects } from './materials';
 import { particleDepth } from '../util/sceneDepth';
 import { windDir } from '../env/wind';
 import { release } from './release';
@@ -59,8 +59,8 @@ import { sfx } from '../../audio/sfx';
 import { LampLights } from '../fx/lampLights';
 import { Noise } from '../util/noise';
 
-/** Hex ids the fog's per-hex values reach (a sea map's land runs to MAX_TILES; 5–6p sea maps run further). */
-const FOG_HEXES = MAX_TILES + 59;
+/** Compact fog slots for per-hex clear/reach uniforms (allows hidden hex ids up to MAX_HEXES). */
+const FOG_HEXES = 128;
 
 /** The fog's own noise, for the ragged edges of its footprint. */
 const fogNoise = new Noise(907);
@@ -137,13 +137,14 @@ function hexRadius(a: number) {
  * the rest). The shader shares the mist out between neighbouring hexes by those, so the discs'
  * overlaps add up to one even bank, while towards open water it spills out freely.
  */
-function bankGeometry(board: Board, hidden: number[]): THREE.BufferGeometry {
+function bankGeometry(board: Board, hidden: number[], slots: ReadonlyMap<number, number>): THREE.BufferGeometry {
   const RINGS = 6, SEGS = 36;
   const pos: number[] = [], hex: number[] = [], layer: number[] = [], centre: number[] = [], sidesA: number[] = [], sidesB: number[] = [];
   const idx: number[] = [];
   const fogged = hidden.map((id) => board.hexes[id]);
   for (const id of hidden) {
     const h = board.hexes[id];
+    const slot = slots.get(id) ?? 0;
     const side = SIDES.map(([dx, dz]) => (fogged.some((o) => Math.hypot(o.x - h.x - dx * 2 * HEX_APOTHEM, o.z - h.z - dz * 2 * HEX_APOTHEM) < 0.1) ? 1 : 0));
     for (let l = 0; l < LAYERS; l++) {
       const u = l / (LAYERS - 1);
@@ -157,7 +158,7 @@ function bankGeometry(board: Board, hidden: number[]): THREE.BufferGeometry {
           const a = (s / SEGS) * Math.PI * 2;
           const rad = f * (hexRadius(a) + SPILL);
           pos.push(h.x + Math.cos(a) * rad, y, h.z + Math.sin(a) * rad);
-          hex.push(id);
+          hex.push(slot);
           layer.push(u);
           centre.push(h.x, h.z);
           sidesA.push(side[0], side[1], side[2]);
@@ -344,12 +345,23 @@ export class FogBank {
     this.unsub = world.onFrame((dt) => this.update(dt));
   }
 
+  /** Compact slot index (0..FOG_HEXES-1) for each currently hidden hex id, so custom maps with >120 hexes work. */
+  private slots = new Map<number, number>();
+
   /** The bank's mesh over the hexes still face down (rebuilt as they turn up: it's small). */
   private rebuildBank() {
     this.dropBank();
-    const ids = [...this.hidden].filter((h) => h < FOG_HEXES && this.board.hexes[h]);
+    const prevReach = new Map<number, number>();
+    for (const [h, slot] of this.slots) prevReach.set(h, reaching[slot]);
+    const ids = [...this.hidden].filter((h) => this.board.hexes[h]).slice(0, FOG_HEXES);
+    this.slots.clear();
+    for (let i = 0; i < FOG_HEXES; i++) clearing[i] = reaching[i] = 0;
+    ids.forEach((h, i) => {
+      this.slots.set(h, i);
+      reaching[i] = prevReach.get(h) ?? 0;
+    });
     if (!ids.length) return;
-    const mesh = new THREE.Mesh(bankGeometry(this.board, ids), bankMaterial(this.world.effects, this.world.particles.mist.light));
+    const mesh = new THREE.Mesh(bankGeometry(this.board, ids, this.slots), bankMaterial(this.world.effects, this.world.particles.mist.light));
     mesh.renderOrder = 20;
     mesh.frustumCulled = false;
     mesh.name = 'fog';
@@ -395,7 +407,7 @@ export class FogBank {
     if (this.murky !== (this.world.boardGroup.visible && this.hidden.size > 0)) this.paintSea();
     if (!this.hidden.size || !this.world.boardGroup.visible) return;
     flicker.value = this.world.weather.gentle() ? 0 : 1;
-    for (const h of this.hidden) if (h < FOG_HEXES) reaching[h] += ((this.reach.has(h) ? 1 : 0) - reaching[h]) * Math.min(1, dt * 1.5);
+    for (const [h, slot] of this.slots) reaching[slot] += ((this.reach.has(h) ? 1 : 0) - reaching[slot]) * Math.min(1, dt * 1.5);
     // Now and then, far off in it, a foghorn.
     this.hornTimer -= dt;
     if (this.hornTimer <= 0) {
@@ -644,19 +656,20 @@ export class FogBank {
         });
       }
     }
+    const slot = this.slots.get(hex);
     await w.animator.tween({
       duration: calm ? 0.8 : 1.6,
       easing: ease.outCubic,
       update: (t) => {
         if (!this.live()) return;
-        if (hex < FOG_HEXES) clearing[hex] = t;
+        if (slot !== undefined) clearing[slot] = t;
         ocean?.fogClear.value.set(x, z, t);
       },
     }).promise;
     if (!this.live()) return;
     this.rebuildBank();
     this.paintSea();
-    if (hex < FOG_HEXES) clearing[hex] = 0;
+    if (slot !== undefined) clearing[slot] = 0;
   }
 
   /**

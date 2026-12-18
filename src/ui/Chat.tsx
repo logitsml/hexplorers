@@ -1,7 +1,7 @@
 import { Suspense, lazy, memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
 import { useUI, type ChatLine } from '../game/store';
-import { hasResources, mightHold } from '../engine';
+import { hasResources, isPairedTurn, mightHold } from '../engine';
 import { session } from '../app/session';
 import { PLAYER_PALETTE } from '../render/board/pieces';
 import { sfx } from '../audio/sfx';
@@ -209,7 +209,7 @@ function OfferButton({ line }: { line: ChatLine }) {
   const ok = useUI((s) => {
     const o = line.offer;
     const v = s.view;
-    if (!o || !v || s.busy || v.currentPlayer !== s.me || v.phase !== 'main' || v.trade) return false;
+    if (!o || !v || s.busy || v.currentPlayer !== s.me || v.phase !== 'main' || v.trade || isPairedTurn(v)) return false;
     return hasResources(v.players[s.me].hand, o.give) && mightHold(v, s.me, o.to, o.get);
   });
   if (!ok) return null;

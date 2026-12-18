@@ -4,7 +4,7 @@
 // one that wins a seat with a choice of cities becomes a pick on the board.
 
 import { memo, useMemo, useState } from 'react';
-import type { Action, GameState, PlayerId, Track } from '../../engine';
+import { isPairedTurn, type Action, type GameState, type PlayerId, type Track } from '../../engine';
 import { useUI } from '../../game/store';
 import { CARD_ICON, TRACK_ICON, asset } from '../../game/names';
 import { TRACK_NAMES } from '../../game/tableWords';
@@ -143,7 +143,7 @@ export function GuildBoard() {
   const [hoist, setHoist] = useState(false);
   if (!view?.ext.guilds) return null;
   const g = view.ext.guilds;
-  const hasHoist = g.hands[me]?.includes('hoist');
+  const hasHoist = !isPairedTurn(view) && g.hands[me]?.includes('hoist');
   const die = g.eventDie;
   return (
     <div className="guild-board">

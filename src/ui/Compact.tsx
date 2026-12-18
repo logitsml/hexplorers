@@ -23,6 +23,7 @@ import { SeatMark } from './SeatMark';
 import { ChipClock, Presence } from './Presence';
 import { ChatButton, SpeechBubble } from './Chat';
 import { BuildButton, ExtraBuildButton, LogText, PlayerPanel, ReasonButton, awaitsAnswerFrom, buildsRow, devGroups, isWaitingOn, useReasons } from './Hud';
+import { marksOf } from './modules/standings';
 import { buildNote, placingText } from './why';
 import { CloseIcon, LineIcon } from './LineIcons';
 
@@ -105,18 +106,19 @@ function PlayerChip({ state, id, me, open, thinking, onToggle }: { state: GameSt
   const pal = PLAYER_PALETTE[p.color];
   const held = total(useHand(id));
   const active = state.currentPlayer === id && state.phase !== 'gameOver';
+  const paired = active && isPairedTurn(state);
   const vp = id === me || state.phase === 'gameOver' ? totalVictoryPoints(state, id) : publicVictoryPoints(state, id);
-  const awards = state.longestRoadHolder === id || state.largestArmyHolder === id;
+  const awards = state.longestRoadHolder === id || state.largestArmyHolder === id || marksOf(state, id).length > 0;
   // (Others' hands over their wall-aware limit are at risk on a seven: their count turns warm.)
   const many = held > handLimit(state, id) && id !== me;
   return (
     <div className="pchip-wrap" style={{ ['--pc' as string]: pal.ui }}>
       <button
         type="button"
-        className={`pchip${active ? ' active' : ''}${open ? ' open' : ''}`}
+        className={`pchip${active ? ' active' : ''}${paired ? ' paired' : ''}${open ? ' open' : ''}`}
         data-anchor={`player-${id}`}
         aria-expanded={open}
-        aria-label={`${p.name}${id === me && p.name !== 'You' ? ' (you)' : ''}: ${vp} victory points, ${held} resource card${held === 1 ? '' : 's'}${active ? (id === me ? ', your turn' : ', their turn') : ''}${thinking ? ', thinking' : ''}. Show details`}
+        aria-label={`${p.name}${id === me && p.name !== 'You' ? ' (you)' : ''}: ${vp} victory points, ${held} resource card${held === 1 ? '' : 's'}${paired ? (id === me ? ', your paired build' : ', their paired build') : active ? (id === me ? ', your turn' : ', their turn') : ''}${thinking ? ', thinking' : ''}. Show details`}
         onClick={onToggle}
       >
         <span className="pchip-face">
@@ -136,6 +138,7 @@ function PlayerChip({ state, id, me, open, thinking, onToggle }: { state: GameSt
           </span>
         </span>
         {awards && <span className="pchip-award" aria-hidden />}
+        {paired && <span className="pchip-paired" aria-hidden>P</span>}
         {/* (Online the seat's clock, where it has one, stands where the thinking dots would.) */}
         <ChipClock player={id}>
           {thinking && (

@@ -7,7 +7,7 @@
 // legalActions lists; a greyed one says why.
 
 import { useState } from 'react';
-import { RESOURCES, type Action, type GameState, type PlayerId, type Track } from '../../engine';
+import { RESOURCES, isPairedTurn, type Action, type GameState, type PlayerId, type Track } from '../../engine';
 import { useUI } from '../../game/store';
 import { CARD_ICON, CARD_NAMES, TOKEN_ICON, TRACK_ICON, asset } from '../../game/names';
 import { TRACK_NAMES } from '../../game/tableWords';
@@ -31,8 +31,8 @@ const BUYS: FishBuy[] = ['blocker', 'steal', 'route', 'card'];
 /** The same tokens, in any order. */
 const samePay = (a: readonly Token[], b: readonly Token[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
-/** Why fish can't be spent now: they can before or after the roll, on your own turn, with nothing owed. */
-const notNow = (s: GameState) => whyNotNow(s.phase === 'roll' ? 'roll' : 'main');
+/** Why fish can't be spent now: they can before or after the roll, on your own full turn, with nothing owed. */
+const notNow = (s: GameState) => (isPairedTurn(s) ? 'Fish wait for your own turn' : whyNotNow(s.phase === 'roll' ? 'roll' : 'main'));
 
 /** What a buy is called at this table (a ship goes with a road at sea; the guilds' ventures stand in for the cards). */
 function buyName(s: GameState, buy: FishBuy): string {
@@ -98,7 +98,13 @@ function Boot({ s, me }: { s: GameState; me: PlayerId }) {
           ))}
         </div>
       ) : (
-        <p className="mp-sub">{s.currentPlayer === me ? 'Nobody with more points showing than you can take it.' : 'On your turn you may pass it to a player with more points showing.'}</p>
+        <p className="mp-sub">
+          {s.currentPlayer === me
+            ? isPairedTurn(s)
+              ? 'You can pass the Soggy Boot on your own full turn.'
+              : 'Nobody with more points showing than you can take it.'
+            : 'On your turn you may pass it to a player with more points showing.'}
+        </p>
       )}
     </div>
   );
@@ -244,7 +250,7 @@ export function FishNets() {
             {fishCosts(view).take}
           </span>
           <span className="fn-buy-name">Take a resource</span>
-          <ToSupply>On the Supply tab</ToSupply>
+          <ToSupply reason={isPairedTurn(view) ? 'Fish wait for your own turn' : undefined}>On the Supply tab</ToSupply>
         </div>
       )}
       <p className="mp-sub">

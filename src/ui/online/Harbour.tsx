@@ -226,7 +226,7 @@ export default function Harbour() {
                 </small>
               </h3>
               {!me && !watch && open && <ComeAboard profile={profile} onProfile={keep} onClaim={() => claim(open.seat)} />}
-              <ul className={`seats${room.seats.length >= 5 ? ' many' : ''}`} aria-label="Seats">
+              <ul className={`seats${seats.length >= 5 ? ' many' : ''}`} aria-label="Seats">
                 {seats.map((s) => (
                   <SeatCard key={s.seat} seat={s} mine={me?.seat === s.seat} host={hosting} canClaim={!me && !watch} isHostSeat={room.host === String(s.seat) || (!!s.user && room.host === s.user)} onClaim={() => claim(s.seat)} difficulty={room.settings.botDifficulty} />
                 ))}
@@ -290,16 +290,21 @@ function HarbourBar({ seats, settings, hostName, hosting, playing, watch }: { se
   }, [armed]);
   const others = seats.filter((s) => s.kind === 'human' && !(room && (room.host === s.user || room.host === String(s.seat))));
   const waiting = others.filter((s) => !s.ready && s.online !== false);
+  const offline = others.filter((s) => !s.ready && s.online === false);
   const open = seats.filter((s) => s.kind === 'open').length;
-  const blocked = open > 0 && !settings.botsFill;
+  const unfilled = open + offline.length;
+  const blocked = unfilled > 0 && !settings.botsFill;
+  const needsConfirm = waiting.length > 0 || (offline.length > 0 && settings.botsFill);
+  const unready = [...waiting, ...offline];
   const names = (xs: SeatInfo[]) => (xs.length === 1 ? xs[0].name : xs.length === 2 ? `${xs[0].name} and ${xs[1].name}` : `${xs.length} people`);
   let status: string;
   if (playing) status = 'Setting sail: the island is rising…';
   else if (watch) status = 'You’re watching from the quay. The voyage starts when the host sets sail.';
   else if (hosting) {
     status =
-      blocked ? `${open === 1 ? 'A seat is' : `${open} seats are`} still empty, and you’ve set empty seats to stay empty.`
+      blocked ? `${unfilled === 1 ? 'A seat is' : `${unfilled} seats are`} still open, and you’ve set empty seats to stay empty.`
       : waiting.length ? `Waiting for ${names(waiting)} to be ready. You can set sail anyway.`
+      : offline.length ? `Waiting for ${names(offline)} to come aboard. Setting sail now lets the crew sail their ${offline.length === 1 ? 'seat' : 'seats'}.`
       : others.length ? 'Everyone’s ready. Set sail when you like.'
       : open ? `Invite people with the code, or set sail now: the crew sails ${open === 1 ? 'the empty seat' : 'the empty seats'}.`
       : 'Set sail when you like.';
@@ -307,14 +312,14 @@ function HarbourBar({ seats, settings, hostName, hosting, playing, watch }: { se
   else status = 'Take a seat to play.';
   const start = () => {
     press();
-    if (waiting.length && !armed) return setArmed(true);
+    if (needsConfirm && !armed) return setArmed(true);
     setArmed(false);
     session.room?.start(waiting.length > 0);
   };
   return (
     <div className="title-actions harbour-actions harbour-bar">
       <p className="harbour-status" role="status" aria-live="polite">
-        <Morph>{status}</Morph>
+        {status}
       </p>
       {/* (The host's Set sail is their word: only the others say they're ready.) */}
       {me && !playing && me.kind === 'human' && !host && (
@@ -327,7 +332,7 @@ function HarbourBar({ seats, settings, hostName, hosting, playing, watch }: { se
       {hosting && !playing && (
         <button className={`btn gold large harbour-go${armed ? ' armed' : ''}`} onClick={start} aria-disabled={blocked} disabled={blocked}>
           <LineIcon name="ship" size={20} />
-          <Morph>{armed ? `Sail without ${names(waiting)} ready?` : 'Set sail'}</Morph>
+          <Morph>{armed ? (waiting.length ? `Sail without ${names(waiting)} ready?` : `Sail without ${names(unready)}?`) : 'Set sail'}</Morph>
         </button>
       )}
     </div>
@@ -657,9 +662,10 @@ function MySeat({ seat, profile, onProfile, onHandoff }: { seat: SeatInfo; profi
       onHandoff(`${roomUrl(code)}#seat=${handoff}`);
     }
   }, [handoff]);
-  // (Colours other people have: picked out of the room's seats, which change rarely.)
+  // (Colours other people have: picked out of the room's active seats, which change rarely.)
+  const seatCount = useOnline((s) => s.room?.settings.seats ?? 4);
   const seats = useOnline((s) => s.room?.seats);
-  const taken = useMemo(() => new Set(seats?.filter((x) => x.seat !== seat.seat && x.kind !== 'open').map((x) => x.color)), [seats, seat.seat]);
+  const taken = useMemo(() => new Set(seats?.slice(0, seatCount).filter((x) => x.seat !== seat.seat && x.kind !== 'open').map((x) => x.color)), [seats, seatCount, seat.seat]);
   // (What the table shows is the seat's: the face as the room has it, with the name being typed.)
   const face: Profile = { name, color: seat.color, avatar: seat.avatar ?? profile.avatar };
   const rename = () => {

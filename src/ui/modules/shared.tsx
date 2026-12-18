@@ -3,7 +3,7 @@
 // (queued while a presentation runs), and only ever moves legalActions listed.
 
 import type { Action, GameState, PlayerId } from '../../engine';
-import { useUI, type Interaction, type Settings } from '../../game/store';
+import { mainHint, useUI, type Interaction, type Settings } from '../../game/store';
 import { session } from '../../app/session';
 import { spotOf, stagedAsk, stagedStep, stagesOf, type SpotKind } from '../../game/moduleActions';
 import { PLAYER_PALETTE } from '../../render/board/pieces';
@@ -63,7 +63,9 @@ export function PaceSwitch({ label, checked, onChange }: { label: string; checke
 
 /** Put a pick away. */
 export function endPick() {
-  useUI.getState().set({ interaction: { kind: 'idle' }, choice: null });
+  const store = useUI.getState();
+  const restore = store.view?.phase === 'main' && store.view.currentPlayer === store.me && store.interaction.kind === 'pick';
+  store.set({ interaction: { kind: 'idle' }, choice: null, ...(restore ? { hint: mainHint(store.view) } : {}) });
   session.presenter?.syncMarkers();
 }
 

@@ -552,14 +552,27 @@
   background: color-mix(in srgb, var(--glass-accent-subtle) 85%, transparent);
   box-shadow: inset 0 0 0 1px var(--glass-accent-ring);
 }
+:root[data-look='glass'] .pchip-paired {
+  color: var(--glass-on-accent);
+  background: var(--glass-accent);
+}
 :root[data-look='glass'] .players.many .player-panel {
-  padding: 6px 12px 6px 8px;
+  padding: 5px 12px 5px 8px;
   column-gap: 9px;
   row-gap: 2px;
 }
 :root[data-look='glass'] .players.many .player-panel .pname { font-size: 13.5px; }
 :root[data-look='glass'] .players.many .player-panel .vp { font-size: 20px; }
 :root[data-look='glass'] .players.many .player-panel .stat { font-size: 12px; }
+@media (max-height: 700px) {
+  :root[data-look='glass'] .players.many .player-panel {
+    padding: 3px 10px 3px 6px;
+    column-gap: 7px;
+    row-gap: 1px;
+  }
+  :root[data-look='glass'] .players.many .player-panel .pname { font-size: 12.5px; }
+  :root[data-look='glass'] .players.many .player-panel .vp { font-size: 17px; }
+}
 
 /* --- The toolbar: a pill of round tools, the one that's on raised. --- */
 :root[data-look='glass'] .toolbar.parchment { height: 52px; align-items: center; padding: 6px; gap: 4px; border-radius: 999px; }
@@ -648,6 +661,14 @@
   }
   :root[data-look='glass'] .players:has(> .ledger) .player-panel .vp {
     font-size: 19px;
+  }
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel {
+    padding: 2px 8px 2px 5px;
+    row-gap: 1px;
+    column-gap: 6px;
+  }
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel .vp {
+    font-size: 16px;
   }
 }
 :root[data-look='glass'] .end-btn {
