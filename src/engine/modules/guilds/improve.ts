@@ -2,6 +2,7 @@
 
 import { cards as cardsOf } from '../../constants';
 import { type Ctx, assert, moveCards } from '../../ctx';
+import { isPairedTurn } from '../../rules';
 import type { GameState, PlayerId, Track } from '../../types';
 import { returnVenture, takeFromHand } from './deck';
 import { MAX_LEVEL, SEAT_LEVEL, TRACKS, TRACK_COMMODITY, citiesOf, guildsOf, levelCost, seatHolder, seatSites, seatVertex, trackFrozen } from './rules';
@@ -36,6 +37,7 @@ export function improveError(s: GameState, player: PlayerId, a: Omit<Improve, 't
   if (citiesOf(s, player).length === 0) return 'Improvements need a town.';
   if (trackFrozen(s, player, track)) return "That track's seat is cut off.";
   if (hoist !== undefined && typeof hoist !== 'boolean') return 'Invalid hoist.';
+  if (hoist && isPairedTurn(s)) return 'Ventures wait for your own turn.';
   if (hoist && !g.hands[player].includes('hoist')) return 'You have no hoist.';
   const cost = improveCost(s, player, track, !!hoist);
   if (s.players[player].hand[TRACK_COMMODITY[track]] < cost) return `You need ${cost} ${TRACK_COMMODITY[track]}.`;
@@ -54,7 +56,7 @@ export function improveError(s: GameState, player: PlayerId, a: Omit<Improve, 't
 export function improveOptions(s: GameState, player: PlayerId): Improve[] {
   const out: Improve[] = [];
   const g = guildsOf(s);
-  const hoists = g.hands[player].includes('hoist') ? [false, true] : [false];
+  const hoists = !isPairedTurn(s) && g.hands[player].includes('hoist') ? [false, true] : [false];
   for (const track of TRACKS) {
     const level = g.levels[player][track];
     if (level >= MAX_LEVEL) continue;

@@ -11,6 +11,7 @@ import {
   breaksRoute,
   hasResources,
   hexPips,
+  isPairedTurn,
   legalRoads,
   legalRobberHexes,
   legalSettlements,
@@ -225,9 +226,11 @@ function main(ctx: BotCtx): Action | null {
   if (land) return land;
   const plan = shipPlan(ctx);
   if (!plan) return null;
-  // Sailing on costs nothing when a loose ship can be shifted.
-  const shift = shiftShip(ctx, plan);
-  if (shift) return shift;
+  // Sailing on costs nothing when a loose ship can be shifted (full turns only).
+  if (!isPairedTurn(ctx.s)) {
+    const shift = shiftShip(ctx, plan);
+    if (shift) return shift;
+  }
   // Otherwise when sailing beats the best thing the base planner has in mind, or out of cards that
   // goal doesn't need.
   const top = ctx.rankedOptions()[0];

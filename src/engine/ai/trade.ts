@@ -2,7 +2,7 @@
 
 import { countsKey, emptyCards } from '../constants';
 import { tradeFits } from '../actions';
-import { hasResources, isOpenOffer, totalCards } from '../rules';
+import { hasResources, isOpenOffer, isPairedTurn, totalCards } from '../rules';
 import { mightHold } from '../tracker';
 import type { Action, PlayerId, Resource, CardCounts } from '../types';
 import { RESOURCES } from '../types';
@@ -110,7 +110,7 @@ function takeChance(ctx: BotCtx, o: PlayerId, oGives: CardCounts, oGets: CardCou
 
 /** A domestic offer that gets the bot closer to `goal`, or null. */
 export function proposeOffer(ctx: BotCtx, goal: BuildOption): Action | null {
-  if (!ctx.prof.domestic || ctx.mem.offersMade >= ctx.prof.offersPerTurn) return null;
+  if (isPairedTurn(ctx.s) || !ctx.prof.domestic || ctx.mem.offersMade >= ctx.prof.offersPerTurn) return null;
   const need = missingFor(ctx.hand, goal.stepCost);
   const missing = totalCards(need);
   if (missing === 0 || missing > 2) return null;

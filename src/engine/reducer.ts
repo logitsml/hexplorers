@@ -116,6 +116,7 @@ export function loseGame(ctx: Ctx, reason: string) {
   if (isOver(s)) return;
   s.phase = 'gameOver';
   s.winner = null;
+  delete s.pairedFrom;
   s.trade = null;
   s.pending = [];
   ctx.emit({ type: 'gameLost', reason });
@@ -150,6 +151,7 @@ function startPairedTurn(ctx: Ctx, from: PlayerId, player: PlayerId) {
   s.currentPlayer = player;
   s.phase = 'main';
   s.hasRolled = true;
+  s.dice = null;
   s.devCardPlayedThisTurn = true;
   s.resumePhase = null;
   s.trade = null;
@@ -167,6 +169,7 @@ function passTurn(ctx: Ctx) {
   const s = ctx.s;
   if (isPairedTurn(s)) {
     const next = (s.pairedFrom! + 1) % s.players.length;
+    if (modulesOf(s).length > 0) refreshAwards(ctx);
     ctx.emit({ type: 'pairedTurnEnded', player: s.currentPlayer });
     delete s.pairedFrom;
     s.turn++;

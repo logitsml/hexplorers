@@ -3,7 +3,7 @@
 
 import type { BotCtx } from '../../ai/context';
 import { nameOil } from '../../ai/robber';
-import { hexPips, hasResources } from '../../rules';
+import { hexPips, hasResources, isPairedTurn } from '../../rules';
 import type { Action, Pending, PlayerId, Resource } from '../../types';
 import { RESOURCES } from '../../types';
 import type { ModuleBot } from '../api';
@@ -207,6 +207,7 @@ function bootGiver(ctx: BotCtx): number {
 }
 
 function wish(ctx: BotCtx, beforeRoll: boolean): Action | null {
+  if (isPairedTurn(ctx.s)) return null;
   const from = ctx.s.currentPlayer === ctx.me ? bootGiver(ctx) : -1;
   const acts = legalFisheries(ctx.s, ctx.me) as FisheriesAction[];
   if (acts.length === 0) return null;

@@ -4,7 +4,7 @@
 // from the module's own legal lists, so it can't drift from the rules.
 
 import { TERRAIN_RESOURCE } from '../../constants';
-import { hexPips, numbersOf, totalVictoryPoints } from '../../rules';
+import { hexPips, isPairedTurn, numbersOf, totalVictoryPoints } from '../../rules';
 import type { Action, Card, CardCounts, GameState, Pending, PlayerId, Resource, Track } from '../../types';
 import { RESOURCES } from '../../types';
 import type { BotCtx } from '../../ai/context';
@@ -476,10 +476,12 @@ export const guildsBot: ModuleBot = {
     // Commodities buy improvements and nothing else: spend them first.
     const imp = chooseImprovement(ctx);
     if (imp) return imp;
-    for (const card of new Set(guildsOf(s).hands[ctx.me])) {
-      if (card === 'hidden') continue;
-      const a = judge(ctx, card);
-      if (a) return a;
+    if (!isPairedTurn(s)) {
+      for (const card of new Set(guildsOf(s).hands[ctx.me])) {
+        if (card === 'hidden') continue;
+        const a = judge(ctx, card);
+        if (a) return a;
+      }
     }
     return tradeCommodities(ctx);
   },

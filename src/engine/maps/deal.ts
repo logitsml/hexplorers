@@ -34,7 +34,7 @@ const DEAL_SALT = 0x6d61702e;
 /** The classic island as board.ts lays it out: the beginner set-up, a random 19-hex deal (3–4p), or the 30-hex classic island (5–6p). */
 const classic = (options: GameOptions, rng: Rng) =>
   options.playerCount >= 5
-    ? classicSpec56(randomLayout56(rng, options.numberPlacement, options.modules.length > 0))
+    ? classicSpec56(randomLayout56(rng, options.numberPlacement, options.modules.some((id) => Boolean(MODULES[id].hooks?.shapeMap))))
     : classicSpec(options.layout === 'beginner' ? beginnerLayout() : randomLayout(rng, options.numberPlacement));
 
 /** The maps laid out or grown afresh each game. */

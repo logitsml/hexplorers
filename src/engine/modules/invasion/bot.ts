@@ -9,7 +9,7 @@
 import type { BotCtx, BuildOption } from '../../ai/context';
 import { bankAction, bankPlan, proposeOffer } from '../../ai/trade';
 import { isLand } from '../../constants';
-import { COIN_BUYS_PER_TURN, COINS_PER_RESOURCE, hasResources, hexPips, usesCoins } from '../../rules';
+import { COIN_BUYS_PER_TURN, COINS_PER_RESOURCE, hasResources, hexPips, isPairedTurn, usesCoins } from '../../rules';
 import type { Action, CardCounts, GameState, Pending, PlayerId, Resource } from '../../types';
 import { RESOURCES } from '../../types';
 import type { ModuleBot } from '../api';
@@ -392,7 +392,7 @@ function mainMove(ctx: BotCtx): Action | null {
   const s = ctx.s;
   const ranked = ctx.rankedOptions();
   const goal = ranked[0];
-  if (musterDeckInPlay(s)) {
+  if (!isPairedTurn(s) && musterDeckInPlay(s)) {
     const value = musterValue(ctx);
     const option: BuildOption = { kind: 'devCard', value, cost: MUSTER_COST, stepCost: MUSTER_COST, step: { type: 'invasion/buy' } };
     const score = value / (1 + ctx.prof.waitDiscount * ctx.rounds(MUSTER_COST));

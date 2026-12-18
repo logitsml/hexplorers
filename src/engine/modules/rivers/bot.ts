@@ -5,7 +5,7 @@
 import type { ModuleBot } from '../api';
 import { emptyCards } from '../../constants';
 import { applyAction } from '../../reducer';
-import { COIN_BUYS_PER_TURN, COINS_PER_RESOURCE, cardKinds, hasResources, satisfiesDistanceRule, victoryTarget } from '../../rules';
+import { COIN_BUYS_PER_TURN, COINS_PER_RESOURCE, cardKinds, hasResources, isPairedTurn, satisfiesDistanceRule, victoryTarget } from '../../rules';
 import type { Action, Card, CardCounts, GameState } from '../../types';
 import { RESOURCES } from '../../types';
 import { WIN_BONUS, computeReach, missingFor, type BotCtx, type BuildOption } from '../../ai/context';
@@ -63,6 +63,7 @@ function sell(ctx: BotCtx, options: { kind: Card; batches: number }[]): Action {
 
 /** The coins that would carry the bot to its target through the wealth tiles, if its cards can raise them. */
 function winByWealth(ctx: BotCtx, target: number): Action | null {
+  if (isPairedTurn(ctx.s)) return null;
   const now = wealthPointsWith(ctx.s, ctx.me, coinsOf(ctx));
   const options = sellable(ctx, emptyCards());
   const batches = options.reduce((n, o) => n + o.batches, 0);

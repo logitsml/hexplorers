@@ -7,7 +7,7 @@
 
 import { COSTS, LONGEST_ROAD_MIN, isLand } from '../../constants';
 import { handLimit } from '../../reducer';
-import { hexPips, longestRoadFor, satisfiesDistanceRule, totalCards } from '../../rules';
+import { hexPips, isPairedTurn, longestRoadFor, satisfiesDistanceRule, totalCards } from '../../rules';
 import type { Action, CardCounts, GameState, Pending, PlayerId, Warden } from '../../types';
 import { RESOURCES } from '../../types';
 import { WIN_BONUS, type BotCtx, type BuildOption } from '../../ai/context';
@@ -259,7 +259,7 @@ function siegeMove(ctx: BotCtx, legal: Action[]): Action | null {
     if (a.type === 'garrisons/muster') cands.push({ action: a, worth: musterWorth(ctx, sg, wardenById(s, a.warden)!), cost: MUSTER_COST });
     else if (a.type === 'garrisons/promote') cands.push({ action: a, worth: promoteWorth(ctx, sg, wardenById(s, a.warden)!), cost: PROMOTE_COST });
   }
-  const recruits = legal.filter((a): a is Extract<Action, { type: 'garrisons/recruit' }> => a.type === 'garrisons/recruit');
+  const recruits = isPairedTurn(s) ? [] : legal.filter((a): a is Extract<Action, { type: 'garrisons/recruit' }> => a.type === 'garrisons/recruit');
   if (recruits.length > 0) {
     // On the castle edge nearest the bot's worst front, so its first walk takes it there.
     let target: Front | null = null;
@@ -280,7 +280,7 @@ function siegeMove(ctx: BotCtx, legal: Action[]): Action | null {
 
   // No wool and ore for a warden the coast is worth (a front to hold, or prisoners that would win
   // the game): trade towards one.
-  if (recruits.length === 0 && freePieces(s, ctx.me, 1) > 0 && (ctx.hand.wool === 0 || ctx.hand.ore === 0)) {
+  if (!isPairedTurn(s) && recruits.length === 0 && freePieces(s, ctx.me, 1) > 0 && (ctx.hand.wool === 0 || ctx.hand.ore === 0)) {
     const want = recruitWorth(sg);
     if (want >= 0.5 && (!goal || want >= goal.score) && ctx.mem.bankTrades < ctx.prof.bankTrades) {
       const plan = bankPlan(ctx, RECRUIT_COST, goal ? goal.option.stepCost : RECRUIT_COST);
