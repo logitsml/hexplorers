@@ -333,8 +333,11 @@ export interface Knobs {
 /** The rules version each module in play was created under (see GameOptions.moduleRules). */
 export type ModuleRules = Partial<Record<ModuleId, number>>;
 
+/** Supported table sizes (three to six seats). */
+export type PlayerCount = 3 | 4 | 5 | 6;
+
 export interface GameOptions {
-  playerCount: 3 | 4;
+  playerCount: PlayerCount;
   victoryPoints: number;
   layout: 'beginner' | 'random';
   /** Random layouts: numbers along the spiral (default) or shuffled so 6s and 8s stay apart. */
@@ -487,6 +490,12 @@ export interface GameState {
    * in modules/shared.ts), so ids stay unique whichever module places them. Absent until the first.
    */
   nextWardenId?: number;
+  /**
+   * Five- and six-player games: the seat whose turn just ended while its paired partner across
+   * the table takes a paired build turn (building, buying and supply trades only, no domestic
+   * trades, card plays or winning). Absent in three- and four-player games and on regular turns.
+   */
+  pairedFrom?: PlayerId;
   /** Module state. */
   ext: ModuleStates;
 }
@@ -589,6 +598,9 @@ type BaseEvent =
   | { type: 'largestArmyChanged'; from: PlayerId | null; to: PlayerId | null; knights: number }
   | { type: 'freeRoadsFinished'; player: PlayerId }
   | { type: 'turnEnded'; player: PlayerId }
+  /** Paired build turn (5–6 players): the opposite seat may build, buy or trade with the supply. */
+  | { type: 'pairedTurnStarted'; player: PlayerId; from: PlayerId }
+  | { type: 'pairedTurnEnded'; player: PlayerId }
   /** A piece taken back: `refund` returns to the player from the supply, `returned` goes back (a set-up settlement's starting cards). */
   | { type: 'undone'; player: PlayerId; kind: 'road' | 'settlement' | 'city'; at: number; refund: CardCounts; returned: CardCounts }
   /** Coins changed hands (positive: to the player); `piece` is what was built by or moved off a river. */

@@ -1,4 +1,15 @@
-import { BEGINNER_PORTS, NUMBER_DISCS, SPIRAL_SEQUENCE, STANDARD_PORTS, TERRAIN_COUNTS, isLand } from './constants';
+import {
+  BEGINNER_PORTS,
+  NUMBER_DISCS,
+  NUMBER_DISCS_56,
+  SPIRAL_SEQUENCE,
+  SPIRAL_SEQUENCE_56,
+  STANDARD_PORTS,
+  STANDARD_PORTS_56,
+  TERRAIN_COUNTS,
+  TERRAIN_COUNTS_56,
+  isLand,
+} from './constants';
 import { Rng } from './rng';
 import type { Board, BoardFeatures, Edge, Hex, Island, MapObjective, Port, PortType, Terrain, Vertex } from './types';
 
@@ -225,6 +236,131 @@ export function randomLayout(rng: Rng, numberPlacement: 'spiral' | 'balanced'): 
     }
   }
   return { terrain, numbers, ports: rng.shuffle([...STANDARD_PORTS]) };
+}
+
+/**
+ * All axial coordinates of the 30-hex five- and six-player classic island (rows 3-4-5-6-5-4-3,
+ * top to bottom, left to right): q in [-2, 3], r in [-3, 3], q + r in [-2, 3].
+ */
+export function islandCoords56(): [number, number][] {
+  const out: [number, number][] = [];
+  for (let r = -3; r <= 3; r++) {
+    const qStart = Math.max(-2, -2 - r);
+    const qEnd = Math.min(3, 3 - r);
+    for (let q = qStart; q <= qEnd; q++) out.push([q, r]);
+  }
+  return out;
+}
+
+const OUTER_56: ReadonlyArray<[number, number]> = [
+  [1, -3], [0, -2], [-1, -1], [-2, 0],
+  [-2, 1], [-2, 2], [-2, 3], [-1, 3],
+  [0, 3], [1, 2], [2, 1], [3, 0],
+  [3, -1], [3, -2], [3, -3], [2, -3],
+];
+const MID_56: ReadonlyArray<[number, number]> = [
+  [1, -2], [0, -1], [-1, 0], [-1, 1], [-1, 2],
+  [0, 2], [1, 1], [2, 0], [2, -1], [2, -2],
+];
+const CORE_56: ReadonlyArray<[number, number]> = [
+  [1, -1], [0, 0], [0, 1], [1, 0],
+];
+const CORNERS_56: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 0, 0], [3, 2, 1], [6, 4, 2], [8, 5, 2], [11, 7, 3], [14, 9, 0],
+];
+
+/** Counter-clockwise inward spiral over the 30-hex classic island from one of its six corners. */
+export function spiralOrder56(startCorner: number): [number, number][] {
+  const [o0, m0, c0] = CORNERS_56[((startCorner % 6) + 6) % 6];
+  const rot = (ring: ReadonlyArray<[number, number]>, start: number) => ring.map((_, i) => ring[(start + i) % ring.length]);
+  return [...rot(OUTER_56, o0), ...rot(MID_56, m0), ...rot(CORE_56, c0)];
+}
+
+/** Eleven evenly spaced coastal harbour slots round the 30-hex classic island (no two share a corner). */
+const PORT_SLOTS_56: ReadonlyArray<{ q: number; r: number; side: number }> = [
+  { q: 1, r: -3, side: 5 },
+  { q: 2, r: -3, side: 0 },
+  { q: 3, r: -2, side: 0 },
+  { q: 3, r: -1, side: 1 },
+  { q: 2, r: 1, side: 1 },
+  { q: 1, r: 2, side: 2 },
+  { q: -1, r: 3, side: 2 },
+  { q: -2, r: 3, side: 3 },
+  { q: -2, r: 1, side: 4 },
+  { q: -2, r: 0, side: 5 },
+  { q: 0, r: -2, side: 5 },
+];
+
+/**
+ * Random deal for the 30-hex classic island (5–6 players). When `singleDesert` is set (expansions
+ * in play, whose shapers replace a single desert with a lake/oasis/well/river), the second desert
+ * becomes a plain resource tile and carries a 29th number disc.
+ */
+export function randomLayout56(rng: Rng, numberPlacement: 'spiral' | 'balanced', singleDesert = false): LayoutSpec {
+  const tiles: Terrain[] = [];
+  for (const [t, n] of Object.entries(TERRAIN_COUNTS_56) as [Terrain, number][]) {
+    const count = singleDesert && t === 'desert' ? 1 : n;
+    for (let i = 0; i < count; i++) tiles.push(t);
+  }
+  if (singleDesert) {
+    const extra: Terrain[] = ['hills', 'forest', 'pasture', 'fields', 'mountains'];
+    tiles.push(extra[rng.int(extra.length)]);
+  }
+  rng.shuffle(tiles);
+  const coords = islandCoords56();
+  const terrain = new Map<string, Terrain>();
+  coords.forEach(([q, r], i) => terrain.set(coordKey(q, r), tiles[i]));
+
+  const discsPool = singleDesert ? [...NUMBER_DISCS_56, 4] : [...NUMBER_DISCS_56];
+  const spiralPool = singleDesert ? [...SPIRAL_SEQUENCE_56, 4] : SPIRAL_SEQUENCE_56;
+  let numbers = new Map<string, number | null>();
+  let placed = false;
+  if (numberPlacement === 'spiral') {
+    const c0 = rng.int(6);
+    for (let offset = 0; offset < 6; offset++) {
+      const order = spiralOrder56(c0 + offset);
+      const tryMap = new Map<string, number | null>();
+      let k = 0;
+      for (const [q, r] of order) {
+        const key = coordKey(q, r);
+        tryMap.set(key, terrain.get(key) === 'desert' ? null : spiralPool[k++]);
+      }
+      if (!redAdjacent(tryMap)) {
+        numbers = tryMap;
+        placed = true;
+        break;
+      }
+      if (offset === 0) numbers = tryMap;
+    }
+  }
+  if (!placed) {
+    for (let attempt = 0; attempt < 4000; attempt++) {
+      const discs = rng.shuffle([...discsPool]);
+      const tryMap = new Map<string, number | null>();
+      let k = 0;
+      for (const [q, r] of coords) {
+        const key = coordKey(q, r);
+        tryMap.set(key, terrain.get(key) === 'desert' ? null : discs[k++]);
+      }
+      if (!redAdjacent(tryMap)) {
+        numbers = tryMap;
+        break;
+      }
+      if (attempt === 0 && numbers.size === 0) numbers = tryMap;
+    }
+  }
+  return { terrain, numbers, ports: rng.shuffle([...STANDARD_PORTS_56]) };
+}
+
+/** The 30-hex classic island as a board spec (5–6 players). */
+export function classicSpec56(layout: LayoutSpec): BoardSpec {
+  const hexes = islandCoords56().map(([q, r]) => {
+    const key = coordKey(q, r);
+    const n = layout.numbers.get(key) ?? null;
+    return { q, r, terrain: layout.terrain.get(key)!, numbers: n === null ? [] : [n] };
+  });
+  const ports = PORT_SLOTS_56.map((slot, id) => ({ q: slot.q, r: slot.r, side: slot.side, type: layout.ports[id] }));
+  return { hexes, ports };
 }
 
 /** One hex of a board to build: land first, then sea (ids follow this order). */

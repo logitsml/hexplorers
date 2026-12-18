@@ -35,12 +35,30 @@ export const TERRAIN_COUNTS: Record<ClassicTerrain, number> = {
   desert: 1,
 };
 
+/** The five- and six-player classic island (30 hexes, two deserts). */
+export const TERRAIN_COUNTS_56: Record<ClassicTerrain, number> = {
+  hills: 5,
+  forest: 6,
+  pasture: 6,
+  fields: 6,
+  mountains: 5,
+  desert: 2,
+};
+
 export const NUMBER_DISCS = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
+
+/** Number discs for the 30-hex classic island (28 discs, two of 2/12 and three of every other). */
+export const NUMBER_DISCS_56 = [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12, 12];
 
 /** The order number discs are laid along the spiral on a random island. */
 export const SPIRAL_SEQUENCE = [5, 2, 6, 3, 8, 10, 9, 12, 11, 4, 8, 10, 9, 4, 5, 6, 3, 11];
 
+/** Counter-clockwise spiral order for the 28 discs of a five- or six-player classic island. */
+export const SPIRAL_SEQUENCE_56 = [2, 5, 4, 6, 3, 9, 8, 11, 11, 10, 6, 3, 8, 4, 8, 10, 11, 12, 10, 5, 4, 9, 5, 9, 12, 3, 2, 6];
+
 export const RESOURCE_SUPPLY = 19;
+/** Resource supply per kind in five- and six-player games. */
+export const RESOURCE_SUPPLY_56 = 24;
 
 export const DEV_DECK: Record<DevCardType, number> = {
   knight: 14,
@@ -49,6 +67,24 @@ export const DEV_DECK: Record<DevCardType, number> = {
   invention: 2,
   monopoly: 2,
 };
+
+/** Expanded development deck for five- and six-player games (34 cards). */
+export const DEV_DECK_56: Record<DevCardType, number> = {
+  knight: 20,
+  victoryPoint: 5,
+  roadBuilding: 3,
+  invention: 3,
+  monopoly: 3,
+};
+
+export const MIN_PLAYERS = 3;
+export const MAX_PLAYERS = 6;
+
+/** Per-resource bank size for a table of `players` seats (19 for 3–4, 24 for 5–6). */
+export const resourceSupply = (players: number): number => (players >= 5 ? RESOURCE_SUPPLY_56 : RESOURCE_SUPPLY);
+
+/** Development deck counts for a table of `players` seats (25 cards for 3–4, 34 for 5–6). */
+export const devDeckFor = (players: number): Record<DevCardType, number> => (players >= 5 ? DEV_DECK_56 : DEV_DECK);
 
 export const PIECES = { settlements: 5, cities: 4, roads: 15 };
 
@@ -85,10 +121,13 @@ export const LONGEST_ROAD_MIN = 5;
 export const LARGEST_ARMY_MIN = 3;
 export const DISCARD_THRESHOLD = 7;
 
-export const PLAYER_COLORS: PlayerColor[] = ['red', 'blue', 'white', 'orange'];
+export const PLAYER_COLORS: PlayerColor[] = ['red', 'blue', 'white', 'orange', 'purple', 'teal', 'rose', 'charcoal'];
 
 /** The nine harbour types, shuffled onto the port slots of a random island. */
 export const STANDARD_PORTS: PortType[] = ['any', 'wool', 'any', 'any', 'brick', 'wood', 'any', 'wheat', 'ore'];
+
+/** The eleven harbour types on a five- or six-player classic island (one 2:1 per resource, six 3:1). */
+export const STANDARD_PORTS_56: PortType[] = ['any', 'wool', 'any', 'any', 'brick', 'wood', 'any', 'wheat', 'ore', 'any', 'any'];
 
 /** The beginner island's harbours, clockwise from the upper-left slot. */
 export const BEGINNER_PORTS: PortType[] = ['wheat', 'any', 'wood', 'wool', 'brick', 'any', 'ore', 'any', 'any'];
@@ -104,13 +143,10 @@ export function emptyCards(): CardCounts {
 export const countsKey = (rc: CardCounts) => CARDS.map((r) => rc[r]).join(',');
 
 /** The supply at the start: resources always; commodities and oil only when their modules add them (see the modules' init). */
-export const fullBank = (): CardCounts => cards({
-  brick: RESOURCE_SUPPLY,
-  wood: RESOURCE_SUPPLY,
-  wool: RESOURCE_SUPPLY,
-  wheat: RESOURCE_SUPPLY,
-  ore: RESOURCE_SUPPLY,
-});
+export const fullBank = (players = 4): CardCounts => {
+  const n = resourceSupply(players);
+  return cards({ brick: n, wood: n, wool: n, wheat: n, ore: n });
+};
 
 /** Each calibration knob's type, for validating options (see Knobs). */
 export const KNOB_TYPES: Record<keyof Knobs, 'boolean' | 'number'> = {

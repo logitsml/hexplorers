@@ -4,7 +4,7 @@
 import { legalActions } from '../actions';
 import { withMemo } from '../memo';
 import { modulesOf } from '../modules';
-import { hasResources, totalCards } from '../rules';
+import { hasResources, isPairedAction, isPairedTurn, totalCards } from '../rules';
 import type { Action, GameState, PlayerId, CardCounts } from '../types';
 import { CARDS } from '../types';
 import { BotCtx } from './context';
@@ -49,9 +49,10 @@ function moduleWish(ctx: BotCtx, when: 'beforeRoll' | 'main' | 'freeRoute'): Act
   // (A bot that plays the modules loosely sometimes lets their optional moves pass: not a free piece
   // that Road Crew leaves owed, which the base planner may have no way to place.)
   if (when !== 'freeRoute' && ctx.prof.moduleSkip > 0 && ctx.s.options.modules.length > 0 && ctx.rng.next() < ctx.prof.moduleSkip) return null;
+  const paired = when === 'main' && isPairedTurn(ctx.s);
   for (const m of modulesOf(ctx.s)) {
     const a = m.bot?.[when]?.(ctx);
-    if (a) return a;
+    if (a && (!paired || isPairedAction(ctx.s, a.type))) return a;
   }
   return null;
 }
@@ -131,7 +132,7 @@ const validTrade = (give: CardCounts, get: CardCounts, hand: CardCounts) =>
 function isLegal(state: GameState, player: PlayerId, action: Action): boolean {
   const me = state.players[player];
   if (action.type === 'offerTrade') {
-    return state.phase === 'main' && state.currentPlayer === player && validTrade(action.give, action.get, me.hand);
+    return !isPairedTurn(state) && state.phase === 'main' && state.currentPlayer === player && validTrade(action.give, action.get, me.hand);
   }
   if (action.type === 'counterTrade') {
     const t = state.trade;

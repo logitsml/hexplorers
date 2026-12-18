@@ -2,7 +2,7 @@
 
 import { LARGEST_ARMY_MIN } from '../constants';
 import { inventionOptions } from '../actions';
-import { hasResources, legalRobberHexes, legalRoads, playableDevCards, totalCards } from '../rules';
+import { hasResources, isPairedAction, isPairedTurn, legalRobberHexes, legalRoads, playableDevCards, totalCards } from '../rules';
 import type { Action, DevCardType, Resource } from '../types';
 import { RESOURCES } from '../types';
 import { roadLengthWith, type BotCtx, type BuildOption } from './context';
@@ -151,11 +151,11 @@ function affordableAround(ctx: BotCtx, option: BuildOption, goal: BuildOption): 
   return true;
 }
 
-function tradeTowards(ctx: BotCtx, goal: BuildOption): Action | null {
-  if (ctx.mem.bankTrades >= ctx.prof.bankTrades) return proposeOffer(ctx, goal);
+function tradeTowards(ctx: BotCtx, goal: BuildOption, allowOffers = true): Action | null {
+  if (ctx.mem.bankTrades >= ctx.prof.bankTrades) return allowOffers ? proposeOffer(ctx, goal) : null;
   const plan = bankPlan(ctx, goal.stepCost, goal.cost) ?? bankPlan(ctx, goal.stepCost, goal.stepCost);
   if (plan && plan.length > 0 && plan.every((p) => p.ratio <= 2)) return bankAction(plan[0]);
-  const offer = proposeOffer(ctx, goal);
+  const offer = allowOffers ? proposeOffer(ctx, goal) : null;
   if (offer) return offer;
   if (plan && plan.length > 0) return bankAction(plan[0]);
   return null;
@@ -175,12 +175,15 @@ function dumpBigHand(ctx: BotCtx, goal: BuildOption | undefined): Action | null 
 }
 
 export function mainPhase(ctx: BotCtx): Action {
-  const win = ctx.prof.winSearch ? winningMove(ctx) : null;
-  if (win) return win;
-  const dev = devCardPlay(ctx);
-  if (dev) return dev;
+  const paired = isPairedTurn(ctx.s);
+  if (!paired) {
+    const win = ctx.prof.winSearch ? winningMove(ctx) : null;
+    if (win) return win;
+    const dev = devCardPlay(ctx);
+    if (dev) return dev;
+  }
 
-  const ranked = ctx.rankedOptions();
+  const ranked = paired ? ctx.rankedOptions().filter((x) => isPairedAction(ctx.s, x.option.step.type)) : ctx.rankedOptions();
   const goal = ranked[0]?.option;
 
   if (ctx.prof.greedy) {
@@ -188,7 +191,7 @@ export function mainPhase(ctx: BotCtx): Action {
     const affordable = ranked.find((x) => hasResources(ctx.hand, x.option.stepCost));
     if (affordable) return affordable.option.step;
     if (goal) {
-      const t = tradeTowards(ctx, goal);
+      const t = tradeTowards(ctx, goal, !paired);
       if (t) return t;
     }
     return { type: 'endTurn' };
@@ -196,7 +199,7 @@ export function mainPhase(ctx: BotCtx): Action {
 
   if (goal) {
     if (hasResources(ctx.hand, goal.stepCost)) return goal.step;
-    const t = tradeTowards(ctx, goal);
+    const t = tradeTowards(ctx, goal, !paired);
     if (t) return t;
     for (const { option } of ranked.slice(1)) {
       if (affordableAround(ctx, option, goal)) return option.step;

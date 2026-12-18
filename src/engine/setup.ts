@@ -1,4 +1,4 @@
-import { KNOB_TYPES, DEV_DECK, MAX_VICTORY_POINTS, MIN_VICTORY_POINTS, PIECES, PLAYER_COLORS, RULES_VERSION, TERRAIN_RESOURCE, emptyCards, fullBank } from './constants';
+import { KNOB_TYPES, MAX_PLAYERS, MAX_VICTORY_POINTS, MIN_PLAYERS, MIN_VICTORY_POINTS, PIECES, PLAYER_COLORS, RULES_VERSION, TERRAIN_RESOURCE, devDeckFor, emptyCards, fullBank } from './constants';
 import { BEGINNER_POSITIONS_V1, BEGINNER_POSITIONS_V2, buildBoard, edgeBetween, rowColToAxial, hexAt, vertexBetween, type BeginnerSpot, type BoardSpec } from './board';
 import { Ctx } from './ctx';
 import { MODULES } from './modules';
@@ -6,7 +6,7 @@ import { seedFrom } from './rng';
 import { isKey, setupRng } from './keyedRng';
 import { longestRoadFor } from './rules';
 import { emptyTracker, trackEvents } from './tracker';
-import type { Card, DevCardType, GameEvent, GameOptions, GameState, Knobs, ModuleId, ModuleRules, PlayerColor, PlayerId, PlayerState } from './types';
+import type { Card, DevCardType, GameEvent, GameOptions, GameState, Knobs, ModuleId, ModuleRules, PlayerColor, PlayerCount, PlayerId, PlayerState } from './types';
 import { MODULE_IDS } from './types';
 import { MAP_INFO } from './maps';
 import { dealSpec } from './maps/deal';
@@ -41,6 +41,7 @@ export function validateOptions(o: GameOptions) {
   const bad = (what: string) => {
     throw new Error(`Invalid game option: ${what}.`);
   };
+  if (!Number.isInteger(o.playerCount) || o.playerCount < MIN_PLAYERS || o.playerCount > MAX_PLAYERS) bad(`playerCount ${o.playerCount}`);
   if (!Number.isInteger(o.victoryPoints) || o.victoryPoints < MIN_VICTORY_POINTS || o.victoryPoints > MAX_VICTORY_POINTS) bad(`victoryPoints ${o.victoryPoints}`);
   if (o.layout !== 'beginner' && o.layout !== 'random') bad(`layout ${String(o.layout)}`);
   if (o.numberPlacement !== 'spiral' && o.numberPlacement !== 'balanced') bad(`numberPlacement ${String(o.numberPlacement)}`);
@@ -73,7 +74,7 @@ export function validateOptions(o: GameOptions) {
     const problems = structuralProblems(parsed!);
     if (problems.length > 0) bad(`custom: ${problems[0]}`);
   }
-  if (o.layout === 'beginner' && o.map !== 'classic') bad('layout: the beginner set-up is the classic island\'s');
+  if (o.layout === 'beginner' && (o.map !== 'classic' || o.playerCount > 4)) bad("layout: the beginner set-up is for 3 or 4 players on the classic island");
   if (o.board !== undefined) {
     const problems = boardProblems(o.board);
     if (problems.length > 0) bad(`board: ${problems[0]}`);
@@ -158,9 +159,9 @@ function currentModuleRules(o: GameOptions): ModuleRules {
 export function gameOptions(players: number, opts: Partial<GameOptions>): GameOptions {
   // (An option passed as undefined takes its default.)
   const given = Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)) as Partial<GameOptions>;
-  const options: GameOptions = { ...DEFAULT_OPTIONS, ...given, playerCount: players as 3 | 4 };
+  const options: GameOptions = { ...DEFAULT_OPTIONS, ...given, playerCount: players as PlayerCount };
   options.moduleRules = currentModuleRules(options);
-  if (players < 3 || players > 4) throw new Error('A game has 3 or 4 players.');
+  if (!Number.isInteger(players) || players < MIN_PLAYERS || players > MAX_PLAYERS) throw new Error(`A game has ${MIN_PLAYERS} to ${MAX_PLAYERS} players.`);
   validateOptions(options);
   return options;
 }
@@ -214,7 +215,7 @@ export function createGame(
   }));
 
   const devDeck: DevCardType[] = [];
-  for (const [type, n] of Object.entries(DEV_DECK) as [DevCardType, number][]) for (let i = 0; i < n; i++) devDeck.push(type);
+  for (const [type, n] of Object.entries(devDeckFor(players.length)) as [DevCardType, number][]) for (let i = 0; i < n; i++) devDeck.push(type);
   rng.shuffle(devDeck);
 
   // Roll-off for first player: highest total wins, ties re-roll among the tied.
@@ -243,7 +244,7 @@ export function createGame(
     buildings: board.vertices.map(() => null),
     routes: board.edges.map(() => null),
     robberHex: board.features.robber ?? board.desertHex,
-    bank: fullBank(),
+    bank: fullBank(players.length),
     devDeck,
     phase: 'setupSettlement',
     resumePhase: null,

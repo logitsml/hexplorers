@@ -15,7 +15,7 @@
 // round), the harbours round the home coast clear of them all, and then the annealer
 // (maps/anneal.ts), which trades terrain, numbers and harbour kinds until the rules hold.
 
-import { beginnerLayout, classicSpec, randomLayout, type BoardSpec } from '../board';
+import { beginnerLayout, classicSpec, classicSpec56, randomLayout, randomLayout56, type BoardSpec } from '../board';
 import { MODULES } from '../modules';
 import { KeyedRng, STREAM } from '../keyedRng';
 import { Rng, seedFrom } from '../rng';
@@ -31,8 +31,11 @@ import { homeIslands, partReds } from './shape';
 /** Salts the seed for the deal (`map.`), so the board and the game's dice are separate streams. */
 const DEAL_SALT = 0x6d61702e;
 
-/** The classic island as board.ts lays it out: the beginner set-up, or a random deal. */
-const classic = (options: GameOptions, rng: Rng) => classicSpec(options.layout === 'beginner' ? beginnerLayout() : randomLayout(rng, options.numberPlacement));
+/** The classic island as board.ts lays it out: the beginner set-up, a random 19-hex deal (3–4p), or the 30-hex classic island (5–6p). */
+const classic = (options: GameOptions, rng: Rng) =>
+  options.playerCount >= 5
+    ? classicSpec56(randomLayout56(rng, options.numberPlacement, options.modules.length > 0))
+    : classicSpec(options.layout === 'beginner' ? beginnerLayout() : randomLayout(rng, options.numberPlacement));
 
 /** The maps laid out or grown afresh each game. */
 const GROWN: Record<string, (options: GameOptions, rng: Rng) => BoardSpec> = { classic, archipelago, wild: wildIsland };

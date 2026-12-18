@@ -2,7 +2,7 @@
 // builds ("options") and a hand score used to judge trades, discards and the cards a card or
 // venture lets a player pick.
 
-import { COSTS, DEV_DECK, LARGEST_ARMY_MIN, LONGEST_ROAD_MIN, TERRAIN_RESOURCE, cards, emptyCards } from '../constants';
+import { COSTS, devDeckFor, LARGEST_ARMY_MIN, LONGEST_ROAD_MIN, TERRAIN_RESOURCE, cards, emptyCards } from '../constants';
 import { memo, Query } from '../memo';
 import { modulesOf } from '../modules';
 import type { Rng } from '../rng';
@@ -175,7 +175,7 @@ export function hiddenPointsOf(s: GameState, me: PlayerId, o: PlayerId): number 
   let unseen = s.devDeck.length;
   for (const p of s.players) if (p.id !== me) unseen += p.devCards.length;
   if (unseen <= 0) return 0;
-  return held * Math.min(1, Math.max(0, DEV_DECK.victoryPoint - mine) / unseen);
+  return held * Math.min(1, Math.max(0, devDeckFor(s.players.length).victoryPoint - mine) / unseen);
 }
 
 export function roadLengthWith(s: GameState, player: PlayerId, edge: number): number {
@@ -585,7 +585,8 @@ export class BotCtx {
     let generic = 0;
     for (const r of RESOURCES) generic += this.resVal[r] * 0.25 * (1 - Math.pow(0.8, hand[r]));
     const total = totalCards(hand);
-    const risk = total > 7 ? 0.05 * (total - 7) : 0;
+    const riskWeight = this.s.players.length >= 5 ? 0.07 : 0.05;
+    const risk = total > 7 ? riskWeight * (total - 7) : 0;
     // (What the modules' own plans see in the hand: commodities toward improvements, oil.)
     let extra = 0;
     for (const m of modulesOf(this.s)) if (m.bot?.handValue) extra += m.bot.handValue(this, hand);

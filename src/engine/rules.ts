@@ -5,7 +5,7 @@ import { COSTS, FRIENDLY_ROBBER_MAX_VP, PIPS, isLand, type BuildKind } from './c
 import { memo, Query } from './memo';
 import { modulesOf } from './modules';
 import type { PieceKind } from './modules/api';
-import type { Board, Card, CardCounts, GameState, Hex, PlayerId, RouteKind } from './types';
+import type { Action, Board, Card, CardCounts, GameState, Hex, PlayerId, RouteKind } from './types';
 import { CARDS, COMMODITIES, RESOURCES } from './types';
 
 // ---------------------------------------------------------------------------
@@ -553,4 +553,67 @@ export function victoryBreakdown(state: GameState, player: PlayerId) {
 /** Whether `player` may take back the piece they last placed. */
 export function canUndo(state: GameState, player: PlayerId): boolean {
   return state.phase !== 'gameOver' && state.undo?.player === player;
+}
+
+// ---------------------------------------------------------------------------
+// Paired Players turn (5–6 players)
+// ---------------------------------------------------------------------------
+
+/** The paired partner who takes a build-only turn after `player` on a 5–6 seat table (+2 in 5p, +3 in 6p). */
+export const pairedPartner = (player: PlayerId, players: number): PlayerId => (player + Math.floor(players / 2)) % players;
+
+/** Whether the table is currently in a paired build turn (never true for 3–4 players). */
+export const isPairedTurn = (state: GameState): boolean => state.pairedFrom !== undefined;
+
+/**
+ * Actions permitted during a paired build turn: building, upgrading, buying and supply trades,
+ * never domestic player trades, playing cards, moving ships/wardens or spending fish.
+ */
+const PAIRED_BASE_AND_MODULE_ACTIONS: ReadonlySet<Action['type']> = new Set([
+  'buildRoad',
+  'buildSettlement',
+  'buildCity',
+  'buyDevCard',
+  'bankTrade',
+  'buyWithCoins',
+  'sellForCoins',
+  'undo',
+  'endTurn',
+  'sea/buildShip',
+  'guilds/improve',
+  'garrisons/recruit',
+  'garrisons/promote',
+  'garrisons/muster',
+  'garrisons/wall',
+  'rivers/buildBridge',
+  'oil/foundry',
+  'oil/burn',
+  'oil/sequester',
+  'almanac/repair',
+]);
+
+/**
+ * Whether `type` is allowed during a paired build turn on `state`. Under Invasion, recruiting a
+ * warden onto a castle edge requires an end-of-turn march off the castle, so recruiting waits for
+ * the player's own turn (promotions, mustering and walls stay available).
+ */
+export function isPairedAction(state: GameState, type: Action['type']): boolean {
+  if (!PAIRED_BASE_AND_MODULE_ACTIONS.has(type)) return false;
+  if (type === 'garrisons/recruit' && state.options.modules.includes('invasion')) return false;
+  return true;
+}
+
+/**
+ * Whether `player` could possibly take any paired build/supply action, judged strictly from public
+ * state (hand total, public oil, coins, active modules) so skipping an empty-handed paired turn
+ * never leaks secret hand contents in online play (noninterference).
+ */
+export function canPossiblyPairAct(state: GameState, player: PlayerId): boolean {
+  const p = state.players[player];
+  if (usesCoins(state) && p.coins >= COINS_PER_RESOURCE) return true;
+  if (state.options.modules.includes('oil') && p.hand.oil >= 1) return true;
+  const held = totalCards(p.hand);
+  // Guild level-1 improvements can cost a single commodity; every other paired action needs at least two cards.
+  if (state.options.modules.includes('guilds')) return held >= 1;
+  return held >= 2;
 }

@@ -828,6 +828,15 @@ export class Presenter {
         this.log(p, this.isMe(p) ? '— Your turn —' : `— ${this.name(p)}'s turn —`);
         return;
       }
+      case 'pairedTurnStarted': {
+        const p = e.player;
+        if (this.isMe(p)) {
+          sfx.play('bell', { volume: 0.62, rate: 1.04 });
+          store.pushBanner({ title: 'Paired build', subtitle: 'Build, buy or trade with the supply', tone: 'player', player: p }, 2000);
+        }
+        this.log(p, this.isMe(p) ? '— Paired build (you) —' : `— Paired build (${this.name(p)}) —`);
+        return;
+      }
       case 'diceRolled': {
         // (The flat map throws its own tabletop dice; 3D throws hand-clacked ivory cubes into the sea.)
         const mapUp = this.flat && store.flatPhase !== null;
@@ -1034,6 +1043,7 @@ export class Presenter {
       }
       case 'freeRoadsFinished':
       case 'turnEnded':
+      case 'pairedTurnEnded':
         return;
       case 'gameWon': {
         // Your own win (or a watched game's finish) sounds the fanfare; another player winning gets a warm, dignified cadence.

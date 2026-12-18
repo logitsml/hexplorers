@@ -12,10 +12,13 @@ import type { EndStep, PieceKind } from './modules/api';
 import { trackEvents } from './tracker';
 import {
   canAfford,
+  canPossiblyPairAct,
   cardKinds,
   freeRouteOpen,
   hasResources,
   isOpenOffer,
+  isPairedAction,
+  isPairedTurn,
   isLegalRoad,
   isLegalSettlement,
   legalCities,
@@ -23,6 +26,7 @@ import {
   legalSetupRoads,
   longestRoadFor,
   numbersOf,
+  pairedPartner,
   placeAllowed,
   satisfiesDistanceRule,
   stealCandidates,
@@ -91,6 +95,8 @@ function refreshAwards(ctx: Ctx) {
 export function checkVictory(ctx: Ctx, atEndOfTurn = false) {
   const s = ctx.s;
   if (isOver(s)) return;
+  // A player cannot win during a paired build turn; reaching the target wins when their own turn begins.
+  if (isPairedTurn(s)) return;
   if (endOfTurnVictory(s) && !atEndOfTurn) return;
   // (A win is decided on the awards as they stand: a flood or a landing may just have moved one.)
   refreshAwards(ctx);
@@ -137,14 +143,48 @@ function startTurn(ctx: Ctx, player: PlayerId) {
   checkVictory(ctx);
 }
 
-/** End the turn for good: the end-of-turn victory check, then the dice pass. */
+/** Start the paired partner's build-only turn in a five- or six-player game. */
+function startPairedTurn(ctx: Ctx, from: PlayerId, player: PlayerId) {
+  const s = ctx.s;
+  s.pairedFrom = from;
+  s.currentPlayer = player;
+  s.phase = 'main';
+  s.hasRolled = true;
+  s.devCardPlayedThisTurn = true;
+  s.resumePhase = null;
+  s.trade = null;
+  s.freeRoadsLeft = 0;
+  s.stealCandidates = [];
+  s.endStep = 0;
+  s.coinBuys = 0;
+  s.undo = null;
+  ctx.emit({ type: 'pairedTurnStarted', player, from });
+  for (const m of modulesOf(s)) m.hooks?.turnStarted?.(ctx);
+}
+
+/** End the turn for good: the end-of-turn victory check, an optional paired build turn (5–6p), then the dice pass. */
 function passTurn(ctx: Ctx) {
   const s = ctx.s;
+  if (isPairedTurn(s)) {
+    const next = (s.pairedFrom! + 1) % s.players.length;
+    ctx.emit({ type: 'pairedTurnEnded', player: s.currentPlayer });
+    delete s.pairedFrom;
+    s.turn++;
+    startTurn(ctx, next);
+    return;
+  }
   if (endOfTurnVictory(s)) {
     checkVictory(ctx, true);
     if (isOver(s)) return;
   }
   ctx.emit({ type: 'turnEnded', player: s.currentPlayer });
+  if (s.players.length >= 5) {
+    const partner = pairedPartner(s.currentPlayer, s.players.length);
+    if (canPossiblyPairAct(s, partner)) {
+      startPairedTurn(ctx, s.currentPlayer, partner);
+      return;
+    }
+  }
   s.turn++;
   startTurn(ctx, (s.currentPlayer + 1) % s.players.length);
 }
@@ -420,6 +460,10 @@ function handle(ctx: Ctx, player: PlayerId, action: Action) {
   const s = ctx.s;
   assert(s.phase !== 'gameOver', 'The game is over.');
   assert(player >= 0 && player < s.players.length, 'Unknown player.');
+  if (isPairedTurn(s) && s.pending.length === 0) {
+    assert(player === s.currentPlayer, 'It is not your turn.');
+    assert(isPairedAction(s, action.type), 'Not allowed during a paired build turn.');
+  }
 
   // A module's action goes to its module; while a decision is owed, only module actions can answer it.
   const slash = action.type.indexOf('/');

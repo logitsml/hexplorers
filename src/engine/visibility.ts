@@ -85,6 +85,8 @@ export const VISIBILITY: VisibilityTable = {
   largestArmyChanged: 'public',
   freeRoadsFinished: 'public',
   turnEnded: 'public',
+  pairedTurnStarted: 'public',
+  pairedTurnEnded: 'public',
   undone: 'public',
   coins: 'public',
   coinTraded: 'public',

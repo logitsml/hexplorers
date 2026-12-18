@@ -14,6 +14,8 @@ import {
   freeRouteOpen,
   hasResources,
   isOpenOffer,
+  isPairedAction,
+  isPairedTurn,
   legalCities,
   legalRobberHexes,
   legalRoads,
@@ -222,8 +224,9 @@ function enumerate(state: GameState, player: PlayerId): Action[] {
     return owner?.legal?.(state, player) ?? [];
   }
   const base = baseLegalActions(state, player);
-  if (mods.length === 0) return base;
-  return [...base, ...mods.flatMap((m) => m.legal?.(state, player) ?? [])];
+  const all = mods.length === 0 ? base : [...base, ...mods.flatMap((m) => m.legal?.(state, player) ?? [])];
+  if (isPairedTurn(state)) return player === state.currentPlayer ? all.filter((a) => isPairedAction(state, a.type)) : [];
+  return all;
 }
 
 function baseLegalActions(state: GameState, player: PlayerId): Action[] {
