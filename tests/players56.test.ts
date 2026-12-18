@@ -2,7 +2,9 @@
 // turns, scaled maps and expansions, redaction/noninterference, online rooms, clocks, replays
 // and OG cards.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('../src/app/session', () => ({ session: {} }));
+vi.mock('../src/app/viewMode', () => ({}));
 import {
   Rng,
   applyAction,
@@ -40,9 +42,12 @@ import { validSave } from '../src/game/save';
 import { AFK_EXPIRIES, TIMERS, type RoomInfo, type ServerMsg } from '../src/net/protocol';
 import { parseClientFrame } from '../src/net/schema';
 import { checkReplay, validRecord } from '../src/online/replay';
+import { offerAgain, owedKey } from '../src/online/table';
+import { devGroups, devReason } from '../src/ui/Hud';
 import { resultsCard, roomInviteCard, type CardSeat } from '../server/lib/og';
-import { owed } from '../server/room/clock';
+import { emptyClocks, nextClocks, owed } from '../server/room/clock';
 import { DEFAULT_SETTINGS, applySettings } from '../server/room/settings';
+import { Table } from '../server/room/table';
 import { World, play, serverState, serverView, startTable, type FakeSocket } from './server/harness';
 import { cardsInPlay, runBotGame, runFuzzGame, setups } from './sim-harness';
 
@@ -633,5 +638,164 @@ describe('5–6 player online protocol, Harbour, clocks, replays and OG cards', 
       expect(barYs).toHaveLength(count);
       for (const y of barYs) expect(y).toBeLessThan(530);
     }
+
+    // Null winner (abandoned / Oil island lost) must never claim standings[0] won.
+    const lost = resultsCard({
+      host: 'Marlow',
+      mix: 'Oil',
+      standings: [
+        { name: 'Ada', color: '#c84b31', points: 9 },
+        { name: 'Bram', color: '#2d6fa6', points: 8, conceded: true },
+      ],
+      winner: null,
+      turns: 30,
+    });
+    expect(lost).not.toContain('Ada won on');
+    expect(lost).toContain('Marlow’s island');
+  });
+
+  it('guards against paired-turn regressions: hoist, classic deserts, 4+ bounty picks, stale OWN_MOVES, wants, offerAgain, paused paired clocks, handoff gen and devReason', async () => {
+    // 1. Classic 5–6p keeps 2 deserts with non-shaping modules (harbourmaster), 1 desert with shaping modules (oil).
+    const hSpec = dealBoard(6, { seed: 42, map: 'classic', modules: ['harbourmaster'], knobs: {} });
+    expect(hSpec.hexes.filter((h) => h.terrain === 'desert')).toHaveLength(2);
+    const oSpec = dealBoard(6, { seed: 42, map: 'classic', modules: ['oil'], knobs: {} });
+    expect(oSpec.hexes.filter((h) => h.terrain === 'desert')).toHaveLength(1);
+
+    // 2. Guilds hoist venture is forbidden during Paired Players Turns.
+    const gMix = mixOf(['guilds']);
+    let gs = advanceToMain(finishSetup(createGame(setups(5), withBoard(5, { seed: 5, modules: gMix.modules, knobs: gMix.knobs, victoryPoints: gMix.target })).state));
+    const gp0 = gs.currentPlayer;
+    const gPartner = pairedPartner(gp0, 5);
+    gs = cloneState(gs);
+    gs.players[gPartner].hand = { ...emptyCards(), paper: 2 };
+    gs.ext.guilds!.hands[gPartner] = ['hoist'];
+    // Give partner a city so improvements are legal.
+    const partnerSettlement = gs.buildings.findIndex((b) => b?.owner === gPartner);
+    gs.buildings[partnerSettlement] = { owner: gPartner, kind: 'city' };
+    const gOpened = applyAction(gs, gp0, { type: 'endTurn' });
+    if (!gOpened.ok) throw new Error(gOpened.error);
+    expect(isPairedTurn(gOpened.state)).toBe(true);
+    expect(legalActions(gOpened.state, gPartner).some((a) => a.type === 'guilds/improve' && a.hoist)).toBe(false);
+    expect(applyAction(gOpened.state, gPartner, { type: 'guilds/improve', track: 'learning', hoist: true }).ok).toBe(false);
+    // Normal (non-hoist) improvement still succeeds on a paired turn.
+    expect(applyAction(gOpened.state, gPartner, { type: 'guilds/improve', track: 'learning' }).ok).toBe(true);
+
+    // 3. sea/pickBounty schema accepts 4+ bounty resources (two cities / foundries).
+    expect(
+      parseClientFrame(
+        JSON.stringify({ t: 'act', n: 1, at: 0, a: { type: 'sea/pickBounty', resources: ['brick', 'wood', 'wool', 'wheat', 'ore', 'brick'] } }),
+      ).ok,
+    ).toBe(true);
+
+    // 4. Stale OWN_MOVES (endTurn) from an earlier turn are rejected on a later paired build turn.
+    const opts = withBoard(5, { seed: 10, layout: 'random' });
+    const baseOpts = { ...createGame(setups(5), opts).state.options, rng: 'chacha20' as const };
+    const tbl = new Table(setups(5), baseOpts, '00'.repeat(32), () => 'normal');
+    // Finish setup and roll on turn 0.
+    while (tbl.state.phase === 'setupSettlement' || tbl.state.phase === 'setupRoad') {
+      const a = legalActions(tbl.state, tbl.state.currentPlayer)[0];
+      tbl.apply(tbl.state.currentPlayer, a);
+    }
+    const firstPlayer = tbl.state.currentPlayer;
+    const firstTurnSeq = tbl.state.seq;
+    // Advance until firstPlayer gets a paired build turn later.
+    let reachedLaterPaired = false;
+    for (let i = 0; i < 120; i++) {
+      if (isPairedTurn(tbl.state) && tbl.state.currentPlayer === firstPlayer) {
+        reachedLaterPaired = true;
+        break;
+      }
+      if (tbl.state.phase === 'main' && !isPairedTurn(tbl.state) && pairedPartner(tbl.state.currentPlayer, 5) === firstPlayer) {
+        tbl.state.players[firstPlayer].hand.brick = Math.max(1, tbl.state.players[firstPlayer].hand.brick);
+      }
+      const actor = tbl.state.phase === 'discard' ? Number(Object.keys(tbl.state.pendingDiscards)[0]) : tbl.state.currentPlayer;
+      const acts = legalActions(tbl.state, actor);
+      const pick = acts.find((a) => a.type === 'rollDice' || a.type === 'endTurn') ?? acts[0];
+      tbl.apply(actor, pick);
+    }
+    expect(reachedLaterPaired).toBe(true);
+    expect(tbl.isStale(firstPlayer, { type: 'endTurn' }, firstTurnSeq)).toBe(true);
+
+    // 5. offerAgain returns null during a paired build turn, and devReason explains paired turns accurately.
+    const pairedState = cloneState(tbl.state);
+    pairedState.players[firstPlayer].hand = { ...emptyCards(), brick: 2, wood: 2 };
+    pairedState.players[firstPlayer].devCards = [{ type: 'knight', boughtTurn: 0 }];
+    expect(offerAgain({ give: { ...emptyCards(), brick: 1 }, get: { ...emptyCards(), ore: 1 }, to: [], turn: 0 }, pairedState, firstPlayer)).toBeNull();
+    const groups = devGroups(pairedState, firstPlayer, false);
+    expect(devReason(pairedState, firstPlayer, false, groups[0])).toBe('Development cards wait for your own turn');
+
+    // 6. Paired-turn clock pauses cleanly (preserving remaining left) during a mid-paired-turn pending decision,
+    //    and pending decision keys include the seat id.
+    const withPending = cloneState(pairedState);
+    withPending.pending = [{ kind: 'caravans/bid', players: [(firstPlayer + 1) % 5] } as GameState['pending'][number]];
+    const oList = owed(withPending);
+    expect(oList.some((o) => o.key === `pair${withPending.turn}:${firstPlayer}`)).toBe(true);
+    expect(oList.some((o) => o.key === `p${withPending.turn}P:1:caravans/bid:${(firstPlayer + 1) % 5}`)).toBe(true);
+    expect(owedKey(withPending, (firstPlayer + 1) % 5)).toBe(`p${withPending.turn}P:1:caravans/bid`);
+    const baseSettings = { ...DEFAULT_SETTINGS, seats: 5 as const, timer: 'standard' as const };
+    let cs = nextClocks(emptyClocks(), { state: pairedState, settings: baseSettings, people: () => true, acted: new Map(), startAt: 1000, now: 1000, stopped: false });
+    // After 10s on paired build turn, a pending decision opens: pair clock pauses with 20s left instead of resetting to 30s.
+    cs = nextClocks(cs, { state: withPending, settings: baseSettings, people: () => true, acted: new Map(), startAt: 11_000, now: 11_000, stopped: false });
+    const pausedPair = cs.clocks.find((c) => c.key === `pair${withPending.turn}:${firstPlayer}`)!;
+    expect(pausedPair.since).toBeNull();
+    expect(pausedPair.left).toBe(20_000);
+    // When pending clears, pair clock resumes from 20s left (not 30s).
+    cs = nextClocks(cs, { state: pairedState, settings: baseSettings, people: () => true, acted: new Map(), startAt: 15_000, now: 15_000, stopped: false });
+    expect(cs.clocks.find((c) => c.key === `pair${withPending.turn}:${firstPlayer}`)!.left).toBe(20_000);
+
+    // 7. Wants clears for full-turn player entering paired build turn and keeps partner's wants when paired turn ends.
+    const t = await startTable({ seed: 88, humans: 5, seats: 5 });
+    await play(t, {
+      until: () => {
+        const st = serverState(t);
+        return st.phase === 'main' && !isPairedTurn(st) && st.currentPlayer === 0 && !st.trade && st.pending.length === 0;
+      },
+      maxSteps: 400,
+    });
+    const st = serverState(t);
+    const p2 = pairedPartner(0, 5);
+    if (Object.values(st.players[p2].hand).reduce((a, b) => a + b, 0) === 0) {
+      st.players[p2].hand.brick = 1;
+      st.bank.brick--;
+    }
+    await t.world.send(t.code, t.clients[0].sock, { t: 'wants', looking: ['ore'], spare: [] });
+    await t.world.send(t.code, t.clients[p2].sock, { t: 'wants', looking: ['wheat'], spare: [] });
+    for (const c of t.clients) c.read();
+    expect(t.clients[0].room!.seats[0].wants?.looking).toEqual(['ore']);
+    expect(t.clients[0].room!.seats[p2].wants?.looking).toEqual(['wheat']);
+    // Seat 0 ends full turn -> paired build opens for p2; Seat 0's wants must clear immediately!
+    await t.world.send(t.code, t.clients[0].sock, { t: 'act', n: ++t.clients[0].n, at: t.clients[0].seq, a: { type: 'endTurn' } });
+    for (const c of t.clients) c.read();
+    expect(isPairedTurn(serverState(t))).toBe(true);
+    expect(t.clients[0].room!.seats[0].wants).toBeUndefined();
+    expect(t.clients[0].room!.seats[p2].wants?.looking).toEqual(['wheat']);
+    // Partner p2 ends paired build -> p2's wants must STILL be preserved until p2's own full turn ends!
+    await t.world.send(t.code, t.clients[p2].sock, { t: 'act', n: ++t.clients[p2].n, at: t.clients[p2].seq, a: { type: 'endTurn' } });
+    for (const c of t.clients) c.read();
+    expect(isPairedTurn(serverState(t))).toBe(false);
+    expect(t.clients[0].room!.seats[p2].wants?.looking).toEqual(['wheat']);
+
+    // 8. Shrinking 6 -> 4 -> 6 invalidates an old handoff token for seat 4.
+    const w = await new World(91).init();
+    const hostG = await w.guest('Host');
+    const alice = await w.guest('Alice');
+    const bob = await w.guest('Bob');
+    const eve = await w.guest('Eve');
+    const code = await w.createRoom(hostG.token, { settings: { seats: 6 } });
+    const sHost = await w.connect(code, { token: hostG.token });
+    await w.send(code, sHost, { t: 'claim', seat: 0 });
+    const sAlice = await w.connect(code, { token: alice.token });
+    await w.send(code, sAlice, { t: 'claim', seat: 4 });
+    await w.send(code, sAlice, { t: 'handoff' });
+    const oldToken = (sAlice.inbox.find((m) => m.t === 'handoff') as Extract<ServerMsg, { t: 'handoff' }>).token;
+    await w.send(code, sAlice, { t: 'unclaim' });
+    await w.send(code, sHost, { t: 'settings', settings: { seats: 4 } });
+    await w.send(code, sHost, { t: 'settings', settings: { seats: 6 } });
+    const sBob = await w.connect(code, { token: bob.token });
+    await w.send(code, sBob, { t: 'claim', seat: 4 });
+    // Eve tries to hijack Bob's seat 4 using Alice's old handoff token: must fail!
+    const sEve = await w.connect(code, { token: eve.token, seat: oldToken });
+    expect(sEve.inbox.some((m) => m.t === 'error')).toBe(true);
+    expect(roomOf(sBob).seats[4].name).toBe('Bob');
   });
 });
