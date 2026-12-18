@@ -443,6 +443,27 @@
   gap: var(--sp-2);
 }
 
+/* Five or six seats in the harbour: slightly tighter cards so the whole table stays visible beside chat. */
+.seats.many {
+  gap: 6px;
+}
+
+.seats.many .seat-card {
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  min-height: 48px;
+  padding: 5px var(--sp-2);
+}
+
+.seats.many .seat-face {
+  width: 34px;
+  height: 34px;
+}
+
+.seats.many .seat-face .face {
+  font-size: 15px;
+}
+
 /* A seat: the face in its colour, the name and how they stand, and what can be done with it. The
    seat of the one looking rings in their colour (no lift: a highlight, not a button pressed). */
 .seat-card {
@@ -1520,6 +1541,8 @@
 
 .oo-faces {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
 }

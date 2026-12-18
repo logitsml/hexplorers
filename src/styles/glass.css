@@ -547,6 +547,19 @@
   box-shadow: inset 0 1px 3px color-mix(in srgb, var(--glass-shadow) 60%, transparent);
 }
 :root[data-look='glass'] .you-tag { color: var(--ink-soft); font-weight: 650; }
+:root[data-look='glass'] .paired-tag {
+  color: var(--glass-accent-ink, var(--ink));
+  background: color-mix(in srgb, var(--glass-accent-subtle) 85%, transparent);
+  box-shadow: inset 0 0 0 1px var(--glass-accent-ring);
+}
+:root[data-look='glass'] .players.many .player-panel {
+  padding: 6px 12px 6px 8px;
+  column-gap: 9px;
+  row-gap: 2px;
+}
+:root[data-look='glass'] .players.many .player-panel .pname { font-size: 13.5px; }
+:root[data-look='glass'] .players.many .player-panel .vp { font-size: 20px; }
+:root[data-look='glass'] .players.many .player-panel .stat { font-size: 12px; }
 
 /* --- The toolbar: a pill of round tools, the one that's on raised. --- */
 :root[data-look='glass'] .toolbar.parchment { height: 52px; align-items: center; padding: 6px; gap: 4px; border-radius: 999px; }

@@ -8,7 +8,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { session } from '../../app/session';
 import { sfx } from '../../audio/sfx';
 import { PRESETS } from '../../engine/presets';
-import type { PlayerColor } from '../../engine';
+import type { PlayerColor, PlayerCount } from '../../engine';
 import type { RoomSettings, ServerConfig, TimerPreset } from '../../net/protocol';
 import { ApiError, fetchConfig, type Unavailable } from '../../online/api';
 import { hostRoom, unavailableText } from '../../online/client';
@@ -28,8 +28,8 @@ export interface MultiplayerProps {
   avatar: number;
   onAvatar: (a: number) => void;
   /** Seats at the table, from the singleplayer page's choice of opponents. */
-  players: 3 | 4;
-  onPlayers: (n: 3 | 4) => void;
+  players: PlayerCount;
+  onPlayers: (n: PlayerCount) => void;
   /** The expansions' preset chosen there (null: the base game; 'custom': a mix of its own). */
   preset: string | null;
   onPreset: (id: string | null) => void;
@@ -297,7 +297,7 @@ export default function MultiplayerPage(p: MultiplayerProps) {
             <FocusOnMount to={() => stepBox.current} />
             <div className="field" role="group" aria-label="Players">
               <span className="field-label">Players</span>
-              <Seg<3 | 4> label="Players" opts={[[3, '3 players'], [4, '4 players']]} value={p.players} on={p.onPlayers} />
+              <Seg<PlayerCount> label="Players" opts={[[3, '3'], [4, '4'], [5, '5'], [6, '6']]} value={p.players} on={p.onPlayers} />
             </div>
             <div className="field" role="group" aria-label="Expansions">
               <span className="field-label">Expansions</span>

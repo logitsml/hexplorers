@@ -33,12 +33,13 @@ export default function OnlineResults() {
   const gave = results.standings.filter((s) => s.conceded).map((s) => seats[s.seat]?.name).filter(Boolean);
   const crewed = results.standings.filter((s) => s.away && !s.conceded).map((s) => seats[s.seat]?.name).filter(Boolean);
   const awards = results.awards ?? [];
+  const joinList = (xs: string[]) => (xs.length <= 2 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
   return (
     <>
       {(gave.length > 0 || crewed.length > 0) && (
         <p className="results-note">
-          {gave.length > 0 && `${gave.join(' and ')} conceded: the crew sailed ${gave.length === 1 ? 'their seat' : 'their seats'} to the end. `}
-          {crewed.length > 0 && `The crew had ${crewed.join(' and ')}’s helm at the end.`}
+          {gave.length > 0 && `${joinList(gave)} conceded: the crew sailed ${gave.length === 1 ? 'their seat' : 'their seats'} to the end. `}
+          {crewed.length > 0 && `The crew had ${joinList(crewed)}’s helm at the end.`}
         </p>
       )}
       {awards.length > 0 && (

@@ -226,7 +226,7 @@ export default function Harbour() {
                 </small>
               </h3>
               {!me && !watch && open && <ComeAboard profile={profile} onProfile={keep} onClaim={() => claim(open.seat)} />}
-              <ul className="seats" aria-label="Seats">
+              <ul className={`seats${room.seats.length >= 5 ? ' many' : ''}`} aria-label="Seats">
                 {seats.map((s) => (
                   <SeatCard key={s.seat} seat={s} mine={me?.seat === s.seat} host={hosting} canClaim={!me && !watch} isHostSeat={room.host === String(s.seat) || (!!s.user && room.host === s.user)} onClaim={() => claim(s.seat)} difficulty={room.settings.botDifficulty} />
                 ))}

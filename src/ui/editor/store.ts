@@ -3,7 +3,7 @@
 
 import { create } from 'zustand';
 import { FEATURE_MODULE, MAX_HEXES, MAX_HOMES, MAX_LAND, MAX_REACH, blankMap, centreOf, hexDistance, parseCustomMap, versionOf, type CustomMap } from '../../engine/maps/custom';
-import { sortModules, type ModuleId, type Terrain } from '../../engine';
+import { sortModules, type ModuleId, type PlayerCount, type Terrain } from '../../engine';
 import { newMapId, storeMap } from '../../game/customMaps';
 import { sfx } from '../../audio/sfx';
 import { TERRAIN_NAMES } from '../../game/names';
@@ -45,7 +45,7 @@ interface EditorState {
   /** The expansions the map is checked (and test-played) with. */
   modules: ModuleId[];
   /** The players the map is checked (and played) for. */
-  players: 3 | 4;
+  players: PlayerCount;
   /** The points to win it's checked to: null for the suggested. */
   points: number | null;
   /** The check's panel: open beside the board (a sheet on phones). */
@@ -60,7 +60,7 @@ interface EditorState {
   /** A test game was started from here: its quit comes back to the editor. */
   returnHere: boolean;
   /** The set-up page should open with this map chosen (Play this map). */
-  playMap: { id: string; points: number; modules: ModuleId[]; players: 3 | 4 } | null;
+  playMap: { id: string; points: number; modules: ModuleId[]; players: PlayerCount } | null;
   /** Edit: the map after `fn`, as one step to undo (null from `fn` refuses it); with `merge`, part of the last step (a stroke carrying on). */
   edit: (fn: (m: CustomMap) => CustomMap | null, cells?: string[], refusal?: string, merge?: boolean) => boolean;
   undo: () => void;
@@ -233,7 +233,7 @@ useEditor.subscribe((s, was) => {
 if (typeof window !== 'undefined') window.addEventListener('pagehide', () => (clearTimeout(draftTimer), keepDraft()));
 
 /** Open the set-up page with the library's map `id` chosen, to `points`, with `modules`. */
-export function choosePlayMap(id: string, points: number, modules: ModuleId[], players: 3 | 4) {
+export function choosePlayMap(id: string, points: number, modules: ModuleId[], players: PlayerCount) {
   useEditor.setState({ playMap: { id, points, modules, players }, returnHere: false });
 }
 

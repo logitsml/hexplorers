@@ -761,6 +761,73 @@
   width: var(--players-w);
 }
 
+/* Five or six seats: tighter vertical rhythm so all panels, the ledger and the view switch stay clear of the hand without clipping speech bubbles. */
+.players.many {
+  gap: 5px;
+}
+
+.players.many .player-panel {
+  padding: 5px var(--sp-3) 5px 7px;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  column-gap: var(--sp-2);
+  row-gap: 2px;
+}
+
+.players.many .player-panel .avatar {
+  width: 34px;
+  height: 34px;
+}
+
+.players.many .player-panel .face {
+  font-size: 14px;
+}
+
+.players.many .player-panel .pname {
+  font-size: 13.5px;
+}
+
+.players.many .player-panel .vp {
+  font-size: 20px;
+}
+
+.players.many .player-panel .pstats {
+  gap: 3px 8px;
+}
+
+.players.many .player-panel .stat {
+  font-size: 12px;
+}
+
+@media (max-height: 700px) {
+  .players.many {
+    gap: 3px;
+  }
+
+  .players.many .player-panel {
+    padding: 3px 10px 3px 6px;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    column-gap: 7px;
+    row-gap: 1px;
+  }
+
+  .players.many .player-panel .avatar {
+    width: 28px;
+    height: 28px;
+  }
+
+  .players.many .player-panel .face {
+    font-size: 12px;
+  }
+
+  .players.many .player-panel .pname {
+    font-size: 12.5px;
+  }
+
+  .players.many .player-panel .vp {
+    font-size: 17px;
+  }
+}
+
 /* Avatar on the left; the name and victory points on one line, the stats on the next. */
 .player-panel {
   --pc: #888;
@@ -876,6 +943,21 @@
   font-size: var(--fs-xs);
   font-weight: 700;
   color: var(--ink-faint);
+}
+
+.paired-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--gold) 28%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 65%, transparent);
 }
 
 .player-panel .pstats {
@@ -6071,6 +6153,45 @@ kbd {
   gap: 6px;
 }
 
+.pchips-row {
+  display: flex;
+  gap: inherit;
+}
+
+/* Five or six chips on a phone: keep one row beside the menu bar, scrolling horizontally without clipping the tapped player popover. */
+.pchips.many {
+  max-width: calc(100vw - var(--left) - var(--right) - 96px);
+}
+
+.pchips.many .pchips-row {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 3px 3px 10px;
+  margin: -3px -3px -10px;
+}
+
+.pchips.many .pchips-row::-webkit-scrollbar {
+  display: none;
+}
+
+.pchips.many .pchip {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 2px 7px 2px 2px;
+  gap: 4px;
+}
+
+.pchips.many .pchip-face {
+  width: 30px;
+  height: 30px;
+}
+
+.pchips.many .pchip-vp {
+  font-size: 16px;
+}
+
 .pchip-wrap {
   position: relative;
 }
@@ -10137,7 +10258,7 @@ svg.gb-key {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 1px;
+  gap: 1px 2px;
   min-height: 12px;
 }
 

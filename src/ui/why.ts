@@ -2,7 +2,7 @@
 // tooltip, which keyboard and touch never see: these reasons go in the button's description,
 // and pressing it anyway shows (and reads out) the reason in the error bar.
 
-import { COSTS, RESOURCES, devCardsInGame, placeReason, legalCities, legalRoads, legalSettlements, type GameState, type CardCounts } from '../engine';
+import { COSTS, RESOURCES, devCardsInGame, isPairedTurn, placeReason, legalCities, legalRoads, legalSettlements, type GameState, type CardCounts } from '../engine';
 import { showError, useUI } from '../game/store';
 import { session } from '../app/session';
 import { CARD_NAMES } from '../game/names';
@@ -79,6 +79,7 @@ export function whyNot(key: ActionKey): string | null {
   if (blocked || !s) return blocked;
   if (key === 'roll') return s.phase === 'roll' ? null : s.phase === 'main' ? 'You have rolled this turn' : phaseReason(s, me);
   if (s.phase !== 'main') return phaseReason(s, me);
+  if (key === 'trade' && isPairedTurn(s)) return 'Player trades aren’t allowed during a paired build turn';
   if (key === 'road' || key === 'settlement' || key === 'city' || key === 'dev') return buildBlock(s, me, key)?.why ?? null;
   return null;
 }
@@ -107,7 +108,7 @@ function buildBlock(s: GameState, me: number, key: BuildKey): { why: string; not
       return need(COSTS.city) ?? (legalCities(s, me).length ? null : room(placeReason(s, me, 'city') ?? 'No house of yours to make a town'));
     case 'dev':
       // (With Invasion alone, the muster deck stands in at the same price, and never runs dry: played cards go back.)
-      if (cardForSale(s) === 'muster') return need(COSTS.devCard);
+      if (cardForSale(s) === 'muster') return isPairedTurn(s) ? { why: 'Muster cards wait for your own turn', note: 'paired turn' } : need(COSTS.devCard);
       if (!devCardsInGame(s)) return { why: 'This game has no development cards', note: 'none here' };
       if (s.devDeck.length === 0) return { why: 'No development cards are left', note: 'none left' };
       return need(COSTS.devCard);

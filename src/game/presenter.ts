@@ -24,6 +24,7 @@ import {
   numbersOf,
   trackedKinds,
   isOpenOffer,
+  isPairedTurn,
   publicVictoryPoints,
   victoryTarget,
   type DevCardType,
@@ -608,7 +609,13 @@ export class Presenter {
       // going blank. While placing, the dock or the actions say what to tap instead. Your own offer,
       // online: who is still to answer it.)
       const waiting = this.host.remote && s.trade?.proposer === me ? this.unanswered(s) : [];
-      hint = waiting.length ? `Waiting for ${this.names(waiting)} to answer` : interaction.kind === 'idle' ? MAIN_HINT : '';
+      hint = waiting.length
+        ? `Waiting for ${this.names(waiting)} to answer`
+        : interaction.kind === 'idle'
+          ? isPairedTurn(s)
+            ? 'Paired build — build, buy or trade with the supply'
+            : MAIN_HINT
+          : '';
     } else if (s.phase === 'gameOver') {
       interaction = { kind: 'idle' };
       modal = 'gameover';
@@ -618,7 +625,13 @@ export class Presenter {
       const asked = !!t && t.proposer !== me && (t.to.length === 0 || t.to.includes(me)) && t.responses[me] === undefined && t.counters[me] === undefined;
       // Online, an offer between others waits on people too: who is still to answer it.
       const waiting = this.host.remote && t && !asked ? this.unanswered(s) : [];
-      hint = asked ? `${s.players[s.currentPlayer].name} is waiting for your answer` : waiting.length ? `Waiting for ${this.names(waiting)} to answer` : `${s.players[s.currentPlayer].name} is thinking…`;
+      hint = asked
+        ? `${s.players[s.currentPlayer].name} is waiting for your answer`
+        : waiting.length
+          ? `Waiting for ${this.names(waiting)} to answer`
+          : isPairedTurn(s)
+            ? `${s.players[s.currentPlayer].name}’s paired build…`
+            : `${s.players[s.currentPlayer].name} is thinking…`;
     }
     // An unrelated host message must not take a legal choice away under the player's hand.
     // Intersect exact actions: newly legal alternatives belong to a freshly opened list.

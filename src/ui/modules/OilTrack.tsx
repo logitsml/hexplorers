@@ -6,7 +6,7 @@
 import type { GameState, PlayerId } from '../../engine';
 import { useUI } from '../../game/store';
 import { count, legalOf, meFirst } from '../../game/modulePanels';
-import { BURN_YIELD, FOUNDRIES, OIL_LIMIT, SEQUESTER_PER_POINT, STEWARD_AT, TRACK_MAX, foundriesBuilt, pollutionLimit } from '../../engine/modules/oil/rules';
+import { BURN_YIELD, OIL_LIMIT, SEQUESTER_PER_POINT, STEWARD_AT, TRACK_MAX, foundriesBuilt, foundryLimit, pollutionLimit } from '../../engine/modules/oil/rules';
 import { ReasonButton } from '../Hud';
 import { ToSupply } from './ToSupply';
 import { whyNotNow } from '../why';
@@ -135,7 +135,7 @@ export function OilTrack() {
         {st.steward === null
           ? `The Steward (a point) goes to the first to sequester ${STEWARD_AT}; ${best > 0 ? `the most so far is ${best}` : 'none is sequestered yet'}.`
           : `${nameOf(view, st.steward, me)} ${st.steward === me ? 'are' : 'is'} the Steward: a point, and honoured if the island is lost.`}{' '}
-        Foundries built: {foundriesBuilt(view)} of {FOUNDRIES}.
+        Foundries built: {foundriesBuilt(view)} of {foundryLimit(view)}.
       </p>
     </div>
   );

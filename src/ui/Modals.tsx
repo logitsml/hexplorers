@@ -13,6 +13,7 @@ import {
   stealableCount,
   totalCards,
   isOpenOffer,
+  isPairedTurn,
   tradeRatios,
   type Action,
   type Card,
@@ -375,7 +376,19 @@ export function keptOffer(): { give: CardCounts; get: CardCounts; to: PlayerId[]
  * switches without the dialog closing.
  */
 function TradeDialog() {
+  const paired = useUI((s) => !!s.view && isPairedTurn(s.view));
   const tab = useUI((s) => (s.modal === 'bank' ? 'supply' : 'players'));
+  if (paired) {
+    return (
+      <Modal onClose={close} width={680}>
+        <h3>Supply trade</h3>
+        <p className="sub">Paired build turn — trade with the supply and your harbours (player trades wait for your full turn).</p>
+        <div className="trade-panel">
+          <SupplyTrade />
+        </div>
+      </Modal>
+    );
+  }
   return (
     <Modal onClose={close} width={680}>
       <h3>Trade</h3>

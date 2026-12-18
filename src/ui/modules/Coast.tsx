@@ -14,7 +14,7 @@ import { hexPlace, seenHex } from '../../game/hexView';
 import { count, listOf, legalOf, meFirst, topOf } from '../../game/modulePanels';
 import { stagedStep, stagesOf } from '../../game/moduleActions';
 import { TURNCOAT_COINS } from '../../engine/modules/invasion/muster';
-import { RAIDERS, improvementLandings, landingHex, landingsPerBuilding, musterDeckInPlay, prisonerPoints, prisonersPerPoint, raidersOnBoard, unlimitedRaiders, withGuilds } from '../../engine/modules/invasion/raids';
+import { improvementLandings, landingHex, landingsPerBuilding, musterDeckInPlay, prisonerPoints, prisonersPerPoint, raidersOnBoard, raiderSupply, unlimitedRaiders, withGuilds } from '../../engine/modules/invasion/raids';
 import { topology } from '../../engine/modules/invasion/topology';
 import type { CardPending, MusterCard } from '../../engine/modules/invasion/types';
 import { defenceOn } from '../../engine/modules/invasion/wardens';
@@ -87,8 +87,8 @@ export function Coast() {
         {unlimitedRaiders(view)
           ? `Raiders never run out: when none are left to land, the player with the most prisoners trades ${perPoint} back for a point.`
           : i.supply > 0
-            ? `${i.supply} of ${RAIDERS} raiders still to come; once they’re all ashore, no more land.`
-            : `All ${RAIDERS} raiders have come ashore: no more land.`}
+            ? `${i.supply} of ${raiderSupply(view)} raiders still to come; once they’re all ashore, no more land.`
+            : `All ${raiderSupply(view)} raiders have come ashore: no more land.`}
       </p>
       <table className="ot-table cp-table">
         <thead>

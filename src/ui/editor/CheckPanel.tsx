@@ -4,7 +4,7 @@
 
 import { AnimatePresence, motion } from 'motion/react';
 import { useDeferredValue, useMemo } from 'react';
-import { createGame, withBoard, type ModuleId } from '../../engine';
+import { createGame, withBoard, type ModuleId, type PlayerCount } from '../../engine';
 import { checkCustomMap, isRandom, type CustomMap, type MapCheck } from '../../engine/maps/custom';
 import { RESOURCES } from '../../engine/types';
 import { EXPANSIONS, expansionsOf, modulesFor as modulesOfExpansions, targetFor, type Expansion } from '../../engine/presets';
@@ -23,7 +23,7 @@ interface Verdict {
   /** The points checked against: the chosen, or the map's suggested with the expansions' own. */
   points: number;
   suggested: number;
-  players: 3 | 4;
+  players: PlayerCount;
   modules: ModuleId[];
 }
 
@@ -33,7 +33,7 @@ const extraFor = (modules: readonly ModuleId[], islands: number) => {
   return targetFor(ex, islands > 1 && ex.includes('sea') ? 'archipelago' : 'classic') - 10;
 };
 
-export function useVerdict(players: 3 | 4, points: number | null): Verdict {
+export function useVerdict(players: PlayerCount, points: number | null): Verdict {
   const live = useEditor((s) => s.map);
   const modules = useEditor((s) => s.modules);
   // (Checked a beat behind the painting, so a long stroke never waits on it.)
@@ -123,7 +123,7 @@ function Issue({ kind, text }: { kind: 'bad' | 'warn' | 'note'; text: string }) 
   );
 }
 
-export function CheckPanel({ verdict, players, setPlayers, points, setPoints, onClose }: { verdict: Verdict; players: 3 | 4; setPlayers: (n: 3 | 4) => void; points: number | null; setPoints: (n: number | null) => void; onClose: () => void }) {
+export function CheckPanel({ verdict, players, setPlayers, points, setPoints, onClose }: { verdict: Verdict; players: PlayerCount; setPlayers: (n: PlayerCount) => void; points: number | null; setPoints: (n: number | null) => void; onClose: () => void }) {
   const { check, suggested } = verdict;
   const target = verdict.points;
   const map = useEditor((s) => s.map);
@@ -171,7 +171,7 @@ export function CheckPanel({ verdict, players, setPlayers, points, setPoints, on
         <div className="ed-line">
           <span id="ed-check-players">Players</span>
           <div className="seg" role="group" aria-labelledby="ed-check-players">
-            {([3, 4] as const).map((n) => (
+            {([3, 4, 5, 6] as const).map((n) => (
               <button key={n} className={players === n ? 'on' : ''} aria-pressed={players === n} aria-label={`${n} players`} onClick={() => (press(), setPlayers(n))}>
                 {n}
               </button>

@@ -9,6 +9,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isRandom, normalize } from '../../engine/maps/custom';
+import type { PlayerCount } from '../../engine';
 import { getMap, listMaps } from '../../game/customMaps';
 import { useUI } from '../../game/store';
 import { session } from '../../app/session';
@@ -62,7 +63,7 @@ export function MapEditor() {
   const unsaved = dirty || !s.kept;
   // (The check's players and points are the store's: they outlast a test game.)
   const { players, points } = s;
-  const setPlayers = (players: 3 | 4) => s.set({ players });
+  const setPlayers = (players: PlayerCount) => s.set({ players });
   const setPoints = (points: number | null) => s.set({ points });
   const [library, setLibrary] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -240,7 +241,7 @@ export function MapEditor() {
     setStarting(true);
     s.set({ returnHere: true });
     try {
-      await session.start({ name: 'You', color: 'red', opponents: (players - 1) as 2 | 3, difficulty: 'normal', layout: 'random', numberPlacement: 'spiral', victoryPoints: verdict.points, map: 'custom', custom: normalize(map), watch: true, ...(verdict.modules.length && { modules: verdict.modules }) });
+      await session.start({ name: 'You', color: 'red', opponents: (players - 1) as 2 | 3 | 4 | 5, difficulty: 'normal', layout: 'random', numberPlacement: 'spiral', victoryPoints: verdict.points, map: 'custom', custom: normalize(map), watch: true, ...(verdict.modules.length && { modules: verdict.modules }) });
     } catch (e) {
       console.error(e);
       // (Not coming back here from the title later: there was no game to come back from.)

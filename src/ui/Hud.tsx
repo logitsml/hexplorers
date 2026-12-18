@@ -9,6 +9,7 @@ import {
   cardKinds,
   devCardsInGame,
   handLimit,
+  isPairedTurn,
   legalRoads,
   playableDevCards,
   expectedIncome,
@@ -65,7 +66,7 @@ export function PlayerPanels() {
   const spectating = replay || watching || !!session.presenter?.spectating || !!view.players[me]?.isBot;
   const mySeat: PlayerId | null = spectating ? null : me;
   return (
-    <div className="players" data-hud-obstacle="players">
+    <div className={`players${view.players.length >= 5 ? ' many' : ''}`} data-hud-obstacle="players">
       {view.players.map((p) => (
         <PlayerPanel key={p.id} state={view} id={p.id} me={mySeat} thinking={!busy && (p.isBot || online) && p.id !== mySeat && isWaitingOn(view, p.id) && (mySeat === null || !awaitsAnswerFrom(view, mySeat))} />
       ))}
@@ -115,6 +116,7 @@ export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, 
   const hand = useHand(id);
   const pal = PLAYER_PALETTE[p.color];
   const active = state.currentPlayer === id && state.phase !== 'gameOver';
+  const paired = active && isPairedTurn(state);
   // Hidden Victory Point cards are revealed to everyone once the game is over.
   const vp = id === me || state.phase === 'gameOver' ? totalVictoryPoints(state, id) : publicVictoryPoints(state, id);
   const vpDelta = useDelta(vp, 950);
@@ -156,7 +158,7 @@ export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, 
     <motion.div
       layout
       // Panels only change height when an award badge row appears or goes.
-      layoutDependency={`${state.longestRoadHolder}|${state.largestArmyHolder}|${marks.map((m) => m.key).join()}`}
+      layoutDependency={`${state.longestRoadHolder}|${state.largestArmyHolder}|${marks.map((m) => m.key).join()}|${paired ? 1 : 0}`}
       className={`player-panel parchment${active ? ' active' : ''}${awards ? ' has-awards' : ''}`}
       style={{ ['--pc' as string]: pal.ui }}
       data-anchor={anchor ? `player-${id}` : undefined}
@@ -173,6 +175,7 @@ export const PlayerPanel = memo(function PlayerPanel({ state, id, me, thinking, 
       <div className="pname" title={p.name}>
         {p.name}
         {id === me && p.name.toLowerCase() !== 'you' && <span className="you-tag">you</span>}
+        {paired && <span className="paired-tag">paired</span>}
         {thinking && <Thinking />}
       </div>
       <div className="vp tip" data-tip={vpTip} tabIndex={anchor ? 0 : undefined} role="img" aria-label={`${vp} victory points: ${vpParts}`}>
@@ -1130,6 +1133,7 @@ function Actions() {
   // (The keys as the player has them: game/bindings.ts.)
   const hk = (a: BindAction) => bindHint(a, binds);
   const rollKey = hk('roll'), tradeKey = hk('trade'), supplyKey = hk('supply'), endKey = hk('endTurn');
+  const pairedMine = isPairedTurn(view) && view.currentPlayer === me;
   return (
     <div className="actions parchment">
       {view.currentPlayer === me && view.phase === 'roll' ? (
@@ -1172,8 +1176,8 @@ function Actions() {
             <Icon name="trade" size={20} /> Trade
           </ReasonButton>
         )}
-        <ReasonButton className="btn end-btn" reason={why.end} onClick={() => endTurn()} title={endKey ? `End your turn (${endKey})` : 'End your turn'} aria-label={confirmEnd ? 'Press again to end turn' : 'End turn'}>
-          <Morph>{confirmEnd ? 'Press again to end turn' : 'End turn'}</Morph>
+        <ReasonButton className="btn end-btn" reason={why.end} onClick={() => endTurn()} title={endKey ? `${pairedMine ? 'Finish your paired build' : 'End your turn'} (${endKey})` : pairedMine ? 'Finish your paired build' : 'End your turn'} aria-label={confirmEnd ? 'Press again to end turn' : pairedMine ? 'Done building' : 'End turn'}>
+          <Morph>{confirmEnd ? (pairedMine ? 'Press again to finish' : 'Press again to end turn') : pairedMine ? 'Done building' : 'End turn'}</Morph>
           <LineIcon name="arrowRight" size={18} />
         </ReasonButton>
       </div>

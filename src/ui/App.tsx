@@ -20,7 +20,7 @@ import { PickBar } from './modules/PickBar';
 import { AlmanacChip } from './modules/Almanac';
 import { PLAYER_PALETTE, PRESET_COLORS } from '../render/board/pieces';
 import { AVATAR_CHOICES, AvatarFace, SailingAs } from './Avatar';
-import type { PlayerColor } from '../engine';
+import type { PlayerColor, PlayerCount } from '../engine';
 import type { RoomSettings } from '../net/protocol';
 import { DIFFICULTY_BLURBS } from '../engine/ai/profiles';
 import { MAP_INFO } from '../engine/maps';
@@ -384,7 +384,7 @@ function ago(ms: number) {
 interface Setup {
   color: PlayerColor;
   avatar: number;
-  opponents: 2 | 3;
+  opponents: 2 | 3 | 4 | 5;
   difficulty: NewGameConfig['difficulty'];
   layout: NewGameConfig['layout'];
   numbers: NewGameConfig['numberPlacement'];
@@ -426,7 +426,7 @@ function loadSetup(): Setup {
     return {
       color: pick('color', (x) => typeof x === 'string' && (PRESET_COLORS.some((c) => c.id === x) || /^#[0-9a-f]{6}$/i.test(x))),
       avatar: pick('avatar', (x) => AVATAR_CHOICES.includes(x as number)),
-      opponents: pick('opponents', (x) => x === 2 || x === 3),
+      opponents: pick('opponents', (x) => x === 2 || x === 3 || x === 4 || x === 5),
       difficulty: pick('difficulty', (x) => x === 'easy' || x === 'normal' || x === 'hard'),
       layout: pick('layout', (x) => x === 'random' || x === 'beginner'),
       numbers: pick('numbers', (x) => x === 'spiral' || x === 'balanced'),
@@ -699,7 +699,7 @@ function TitleScreen() {
     // (Play this map, from the editor: the set-up page opens with it chosen, to its target.)
     const s = loadSetup();
     const asked = useEditor.getState().playMap;
-    return asked && getMap(asked.id) ? { ...s, customMap: asked.id, expansions: expansionsOf(asked.modules), opponents: (asked.players - 1) as 2 | 3 } : s;
+    return asked && getMap(asked.id) ? { ...s, customMap: asked.id, expansions: expansionsOf(asked.modules), opponents: (asked.players - 1) as 2 | 3 | 4 | 5 } : s;
   });
   const { color, avatar, opponents, difficulty, layout, numbers, shift, robber, rolls, expansions, map: picked, customMap } = setup;
   const mix = mixOf(expansions, picked);
@@ -718,7 +718,7 @@ function TitleScreen() {
   const pool = poolFor(expansions);
   const glimpses = useMemo(() => {
     const out: Record<string, ThumbMap> = {};
-    for (const id of expansions.length ? pool : [...pool, BEGINNER]) {
+    for (const id of expansions.length || players > 4 ? pool : [...pool, BEGINNER]) {
       try {
         const spec = dealBoard(players, { modules: mix.modules, map: id, knobs: mix.knobs, seed: 1, ...(id === BEGINNER ? { map: 'classic', layout: 'beginner' } : {}) });
         const fog = new Set((spec.objectives ?? []).flatMap((o) => (o.id === 'fog' ? (o.hexes ?? []) : [])).map(([q, r]) => `${q},${r}`));
@@ -772,7 +772,7 @@ function TitleScreen() {
   const almanac = expansions.includes('almanac');
   const choose = (p: Partial<Setup>) => setSetup((s) => ({ ...s, ...p }));
   const setColor = (c: PlayerColor) => choose({ color: c });
-  const setOpponents = (opponents: 2 | 3) => choose({ opponents });
+  const setOpponents = (opponents: 2 | 3 | 4 | 5) => choose({ opponents, ...(opponents >= 4 && layout === 'beginner' ? { layout: 'random' } : {}) });
   const setDifficulty = (difficulty: Setup['difficulty']) => choose({ difficulty });
   const setNumbers = (numbers: Setup['numbers']) => choose({ numbers });
   const setShift = (shift: number) => choose({ shift });
@@ -876,7 +876,7 @@ function TitleScreen() {
     avatar,
     opponents,
     difficulty,
-    layout: expansions.length || custom || mix.map !== 'classic' ? 'random' : layout,
+    layout: expansions.length || custom || mix.map !== 'classic' || players > 4 ? 'random' : layout,
     numberPlacement: numbers,
     victoryPoints: points,
     friendlyRobber: robber === 'friendly',
@@ -910,7 +910,7 @@ function TitleScreen() {
     preset: mix.preset?.id ?? 'custom',
     modules: mix.modules,
     map: mix.map,
-    layout: expansions.length ? 'random' : layout,
+    layout: expansions.length || players > 4 ? 'random' : layout,
     numberPlacement: numbers,
     victoryPoints: Math.max(fewest, Math.min(MAX_VICTORY_POINTS, mix.target + shift)),
     friendlyRobber: robber === 'friendly',
@@ -921,7 +921,7 @@ function TitleScreen() {
   const compact = useCompact();
   const variants = [shift !== 0 && `${points} points`, robber === 'friendly' && 'Friendly robber', rolls === 'deck' && !almanac && 'Event deck'].filter(Boolean);
   const mixName = mix.preset?.name ?? (expansions.length === 1 ? EXPANSIONS.find((e) => e.id === expansions[0])!.name : expansions.length ? `${expansions.length} expansions` : 'Base game');
-  const island = custom ? custom.name : expansions.length || mix.map !== 'classic' ? (MAP_INFO[mix.map]?.name ?? mixName) : layout === 'beginner' ? 'Beginner set-up' : numbers === 'balanced' ? 'Random, balanced' : 'Random island';
+  const island = custom ? custom.name : expansions.length || mix.map !== 'classic' ? (MAP_INFO[mix.map]?.name ?? mixName) : layout === 'beginner' && players <= 4 ? 'Beginner set-up' : numbers === 'balanced' ? 'Random, balanced' : 'Random island';
   const summary = `${opponents + 1} players · ${difficulty[0].toUpperCase()}${difficulty.slice(1)} · ${expansions.length && island !== mixName ? `${mixName} · ` : ''}${island}${variants.map((v) => ` · ${v}`).join('')}`;
   const seg = <T extends string | number>(opts: [T, string][], v: T, on: (x: T) => void) => (
     <div className="seg">
@@ -937,7 +937,8 @@ function TitleScreen() {
     <>
       <div className="field" role="group" aria-label="Players">
         <span className="field-label">Players</span>
-        {seg<2 | 3>([[2, '3 players'], [3, '4 players']], opponents, setOpponents)}
+        {seg<2 | 3 | 4 | 5>([[2, '3'], [3, '4'], [4, '5'], [5, '6']], opponents, setOpponents)}
+        {players >= 5 && <span className="field-hint">Larger island, scaled supplies and a paired build turn after every turn</span>}
       </div>
       <div className="field" role="group" aria-label="Difficulty" aria-describedby="difficulty-note">
         <span className="field-label">Difficulty</span>
@@ -962,7 +963,7 @@ function TitleScreen() {
                 </button>
               );
             })}
-            {expansions.length === 0 && (
+            {expansions.length === 0 && players <= 4 && (
               <button className={`map-choice tip ${!custom && mix.map === 'classic' && layout === 'beginner' ? 'on' : ''}`} aria-pressed={!custom && mix.map === 'classic' && layout === 'beginner'} data-tip="The classic island laid out the same every game, for a first game" onClick={() => (press(), choose({ map: 'classic', layout: 'beginner', customMap: null }))}>
                 {glimpses[BEGINNER] && <MapThumb map={glimpses[BEGINNER]} size={26} />}
                 Beginner set-up
@@ -1247,8 +1248,8 @@ function TitleScreen() {
                 onColor={setColor}
                 avatar={avatar}
                 onAvatar={(a) => choose({ avatar: a })}
-                players={(opponents + 1) as 3 | 4}
-                onPlayers={(n) => setOpponents((n - 1) as 2 | 3)}
+                players={(opponents + 1) as PlayerCount}
+                onPlayers={(n) => setOpponents((n - 1) as 2 | 3 | 4 | 5)}
                 preset={mix.preset?.id ?? (expansions.length ? 'custom' : null)}
                 onPreset={(id) => choose({ expansions: id ? [...(PRESETS.find((p) => p.id === id)?.expansions ?? [])] : [] })}
                 mixName={mixName}

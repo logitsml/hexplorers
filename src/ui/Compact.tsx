@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { COSTS, RESOURCES, cardKinds, devCardsInGame, handLimit, publicVictoryPoints, totalVictoryPoints, type GameState, type PlayerId, type Resource } from '../engine';
+import { COSTS, RESOURCES, cardKinds, devCardsInGame, handLimit, isPairedTurn, publicVictoryPoints, totalVictoryPoints, type GameState, type PlayerId, type Resource } from '../engine';
 import { bindHint } from '../game/bindings';
 import { useShallow } from 'zustand/react/shallow';
 import { useUI } from '../game/store';
@@ -39,6 +39,7 @@ export function PlayerChips() {
   const online = useUI((s) => s.online !== null);
   const [open, setOpen] = useState<PlayerId | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
   // A tap anywhere else closes the panel.
   useEffect(() => {
     if (open === null) return;
@@ -47,6 +48,12 @@ export function PlayerChips() {
     return () => window.removeEventListener('pointerdown', away, true);
   }, [open]);
   useEscape(open !== null, () => setOpen(null));
+  // Keep the active player's chip visible when 5–6 chips scroll horizontally on narrow phones.
+  const activeSeat = view && view.phase !== 'gameOver' ? view.currentPlayer : null;
+  useEffect(() => {
+    if (activeSeat === null || !view || view.players.length < 5) return;
+    rowRef.current?.querySelector<HTMLElement>(`[data-anchor="player-${activeSeat}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+  }, [activeSeat, view?.players.length]);
   // How wide the chips run, for the status line beside them on a landscape phone (see ui.css).
   useLayoutEffect(() => {
     const el = ref.current;
@@ -59,19 +66,22 @@ export function PlayerChips() {
   if (!view) return null;
   const spectating = replay || watching || !!session.presenter?.spectating || !!view.players[me]?.isBot;
   const mySeat: PlayerId | null = spectating ? null : me;
+  const manySeats = view.players.length >= 5;
   return (
-    <div className="pchips" ref={ref} data-hud-obstacle="pchips">
-      {view.players.map((p) => (
-        <PlayerChip
-          key={p.id}
-          state={view}
-          id={p.id}
-          me={mySeat}
-          open={open === p.id}
-          thinking={!busy && (p.isBot || online) && p.id !== mySeat && isWaitingOn(view, p.id) && (mySeat === null || !awaitsAnswerFrom(view, mySeat))}
-          onToggle={() => setOpen(open === p.id ? null : p.id)}
-        />
-      ))}
+    <div className={`pchips${manySeats ? ' many' : ''}`} ref={ref} data-hud-obstacle="pchips">
+      <div className="pchips-row" ref={rowRef}>
+        {view.players.map((p) => (
+          <PlayerChip
+            key={p.id}
+            state={view}
+            id={p.id}
+            me={mySeat}
+            open={open === p.id}
+            thinking={!busy && (p.isBot || online) && p.id !== mySeat && isWaitingOn(view, p.id) && (mySeat === null || !awaitsAnswerFrom(view, mySeat))}
+            onToggle={() => setOpen(open === p.id ? null : p.id)}
+          />
+        ))}
+      </div>
       <AnimatePresence>
         {open !== null && (
           <motion.div
@@ -319,6 +329,7 @@ export function CompactActions() {
   const placing = k === 'road' || k === 'settlement' || k === 'city' ? k : null;
   const locked = placing === 'road' && interaction.kind === 'road' && !!interaction.free;
   const myRoll = view.currentPlayer === me && view.phase === 'roll';
+  const pairedMine = isPairedTurn(view) && view.currentPlayer === me;
   // Nothing in the sheet can be built: the button goes quiet (it still opens, to say what each lacks).
   const none = !why.build && !!(why.road && why.settlement && why.city && why.dev) && extras.every((b) => b.block);
   const pick = (fn: () => void) => () => {
@@ -375,8 +386,8 @@ export function CompactActions() {
             <Icon name="settlement" size={22} /> Build
           </ReasonButton>
           {/* (Straight to the trade dialog: its tabs are the players and the supply.) */}
-          <ReasonButton className="btn ghost cbtn" reason={why.trade} onClick={() => (setSheet(null), openModal('trade'))}>
-            <Icon name="trade" size={22} /> Trade
+          <ReasonButton className="btn ghost cbtn" reason={why.trade && why.bank} onClick={() => (setSheet(null), openModal(why.trade ? 'bank' : 'trade'))}>
+            <Icon name="trade" size={22} /> {pairedMine ? 'Supply' : 'Trade'}
           </ReasonButton>
           {info.undo && (
             <button className="btn ghost cbtn undo" onClick={undoLast} aria-label="Take back your last move">
@@ -390,7 +401,7 @@ export function CompactActions() {
               one to the other where it stands. */}
           <ReasonButton className={`btn cmain${myRoll ? ' gold' : ''}`} reason={myRoll ? why.roll : why.end} onClick={myRoll ? rollDice : () => endTurn()}>
             {myRoll && <Icon name="dice" size={22} />}
-            <Morph>{myRoll ? 'Roll' : armed ? 'Tap again' : 'End turn'}</Morph>
+            <Morph>{myRoll ? 'Roll' : armed ? 'Tap again' : pairedMine ? 'Done' : 'End turn'}</Morph>
             {!myRoll && <LineIcon name="arrowRight" size={18} />}
           </ReasonButton>
         </div>
