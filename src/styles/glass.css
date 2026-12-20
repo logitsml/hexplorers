@@ -662,14 +662,6 @@
   :root[data-look='glass'] .players:has(> .ledger) .player-panel .vp {
     font-size: 19px;
   }
-  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel {
-    padding: 2px 8px 2px 5px;
-    row-gap: 1px;
-    column-gap: 6px;
-  }
-  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel .vp {
-    font-size: 16px;
-  }
   /* Floating open ledger over player panels needs a high-opacity frosted fill so cards underneath never bleed through. */
   :root[data-look='glass'] .players > .ledger:not(.closed, .sheet) {
     background: color-mix(in srgb, var(--glass-pebble) 94%, var(--glass-fill));
@@ -678,6 +670,26 @@
 @media (min-width: 961px) and (min-height: 501px) and (max-height: 820px), (min-width: 701px) and (min-height: 501px) and (max-height: 820px) and (pointer: fine) {
   :root[data-look='glass'] .players.many > .ledger:not(.closed, .sheet) {
     background: color-mix(in srgb, var(--glass-pebble) 94%, var(--glass-fill));
+  }
+}
+@media (max-height: 820px) {
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel {
+    padding: 2px 8px 2px 5px;
+    row-gap: 1px;
+    column-gap: 6px;
+  }
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel .vp {
+    font-size: 16px;
+  }
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel .pname { font-size: 12.5px; }
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel .stat { font-size: 12px; }
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel .badge-award { padding: 1px 6px 1px 5px; }
+}
+@media (min-height: 641px) and (max-height: 820px) {
+  :root[data-look='glass'] .players.many:has(> .ledger) .player-panel {
+    padding: 4px 10px 4px 7px;
+    row-gap: 2px;
+    column-gap: 8px;
   }
 }
 :root[data-look='glass'] .end-btn {

@@ -1193,7 +1193,7 @@ function Actions() {
           title={endKey ? `${pairedMine ? 'Finish your paired build' : 'End your turn'} (${endKey})` : pairedMine ? 'Finish your paired build' : 'End your turn'}
           aria-label={confirmEnd ? (pairedMine ? 'Press again to finish' : 'Press again to end turn') : pairedMine ? 'Done building' : 'End turn'}
         >
-          <Morph>{confirmEnd ? (pairedMine ? 'Press again to finish' : 'Press again to end turn') : pairedMine ? 'Done building' : 'End turn'}</Morph>
+          <Morph>{confirmEnd ? (pairedMine ? 'Press again to finish' : 'Press again to end turn') : pairedMine ? 'Done' : 'End turn'}</Morph>
           <LineIcon name="arrowRight" size={18} />
         </ReasonButton>
       </div>

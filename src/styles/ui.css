@@ -950,7 +950,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   font-family: var(--font-body);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 750;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -4862,7 +4862,16 @@ body:has(.modal-backdrop) .quality-toast {
     height: 32px;
   }
 
-  /* Keep 5–6 players + folded ledger + 3D/2D toggle tighter than 4p so nothing overflows 560px windows. */
+  /* The dock has no room for the wagon's news beside a decision or the expansions' moves: it would
+     push the turn's buttons off the window. (The log tells it too.) */
+  .dock:has(> .decisions > .dock-decisions > *) > .dock-news {
+    display: none;
+  }
+}
+
+/* Five or six players over a folded ledger, up to a laptop's or a tablet's height: compact panels,
+   so the ledger keeps its tabs and the 3D/2D switch stays below it, in the window. */
+@media (max-height: 820px) {
   .players.many:has(> .ledger) {
     gap: 2px;
   }
@@ -4892,6 +4901,36 @@ body:has(.modal-backdrop) .quality-toast {
 
   .players.many:has(> .ledger) .player-panel .stat {
     font-size: 11px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .pstats {
+    gap: 1px 6px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .stat .ui-icon {
+    width: 15px;
+    height: 15px;
+  }
+
+  .players.many > .ledger.closed {
+    flex-shrink: 0;
+  }
+}
+
+@media (min-height: 641px) and (max-height: 820px) {
+  .players.many:has(> .ledger) {
+    gap: 4px;
+  }
+
+  .players.many:has(> .ledger) .player-panel {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    padding: 4px 10px 4px 7px;
+    row-gap: 2px;
+  }
+
+  .players.many:has(> .ledger) .player-panel .avatar {
+    width: 30px;
+    height: 30px;
   }
 }
 
