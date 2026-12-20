@@ -4,7 +4,7 @@
 
 ## Play
 
-- [Play Hexplorers](https://hexplorers.xyz/): opens the game at its title. Continue a saved game, or start one against two or three computer players at an easy, normal or hard level.
+- [Play Hexplorers](https://hexplorers.xyz/): opens the game at its title. Continue a saved game, or start one against two to five computer players at an easy, normal or hard level.
 - [Watch the crew play](https://hexplorers.xyz/watch): four computer players play a game while you watch, and you can start your own afterwards.
 
 ## How a game goes

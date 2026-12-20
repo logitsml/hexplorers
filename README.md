@@ -1,6 +1,6 @@
 # Hexplorers
 
-**A board game of sailing, trading and building on an island, played in the browser in 3D.** Three or four
+**A board game of sailing, trading and building on an island, played in the browser in 3D.** Three to six
 players gather resources from the island's tiles, trade with each other and the supply, and build roads,
 houses and towns toward a points target. You play against computer opponents, or online with friends in a
 shared room. The island is rendered with three.js on WebGPU, falling back to WebGL2, and runs on phones as well as
@@ -73,8 +73,9 @@ npm run server                                # builds the server, then serves d
 
 | Parameter | Effect |
 |---|---|
-| `?autostart` | Skip the title and start a four-player game against bots |
+| `?autostart` | Skip the title and start a game against bots |
 | `?watch` | Every seat is a bot; you watch |
+| `?players=6` | With `?autostart` or `?watch`: 3 to 6 players (4 if not given) |
 | `?mix=allHands` | With `?autostart` or `?watch`: a preset (`allHands`, `longVoyage`, `siege`, `rivermouth`, `fishingArchipelago`) or a list of expansions (`sea,oil`) |
 | `?seed=42` | A fixed board and dice |
 | `?layout=beginner` | With `?autostart` or `?watch`: the fixed beginner island |

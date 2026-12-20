@@ -315,7 +315,7 @@ export function RulesModal() {
               <div className="callout">
                 <LineIcon name="crew" size={28} />
                 <div>
-                  <b>Five or six players.</b> Played on an expanded island with larger supplies (24 of each resource, 34 development cards and 11 harbours). After each player finishes their turn, the opposite seat takes a <b>paired build turn</b>: build, upgrade, buy and trade with the supply, without player trades or playing cards. You cannot win during a paired build turn — reaching the target wins when your own full turn begins.
+                  <b>Five or six players.</b> Played on an expanded island with larger supplies (24 of each resource, 34 development cards and 11 harbours). After each player finishes their turn, the opposite seat takes a <b>paired build turn</b>: build, upgrade, buy and trade with the supply, without player trades or playing cards. You cannot win during a paired build turn — reaching the target wins when your own full turn {ctx.inPlay.includes('oil') ? 'ends' : 'begins'}.
                 </div>
               </div>
             </section>
